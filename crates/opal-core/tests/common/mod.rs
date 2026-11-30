@@ -25,3 +25,10 @@ pub fn store_with_source(dir: &Path) -> (Store, SourceId) {
     let id = store.add_source("lib", dir).unwrap();
     (store, id)
 }
+
+pub fn write_png(path: &Path, w: u32, h: u32, seed: u8) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    image::RgbImage::from_fn(w, h, |x, y| image::Rgb([seed, (x % 256) as u8, (y % 256) as u8]))
+        .save(path)
+        .unwrap();
+}
