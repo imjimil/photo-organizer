@@ -1,3 +1,6 @@
+// Most cases need `sips` to make HEIC fixtures, so they and their helpers are macOS-only.
+#![cfg_attr(not(target_os = "macos"), allow(unused_imports, dead_code))]
+
 mod common;
 use std::path::Path;
 

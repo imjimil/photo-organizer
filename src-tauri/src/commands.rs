@@ -415,6 +415,7 @@ pub async fn trash_duplicates(app: AppHandle, engine: Eng<'_>, groups: Vec<Vec<i
     let moved = blocking(move || {
         let current = duplicate_groups(&e.store, &e.config().image_model_id(), NEAR_DUP).map_err(s)?;
         let paths = files_to_trash(&current, &groups)?;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // only macOS changes the delete method
         let mut trash = trash::TrashContext::default();
         // Finder automation (the crate's default) needs an Apple Events permission prompt and entitlement.
         #[cfg(target_os = "macos")]
