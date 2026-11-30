@@ -61,6 +61,8 @@ export interface IndexStatus {
   done: number
   total: number
   error: string | null
+  /** Why indexing is waiting, e.g. "Paused on battery". */
+  paused: string | null
 }
 
 export interface Overview {

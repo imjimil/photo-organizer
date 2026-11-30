@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
@@ -16,6 +16,15 @@ const IMAGE_CHUNK: usize = 8;
 const OCR_THREADS: usize = 4;
 /// Texts shorter than this (non-space chars) are not worth a text vector.
 const MIN_TEXT_CHARS: usize = 3;
+/// How often a paused run re-checks its gate (and cancellation).
+const GATE_POLL: Duration = Duration::from_millis(500);
+
+/// Whether indexing may take its next batch. `Wait` carries a user-facing reason ("Paused on battery").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gate {
+    Go,
+    Wait(&'static str),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Progress {
@@ -24,6 +33,8 @@ pub struct Progress {
     pub total: usize,
     pub failed: usize,
     pub images_per_sec: f32,
+    /// Set while the run waits on its gate.
+    pub paused: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,6 +52,8 @@ pub struct Tier1<'a> {
     pub ocr: &'a dyn Ocr,
     pub text: &'a dyn TextEmbedder,
     pub image: &'a dyn ImageEmbedder,
+    /// Asked before every batch; the run sleeps while it says `Wait`.
+    pub gate: &'a dyn Fn() -> Gate,
 }
 
 struct Meter<'a> {
@@ -63,7 +76,12 @@ impl Meter<'_> {
             total: self.total,
             failed: self.failed,
             images_per_sec: self.done as f32 / secs,
+            paused: None,
         });
+    }
+
+    fn paused(&self, reason: &'static str) {
+        (self.on_progress)(Progress { stage: self.stage, done: self.done, total: self.total, failed: self.failed, images_per_sec: 0.0, paused: Some(reason) });
     }
 }
 
@@ -76,7 +94,7 @@ impl Tier1<'_> {
 
         let mut meter = self.meter(Stage::Ocr, self.ocr.engine_id(), on_progress)?;
         for chunk in self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?.chunks(OCR_CHUNK) {
-            cancel.check()?;
+            self.wait(cancel, &meter)?;
             let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| self.ocr.recognize(&w.abs_path)).collect());
             let (mut ok, mut bad) = (0, 0);
             for (w, r) in chunk.iter().zip(results) {
@@ -100,7 +118,7 @@ impl Tier1<'_> {
 
         let mut meter = self.meter(Stage::TextEmbed, self.text.model_id(), on_progress)?;
         for chunk in self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
-            cancel.check()?;
+            self.wait(cancel, &meter)?;
             let (ok, bad) = self.embed_text_chunk(chunk)?;
             stats.text_embedded += ok;
             stats.failed += bad;
@@ -109,7 +127,7 @@ impl Tier1<'_> {
 
         let mut meter = self.meter(Stage::ImageEmbed, self.image.model_id(), on_progress)?;
         for chunk in self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?.chunks(IMAGE_CHUNK) {
-            cancel.check()?;
+            self.wait(cancel, &meter)?;
             let paths: Vec<_> = chunk.iter().map(|w| w.abs_path.as_path()).collect();
             let (mut ok, mut bad) = (0, 0);
             for (w, r) in chunk.iter().zip(self.image.embed_images(&paths)) {
@@ -131,6 +149,20 @@ impl Tier1<'_> {
             meter.tick(ok, bad);
         }
         Ok(stats)
+    }
+
+    /// Blocks while the gate says `Wait`, reporting the reason; honours cancellation.
+    fn wait(&self, cancel: &CancelToken, meter: &Meter) -> Result<()> {
+        loop {
+            cancel.check()?;
+            match (self.gate)() {
+                Gate::Go => return Ok(()),
+                Gate::Wait(reason) => {
+                    meter.paused(reason);
+                    std::thread::sleep(GATE_POLL);
+                }
+            }
+        }
     }
 
     fn meter<'p>(&self, stage: Stage, model_id: &str, on_progress: &'p dyn Fn(Progress)) -> Result<Meter<'p>> {

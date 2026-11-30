@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use opal_core::eval::{load_labels, load_queries, regressed, run_eval, EvalReport};
-use opal_core::jobs::Tier1;
+use opal_core::jobs::{Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken};
-use opal_core::models::{load_image_embedder, load_text_embedder, ModelConfig};
+use opal_core::models::{load_image_embedder, load_image_text_embedder, load_text_embedder, ModelConfig};
 use opal_core::ocr::native_ocr;
 use opal_core::search::SearchEngine;
 use opal_core::store::Store;
@@ -45,14 +45,16 @@ fn run() -> opal_core::error::Result<ExitCode> {
     let cancel = CancelToken::new();
     let scan = scan_source(&store, &src, &db.with_extension("thumbs"), &cancel)?;
     eprintln!("scan: {scan:?}");
-    let stats = Tier1 { store: &store, ocr: ocr.as_ref(), text: text.as_ref(), image: image.as_ref() }.run(&cancel, &|p| {
+    let stats = Tier1 { store: &store, ocr: ocr.as_ref(), text: text.as_ref(), image: image.as_ref(), gate: &|| Gate::Go }.run(&cancel, &|p| {
         if p.done == p.total {
             eprintln!("{:?}: {}/{} ({} failed) {:.1} img/s", p.stage, p.done, p.total, p.failed, p.images_per_sec);
         }
     })?;
     eprintln!("tier1: {stats:?}");
+    drop(image); // the app frees the image tower after indexing; search needs only the text towers
+    let image_text = load_image_text_embedder(&cfg, &models_dir)?;
 
-    let engine = SearchEngine { store: &store, text: text.as_ref(), image: image.as_ref(), weights: cfg.fusion };
+    let engine = SearchEngine { store: &store, text: text.as_ref(), image_text: image_text.as_ref(), weights: cfg.fusion };
     let report = run_eval(&engine, &load_queries(&eval_dir)?, &load_labels(&eval_dir)?)?;
     println!("{:<5} {:<8} {:>7} {:>8} {:>6} {:>7}", "id", "kind", "nDCG10", "Rec20", "MRR", "ms");
     for q in &report.per_query {

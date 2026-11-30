@@ -68,7 +68,8 @@ fn real_siglip_text_to_image() {
     image::RgbImage::from_pixel(64, 64, image::Rgb([220, 20, 20])).save(&red).unwrap();
     image::RgbImage::from_pixel(64, 64, image::Rgb([20, 20, 220])).save(&blue).unwrap();
     let v = i.embed_images(&[red.as_path(), blue.as_path()]);
-    let q = i.embed_text("a red square").unwrap();
+    let cfg = ModelConfig::load(&repo().join("eval/models.toml")).unwrap();
+    let q = opal_core::models::load_image_text_embedder(&cfg, &models_dir()).unwrap().embed_text("a red square").unwrap();
     assert!(cosine(&q, v[0].as_ref().unwrap()) > cosine(&q, v[1].as_ref().unwrap()));
 }
 
@@ -82,4 +83,13 @@ fn siglip_bad_image_is_per_item_error() {
     std::fs::write(&bad, b"").unwrap();
     let v = i.embed_images(&[good.as_path(), Path::new(&bad)]);
     assert!(v[0].is_ok() && v[1].is_err());
+}
+
+#[test]
+#[ignore = "needs OPAL_MODELS_DIR"]
+fn split_embedders_share_model_id() {
+    let cfg = ModelConfig::load(&repo().join("eval/models.toml")).unwrap();
+    let vision = load_image_embedder(&cfg, &models_dir()).unwrap();
+    let text = opal_core::models::load_image_text_embedder(&cfg, &models_dir()).unwrap();
+    assert_eq!(vision.model_id(), text.model_id());
 }

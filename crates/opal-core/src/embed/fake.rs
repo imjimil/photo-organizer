@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{normalize, ImageEmbedder, TextEmbedder};
+use super::{normalize, ImageEmbedder, ImageTextEmbedder, TextEmbedder};
 use crate::error::{Error, Result};
 use crate::types::ContentHash;
 
@@ -65,6 +65,15 @@ impl ImageEmbedder for FakeImageEmbedder {
                 Ok(FakeTextEmbedder { dim: self.dim }.embed(&stem.replace(['_', '-'], " ")))
             })
             .collect()
+    }
+}
+
+impl ImageTextEmbedder for FakeImageEmbedder {
+    fn model_id(&self) -> &str {
+        "fake-image"
+    }
+    fn dim(&self) -> usize {
+        self.dim
     }
     fn embed_text(&self, q: &str) -> Result<Vec<f32>> {
         Ok(FakeTextEmbedder { dim: self.dim }.embed(q))

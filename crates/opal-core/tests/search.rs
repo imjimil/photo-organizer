@@ -36,12 +36,12 @@ impl Lib {
         let src = store.list_sources().unwrap().remove(0);
         scan_source(&store, &src, &dir.path().join("t"), &CancelToken::new()).unwrap();
         let (text, image) = (FakeTextEmbedder { dim: 64 }, FakeImageEmbedder { dim: 64 });
-        Tier1 { store: &store, ocr: &FakeOcr(ocr), text: &text, image: &image }.run(&CancelToken::new(), &|_| {}).unwrap();
+        Tier1 { store: &store, ocr: &FakeOcr(ocr), text: &text, image: &image, gate: &|| opal_core::jobs::Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
         Lib { _dir: dir, store, text, image }
     }
 
     fn search(&self, q: &str) -> Vec<String> {
-        let engine = SearchEngine { store: &self.store, text: &self.text, image: &self.image, weights: W };
+        let engine = SearchEngine { store: &self.store, text: &self.text, image_text: &self.image, weights: W };
         engine.search(&parse(q), 20).unwrap().into_iter().map(|h| h.rel_path).collect()
     }
 }
@@ -67,7 +67,7 @@ fn rrf_matches_hand_computed() {
 #[test]
 fn exact_phrase_ranks_first() {
     let lib = corpus();
-    let engine = SearchEngine { store: &lib.store, text: &lib.text, image: &lib.image, weights: W };
+    let engine = SearchEngine { store: &lib.store, text: &lib.text, image_text: &lib.image, weights: W };
     let hits = engine.search(&parse("\"sun will rise\" hope"), 20).unwrap();
     assert_eq!(hits[0].rel_path, "grief/sun.png");
     assert!(hits[0].kinds.exact);
@@ -123,7 +123,7 @@ fn latency_under_budget() {
         store.put_vector(VecKind::TextQuote, "fake-text", &h, &opal_core::embed::TextEmbedder::embed_query(&text, &t).unwrap()).unwrap();
         store.put_vector(VecKind::Image, "fake-image", &h, &opal_core::embed::TextEmbedder::embed_query(&text, &t).unwrap()).unwrap();
     }
-    let engine = SearchEngine { store: &store, text: &text, image: &image, weights: W };
+    let engine = SearchEngine { store: &store, text: &text, image_text: &image, weights: W };
     let mut times: Vec<f64> = (0..50)
         .map(|i| {
             let t = Instant::now();

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::embed::{ImageEmbedder, OnnxTextEmbedder, SiglipEmbedder, TextEmbedder};
+use crate::embed::{ImageEmbedder, ImageTextEmbedder, OnnxTextEmbedder, SiglipText, SiglipVision, TextEmbedder};
 use crate::error::{Error, Result};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -77,7 +77,14 @@ pub fn load_text_embedder(cfg: &ModelConfig, models_dir: &Path) -> Result<Box<dy
     Ok(Box::new(OnnxTextEmbedder::load(c, &models_dir.join(&c.hf_repo))?))
 }
 
+/// Image tower only (indexing).
 pub fn load_image_embedder(cfg: &ModelConfig, models_dir: &Path) -> Result<Box<dyn ImageEmbedder>> {
     let c = &cfg.image_embedder;
-    Ok(Box::new(SiglipEmbedder::load(c, &models_dir.join(&c.hf_repo))?))
+    Ok(Box::new(SiglipVision::load(c, &models_dir.join(&c.hf_repo))?))
+}
+
+/// Text tower of the image model (search). Same `model_id` as [`load_image_embedder`].
+pub fn load_image_text_embedder(cfg: &ModelConfig, models_dir: &Path) -> Result<Box<dyn ImageTextEmbedder>> {
+    let c = &cfg.image_embedder;
+    Ok(Box::new(SiglipText::load(c, &models_dir.join(&c.hf_repo))?))
 }

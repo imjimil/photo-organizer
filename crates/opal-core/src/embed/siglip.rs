@@ -5,21 +5,32 @@ use ort::value::Tensor;
 use tokenizers::{PaddingParams, PaddingStrategy, Tokenizer, TruncationParams};
 
 use super::onnx::{model_err, output_index, OnnxSession};
-use super::{normalize, ImageEmbedder};
+use super::{normalize, ImageEmbedder, ImageTextEmbedder};
 use crate::error::{Error, Result};
 use crate::models::ImageModelConfig;
 
 const BATCH: usize = 16;
 
-pub(crate) struct SiglipEmbedder {
+fn model_id(cfg: &ImageModelConfig) -> String {
+    format!("{}@{}", cfg.hf_repo, cfg.vision_onnx)
+}
+
+/// SigLIP image tower (~1.7 GB). Loaded only while the image stage of indexing runs.
+pub(crate) struct SiglipVision {
     id: String,
     cfg: ImageModelConfig,
     vision: OnnxSession,
+}
+
+/// SigLIP text tower (~2.8 GB), for searching images by description.
+pub(crate) struct SiglipText {
+    id: String,
+    cfg: ImageModelConfig,
     text: OnnxSession,
     tokenizer: Tokenizer,
 }
 
-impl SiglipEmbedder {
+impl SiglipText {
     pub fn load(cfg: &ImageModelConfig, dir: &Path) -> Result<Self> {
         let mut tokenizer = Tokenizer::from_file(dir.join(&cfg.tokenizer_file)).map_err(model_err)?;
         let pad_id = tokenizer.get_padding().map(|p| p.pad_id).unwrap_or(0);
@@ -27,13 +38,13 @@ impl SiglipEmbedder {
         tokenizer
             .with_truncation(Some(TruncationParams { max_length: cfg.text_max_tokens, ..Default::default() }))
             .map_err(model_err)?;
-        Ok(Self {
-            id: format!("{}@{}", cfg.hf_repo, cfg.vision_onnx),
-            vision: OnnxSession::load(&dir.join(&cfg.vision_onnx))?,
-            text: OnnxSession::load(&dir.join(&cfg.text_onnx))?,
-            tokenizer,
-            cfg: cfg.clone(),
-        })
+        Ok(Self { id: model_id(cfg), text: OnnxSession::load(&dir.join(&cfg.text_onnx))?, tokenizer, cfg: cfg.clone() })
+    }
+}
+
+impl SiglipVision {
+    pub fn load(cfg: &ImageModelConfig, dir: &Path) -> Result<Self> {
+        Ok(Self { id: model_id(cfg), vision: OnnxSession::load(&dir.join(&cfg.vision_onnx))?, cfg: cfg.clone() })
     }
 
     /// Resize to the model square (bicubic), scale to [-1, 1], CHW.
@@ -63,7 +74,7 @@ impl SiglipEmbedder {
     }
 }
 
-impl ImageEmbedder for SiglipEmbedder {
+impl ImageEmbedder for SiglipVision {
     fn model_id(&self) -> &str {
         &self.id
     }
@@ -95,6 +106,15 @@ impl ImageEmbedder for SiglipEmbedder {
             }
         }
         out
+    }
+}
+
+impl ImageTextEmbedder for SiglipText {
+    fn model_id(&self) -> &str {
+        &self.id
+    }
+    fn dim(&self) -> usize {
+        self.cfg.dim
     }
     fn embed_text(&self, q: &str) -> Result<Vec<f32>> {
         let q = if self.cfg.lowercase_text { q.to_lowercase() } else { q.to_string() };

@@ -16,7 +16,7 @@ import { termsOf } from './lib/text'
 import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
 
 const PAGE = 400
-const IDLE: IndexStatus = { running: false, phase: 'idle', done: 0, total: 0, error: null }
+const IDLE: IndexStatus = { running: false, phase: 'idle', done: 0, total: 0, error: null, paused: null }
 type Filter = 'all' | 'words' | 'visual'
 
 const stored = <T,>(key: string, fallback: T): T => {

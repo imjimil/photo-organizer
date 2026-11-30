@@ -171,8 +171,8 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
     blocking(move || {
         let start = std::time::Instant::now();
         let plan = parse(&query);
-        let m = e.models()?;
-        let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image: m.image.as_ref(), weights: m.weights };
+        let m = e.search_models()?;
+        let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), weights: m.weights };
         let mut seen = HashSet::new();
         let mut cards = Vec::new();
         for h in se.search(&plan, limit * 2).map_err(s)? {

@@ -62,7 +62,7 @@ fn library() -> (tempfile::TempDir, Store, FakeOcr, Vec<PathBuf>) {
 
 fn run(store: &Store, ocr: &dyn Ocr, text: &dyn TextEmbedder, cancel: &CancelToken, stop_after: Option<usize>) -> Result<opal_core::jobs::Tier1Stats> {
     let image = FakeImageEmbedder { dim: 16 };
-    let t = Tier1 { store, ocr, text, image: &image };
+    let t = Tier1 { store, ocr, text, image: &image, gate: &|| opal_core::jobs::Gate::Go };
     t.run(cancel, &|p| {
         if stop_after.is_some_and(|n| p.stage == Stage::Ocr && p.done >= n) {
             cancel.cancel();
@@ -153,7 +153,7 @@ fn text_search_is_ready_before_image_embedding() {
     let image = FakeImageEmbedder { dim: 16 };
     let text = FakeTextEmbedder { dim: 16 };
     let order = std::sync::Mutex::new(Vec::<Stage>::new());
-    Tier1 { store: &store, ocr: &ocr, text: &text, image: &image }
+    Tier1 { store: &store, ocr: &ocr, text: &text, image: &image, gate: &|| opal_core::jobs::Gate::Go }
         .run(&CancelToken::new(), &|p| {
             let mut o = order.lock().unwrap();
             if o.last() != Some(&p.stage) {
@@ -176,4 +176,19 @@ fn file_gone_mid_index_stays_pending_not_failed() {
     ocr.0.remove(&paths[1]);
     let s = run(&store, &ocr, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
     assert_eq!((s.ocr, s.image_embedded, s.failed), (1, 1, 0));
+}
+
+#[test]
+fn tier1_waits_while_gated() {
+    use opal_core::jobs::Gate;
+    let (_d, store, ocr, _) = library();
+    let (text, image) = (FakeTextEmbedder { dim: 16 }, FakeImageEmbedder { dim: 16 });
+    let calls = AtomicUsize::new(0);
+    let gate = || if calls.fetch_add(1, Ordering::SeqCst) < 2 { Gate::Wait("x") } else { Gate::Go };
+    let paused = std::sync::Mutex::new(Vec::new());
+    let s = Tier1 { store: &store, ocr: &ocr, text: &text, image: &image, gate: &gate }
+        .run(&CancelToken::new(), &|p| paused.lock().unwrap().push(p.paused))
+        .unwrap();
+    assert!(paused.lock().unwrap().contains(&Some("x")));
+    assert_eq!((s.ocr, s.image_embedded), (10, 10));
 }

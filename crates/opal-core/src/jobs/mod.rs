@@ -2,4 +2,4 @@
 
 mod tier1;
 
-pub use tier1::{Progress, Tier1, Tier1Stats};
+pub use tier1::{Gate, Progress, Tier1, Tier1Stats};

@@ -119,3 +119,12 @@ fn remove_source_deletes_its_images() {
     assert!(s.list_sources().unwrap().is_empty());
     assert_eq!(s.stats().unwrap().images, 0);
 }
+
+#[test]
+fn settings_roundtrip() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.setting("index_on_battery").unwrap(), None);
+    store.set_setting("index_on_battery", "1").unwrap();
+    store.set_setting("index_on_battery", "0").unwrap();
+    assert_eq!(store.setting("index_on_battery").unwrap().as_deref(), Some("0"));
+}

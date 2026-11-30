@@ -105,8 +105,8 @@ export function Sidebar(p: Props) {
         <div className="status" aria-live="polite">
           <div className="status-row">
             <span>
-              {PHASE[p.status.phase]}
-              {p.status.total > 0 && ` ${Math.floor((100 * p.status.done) / p.status.total)}%`}
+              {p.status.paused ?? PHASE[p.status.phase]}
+              {!p.status.paused && p.status.total > 0 && ` ${Math.floor((100 * p.status.done) / p.status.total)}%`}
             </span>
             <button onClick={p.onPause}>Pause</button>
           </div>

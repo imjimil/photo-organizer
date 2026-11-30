@@ -1,11 +1,13 @@
 //! App state around `opal-core`: one store, lazily loaded models, one background indexing job.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use opal_core::embed::{ImageEmbedder, TextEmbedder};
-use opal_core::jobs::Tier1;
+use opal_core::embed::{ImageEmbedder, ImageTextEmbedder, TextEmbedder};
+use opal_core::error::Result as CoreResult;
+use opal_core::jobs::{Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken};
-use opal_core::models::{load_image_embedder, load_text_embedder, FusionWeights, ModelConfig};
+use opal_core::models::{load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig};
 use opal_core::ocr::native_ocr;
 use opal_core::store::Store;
 use opal_core::types::Stage;
@@ -14,10 +16,44 @@ use tauri::{AppHandle, Emitter};
 
 const MODELS_TOML: &str = include_str!("../../eval/models.toml");
 
-pub struct Models {
-    pub text: Box<dyn TextEmbedder>,
-    pub image: Box<dyn ImageEmbedder>,
+/// Search models free themselves after this long unused.
+const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
+/// Indexing waits while less than this is free, so the Mac never swap-thrashes.
+const MIN_FREE_MEMORY: u64 = 1536 * 1024 * 1024;
+pub const SETTING_INDEX_ON_BATTERY: &str = "index_on_battery";
+
+/// What search needs: the text embedder and the image model's text tower (~4 GB). Indexing shares `text`.
+pub struct SearchModels {
+    pub text: Arc<dyn TextEmbedder>,
+    pub image_text: Box<dyn ImageTextEmbedder>,
     pub weights: FusionWeights,
+}
+
+/// The image tower (~1.7 GB file), loaded on the first image batch and freed when the job ends.
+struct LazyVision<'a> {
+    cfg: &'a ModelConfig,
+    dir: &'a Path,
+    id: String,
+    slot: Mutex<Option<Box<dyn ImageEmbedder>>>,
+}
+
+impl ImageEmbedder for LazyVision<'_> {
+    fn model_id(&self) -> &str {
+        &self.id
+    }
+    fn dim(&self) -> usize {
+        self.cfg.image_embedder.dim
+    }
+    fn embed_images(&self, paths: &[&Path]) -> Vec<CoreResult<Vec<f32>>> {
+        let mut slot = self.slot.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_none() {
+            match load_image_embedder(self.cfg, self.dir) {
+                Ok(m) => *slot = Some(m),
+                Err(e) => return paths.iter().map(|_| Err(opal_core::error::Error::Model(e.to_string()))).collect(),
+            }
+        }
+        slot.as_ref().map(|m| m.embed_images(paths)).unwrap_or_default()
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -29,13 +65,17 @@ pub struct IndexStatus {
     pub done: usize,
     pub total: usize,
     pub error: Option<String>,
+    /// Why indexing is waiting ("Paused on battery"), if it is.
+    pub paused: Option<String>,
 }
 
 pub struct Engine {
     pub store: Arc<Store>,
     pub thumbs: PathBuf,
     models_dir: PathBuf,
-    models: Mutex<Option<Arc<Models>>>,
+    cfg: ModelConfig,
+    text: Mutex<Option<Arc<dyn TextEmbedder>>>,
+    search_models: Mutex<Option<(Arc<SearchModels>, Instant)>>,
     job: Mutex<Option<CancelToken>>,
     pub status: Arc<Mutex<IndexStatus>>,
 }
@@ -60,27 +100,82 @@ impl Engine {
             store: Arc::new(store),
             thumbs: cache_dir.join("thumbs-v2"),
             models_dir,
-            models: Mutex::new(None),
+            cfg: ModelConfig::from_toml(MODELS_TOML).map_err(|e| e.to_string())?,
+            text: Mutex::new(None),
+            search_models: Mutex::new(None),
             job: Mutex::new(None),
             status: Arc::new(Mutex::new(IndexStatus { phase: "idle", ..Default::default() })),
         })
     }
 
-    /// Loads both embedders on first use (~1.5 s, ~4 GB) and keeps them for the session.
-    pub fn models(&self) -> Result<Arc<Models>, String> {
-        let mut slot = self.models.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(m) = slot.as_ref() {
+    fn missing(&self, e: opal_core::error::Error) -> String {
+        format!("Search models not found in {}: {e}", self.models_dir.display())
+    }
+
+    /// The text embedder (~1.2 GB), shared by search and indexing.
+    fn text_model(&self) -> Result<Arc<dyn TextEmbedder>, String> {
+        let mut slot = self.text.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(t) = slot.as_ref() {
+            return Ok(t.clone());
+        }
+        let t: Arc<dyn TextEmbedder> = Arc::from(load_text_embedder(&self.cfg, &self.models_dir).map_err(|e| self.missing(e))?);
+        *slot = Some(t.clone());
+        Ok(t)
+    }
+
+    /// Loads the search models on first use (~1.5 s) and keeps them until [`IDLE_UNLOAD`] passes unused.
+    pub fn search_models(&self) -> Result<Arc<SearchModels>, String> {
+        let mut slot = self.search_models.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((m, used)) = slot.as_mut() {
+            *used = Instant::now();
             return Ok(m.clone());
         }
-        let cfg = ModelConfig::from_toml(MODELS_TOML).map_err(|e| e.to_string())?;
-        let missing = |e: opal_core::error::Error| format!("Search models not found in {}: {e}", self.models_dir.display());
-        let m = Arc::new(Models {
-            text: load_text_embedder(&cfg, &self.models_dir).map_err(missing)?,
-            image: load_image_embedder(&cfg, &self.models_dir).map_err(missing)?,
-            weights: cfg.fusion,
+        let m = Arc::new(SearchModels {
+            text: self.text_model()?,
+            image_text: load_image_text_embedder(&self.cfg, &self.models_dir).map_err(|e| self.missing(e))?,
+            weights: self.cfg.fusion,
         });
-        *slot = Some(m.clone());
+        *slot = Some((m.clone(), Instant::now()));
         Ok(m)
+    }
+
+    /// Frees models nobody used for [`IDLE_UNLOAD`]. Called once a minute by the idle ticker.
+    fn unload_idle(&self) {
+        let idle = {
+            let mut slot = self.search_models.lock().unwrap_or_else(|p| p.into_inner());
+            let idle = slot.as_ref().is_some_and(|(_, used)| used.elapsed() >= IDLE_UNLOAD);
+            if idle {
+                *slot = None;
+            }
+            slot.is_none()
+        };
+        let indexing = self.job.lock().unwrap_or_else(|p| p.into_inner()).is_some();
+        if idle && !indexing {
+            *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+    }
+
+    pub fn start_idle_ticker(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(60));
+            match me.upgrade() {
+                Some(e) => e.unload_idle(),
+                None => return,
+            }
+        });
+    }
+
+    /// `Wait` on battery (unless allowed in Settings) or when free memory is low.
+    fn gate(&self) -> Gate {
+        let allow_battery = self.store.setting(SETTING_INDEX_ON_BATTERY).ok().flatten().as_deref() == Some("1");
+        if !allow_battery && opal_core::sys::on_battery() {
+            Gate::Wait("Paused on battery")
+        } else if opal_core::sys::available_memory() < MIN_FREE_MEMORY {
+            Gate::Wait("Waiting for free memory")
+        } else {
+            Gate::Go
+        }
     }
 
     pub fn cancel_index(&self) {
@@ -102,6 +197,7 @@ impl Engine {
         };
         let me = self.clone();
         std::thread::spawn(move || {
+            lower_thread_priority();
             let set = |s: IndexStatus| {
                 *me.status.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
                 let _ = app.emit("index-status", s);
@@ -114,6 +210,7 @@ impl Engine {
                 _ => None,
             };
             set(IndexStatus { running: false, phase: "idle", error, ..Default::default() });
+            me.unload_idle();
         });
     }
 
@@ -124,15 +221,28 @@ impl Engine {
         };
         let sources = self.store.list_sources().map_err(err)?;
         for (i, s) in sources.iter().filter(|s| s.enabled).enumerate() {
-            set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), error: None });
+            set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), ..Default::default() });
             scan_source(&self.store, s, &self.thumbs, cancel).map_err(err)?;
         }
-        let models = self.models()?;
+        let text = self.text_model()?;
         let ocr = native_ocr().map_err(err)?;
-        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: models.text.as_ref(), image: models.image.as_ref() };
+        let ic = &self.cfg.image_embedder;
+        let vision = LazyVision { cfg: &self.cfg, dir: &self.models_dir, id: format!("{}@{}", ic.hf_repo, ic.vision_onnx), slot: Mutex::new(None) };
+        let gate = || self.gate();
+        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, gate: &gate };
         tier1
-            .run(cancel, &|p| set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None }))
+            .run(cancel, &|p| {
+                set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) })
+            })
             .map_err(err)?;
-        Ok(())
+        Ok(()) // `vision` drops here, freeing the image tower
+    }
+}
+
+/// Indexing threads run at utility QoS so the UI and other apps stay responsive.
+fn lower_thread_priority() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
     }
 }

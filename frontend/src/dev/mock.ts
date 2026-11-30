@@ -19,7 +19,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   return { ...c, favorite: favs.has(r.id), matched }
 }
 
-let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null }
+let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }
 const listeners = new Set<(s: IndexStatus) => void>()
 setInterval(() => {
   status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 3 }

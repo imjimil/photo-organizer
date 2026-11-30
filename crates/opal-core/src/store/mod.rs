@@ -16,7 +16,7 @@ pub use fts::FtsQuery;
 use crate::error::{Error, Result};
 use crate::types::{ContentHash, ImageId, SourceId, Stage};
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql")];
 
 /// Visible = image not deleted, source enabled and online.
 const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1";
@@ -440,6 +440,17 @@ impl Store {
         tx.execute("DELETE FROM fts_text WHERE content_hash = ?", [&h.0])?;
         tx.execute("INSERT INTO fts_text (content_hash, text) VALUES (?, ?)", params![h.0, fts::squash(text)])?;
         tx.commit()?;
+        Ok(())
+    }
+
+    // ---- settings ----
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT value FROM settings WHERE key = ?", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [key, value])?;
         Ok(())
     }
 

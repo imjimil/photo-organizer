@@ -17,7 +17,9 @@ pub fn run() {
             for s in engine.store.list_sources()? {
                 scope.allow_directory(&s.path, true)?;
             }
-            app.manage(Arc::new(engine));
+            let engine = Arc::new(engine);
+            engine.start_idle_ticker();
+            app.manage(engine);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::filters::passes;
 use super::{rrf, SearchMode, SearchPlan};
-use crate::embed::{ImageEmbedder, TextEmbedder};
+use crate::embed::{ImageTextEmbedder, TextEmbedder};
 use crate::error::{Error, Result};
 use crate::models::FusionWeights;
 use crate::store::{FtsQuery, Store};
@@ -35,7 +35,7 @@ pub struct Hit {
 pub struct SearchEngine<'a> {
     pub store: &'a Store,
     pub text: &'a dyn TextEmbedder,
-    pub image: &'a dyn ImageEmbedder,
+    pub image_text: &'a dyn ImageTextEmbedder,
     pub weights: FusionWeights,
 }
 
@@ -60,7 +60,7 @@ impl SearchEngine<'_> {
         let vectors = if plan.meaning_text.is_empty() {
             None
         } else {
-            Some((self.text.embed_query(&plan.meaning_text)?, self.image.embed_text(&plan.meaning_text)?))
+            Some((self.text.embed_query(&plan.meaning_text)?, self.image_text.embed_text(&plan.meaning_text)?))
         };
         let mut depth = DEPTH;
         loop {
@@ -86,7 +86,7 @@ impl SearchEngine<'_> {
             let words = plan.meaning_text.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect();
             fts = hashes(self.store.fts(&FtsQuery { words, any_word: true, ..Default::default() }, depth)?);
             text_vec = self.knn(VecKind::TextQuote, self.text.model_id(), tq, depth)?;
-            image_vec = self.knn(VecKind::Image, self.image.model_id(), iq, depth)?;
+            image_vec = self.knn(VecKind::Image, self.image_text.model_id(), iq, depth)?;
         }
         let exhausted = exact.len() < exact_depth && [&fts, &text_vec, &image_vec].iter().all(|l| l.len() < depth);
         let w = self.weights;
