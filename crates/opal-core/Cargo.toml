@@ -12,6 +12,7 @@ rayon = "1"
 walkdir = "2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sqlite-vec = "0.1"
+serde_json = "1.0.154"
 
 [dev-dependencies]
 tempfile = "3"
