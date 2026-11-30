@@ -1,0 +1,79 @@
+//! Model configuration (`eval/models.toml` format) and loaders.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::embed::{ImageEmbedder, OnnxTextEmbedder, SiglipEmbedder, TextEmbedder};
+use crate::error::{Error, Result};
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Pooling {
+    LastToken,
+    Mean,
+    Cls,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct TextModelConfig {
+    pub hf_repo: String,
+    pub onnx_file: String,
+    pub tokenizer_file: String,
+    pub pooling: Pooling,
+    pub dim: usize,
+    pub max_tokens: usize,
+    #[serde(default)]
+    pub query_prefix: String,
+    #[serde(default)]
+    pub doc_prefix: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ImageModelConfig {
+    pub hf_repo: String,
+    pub vision_onnx: String,
+    pub text_onnx: String,
+    pub tokenizer_file: String,
+    pub image_size: u32,
+    pub dim: usize,
+    #[serde(default = "default_text_max")]
+    pub text_max_tokens: usize,
+    #[serde(default)]
+    pub lowercase_text: bool,
+}
+
+fn default_text_max() -> usize {
+    64
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub struct FusionWeights {
+    pub w_fts: f32,
+    pub w_text_vec: f32,
+    pub w_image_vec: f32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ModelConfig {
+    pub text_embedder: TextModelConfig,
+    pub image_embedder: ImageModelConfig,
+    pub fusion: FusionWeights,
+}
+
+impl ModelConfig {
+    pub fn load(path: &Path) -> Result<Self> {
+        toml::from_str(&std::fs::read_to_string(path)?).map_err(|e| Error::InvalidInput(format!("{}: {e}", path.display())))
+    }
+}
+
+/// Model files live at `<models_dir>/<hf_repo>/<file>`.
+pub fn load_text_embedder(cfg: &ModelConfig, models_dir: &Path) -> Result<Box<dyn TextEmbedder>> {
+    let c = &cfg.text_embedder;
+    Ok(Box::new(OnnxTextEmbedder::load(c, &models_dir.join(&c.hf_repo))?))
+}
+
+pub fn load_image_embedder(cfg: &ModelConfig, models_dir: &Path) -> Result<Box<dyn ImageEmbedder>> {
+    let c = &cfg.image_embedder;
+    Ok(Box::new(SiglipEmbedder::load(c, &models_dir.join(&c.hf_repo))?))
+}
