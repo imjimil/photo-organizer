@@ -48,6 +48,24 @@ impl Store {
         Ok(())
     }
 
+    /// The stored vector for `h`, or `None` when it has none for this model.
+    pub fn vector(&self, kind: VecKind, model_id: &str, h: &ContentHash) -> Result<Option<Vec<f32>>> {
+        let table = match self.vec_table(kind, model_id) {
+            Ok(t) => t,
+            Err(Error::NotFound(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let blob: Option<Vec<u8>> = self
+            .conn()
+            .query_row(
+                &format!("SELECT v.embedding FROM {table} v JOIN hashes h ON h.id = v.rowid WHERE h.content_hash = ?"),
+                [&h.0],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(blob.map(|b| b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()))
+    }
+
     /// Nearest neighbours as `(hash, cosine similarity)`, most similar first.
     pub fn knn(&self, kind: VecKind, model_id: &str, q: &[f32], k: usize) -> Result<Vec<(ContentHash, f32)>> {
         let table = self.vec_table(kind, model_id)?;

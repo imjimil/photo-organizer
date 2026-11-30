@@ -11,10 +11,6 @@ use crate::models::ImageModelConfig;
 
 const BATCH: usize = 16;
 
-fn model_id(cfg: &ImageModelConfig) -> String {
-    format!("{}@{}", cfg.hf_repo, cfg.vision_onnx)
-}
-
 /// SigLIP image tower (~1.7 GB). Loaded only while the image stage of indexing runs.
 pub(crate) struct SiglipVision {
     id: String,
@@ -38,13 +34,13 @@ impl SiglipText {
         tokenizer
             .with_truncation(Some(TruncationParams { max_length: cfg.text_max_tokens, ..Default::default() }))
             .map_err(model_err)?;
-        Ok(Self { id: model_id(cfg), text: OnnxSession::load(&dir.join(&cfg.text_onnx))?, tokenizer, cfg: cfg.clone() })
+        Ok(Self { id: cfg.model_id(), text: OnnxSession::load(&dir.join(&cfg.text_onnx))?, tokenizer, cfg: cfg.clone() })
     }
 }
 
 impl SiglipVision {
     pub fn load(cfg: &ImageModelConfig, dir: &Path) -> Result<Self> {
-        Ok(Self { id: model_id(cfg), vision: OnnxSession::load(&dir.join(&cfg.vision_onnx))?, cfg: cfg.clone() })
+        Ok(Self { id: cfg.model_id(), vision: OnnxSession::load(&dir.join(&cfg.vision_onnx))?, cfg: cfg.clone() })
     }
 
     /// Resize to the model square (bicubic), scale to [-1, 1], CHW.

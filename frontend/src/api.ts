@@ -92,6 +92,7 @@ export interface Api {
   page(view: View, offset: number, limit: number): Promise<Card[]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
+  similar(id: number, limit: number): Promise<Card[]>
   setFavorite(ids: number[], on: boolean): Promise<void>
   albums(): Promise<Album[]>
   createAlbum(name: string): Promise<number>
@@ -120,6 +121,7 @@ const tauri: Api = {
   page: (view, offset, limit) => invoke('page', { view, offset, limit }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
+  similar: (id, limit) => invoke('similar', { id, limit }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
   albums: () => invoke('albums'),
   createAlbum: (name) => invoke('create_album', { name }),

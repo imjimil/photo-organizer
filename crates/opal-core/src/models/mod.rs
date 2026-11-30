@@ -74,6 +74,28 @@ impl ModelConfig {
     pub fn from_toml(text: &str) -> Result<Self> {
         toml::from_str(text).map_err(|e| Error::InvalidInput(e.to_string()))
     }
+
+    /// Id the text embedder stores its vectors under (no model load needed).
+    pub fn text_model_id(&self) -> String {
+        self.text_embedder.model_id()
+    }
+
+    /// Id both SigLIP towers report (no model load needed).
+    pub fn image_model_id(&self) -> String {
+        self.image_embedder.model_id()
+    }
+}
+
+impl TextModelConfig {
+    pub fn model_id(&self) -> String {
+        format!("{}@{}", self.hf_repo, self.onnx_file)
+    }
+}
+
+impl ImageModelConfig {
+    pub fn model_id(&self) -> String {
+        format!("{}@{}", self.hf_repo, self.vision_onnx)
+    }
 }
 
 /// Model files live at `<models_dir>/<hf_repo>/<file>`.

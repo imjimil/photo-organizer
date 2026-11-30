@@ -138,6 +138,10 @@ impl Engine {
         })
     }
 
+    pub fn config(&self) -> &ModelConfig {
+        &self.cfg
+    }
+
     pub fn models_dir(&self) -> &Path {
         &self.models_dir
     }
@@ -340,8 +344,7 @@ impl Engine {
         }
         let text = self.text_model()?;
         let ocr = native_ocr().map_err(err)?;
-        let ic = &self.cfg.image_embedder;
-        let vision = LazyVision { cfg: &self.cfg, dir: &self.models_dir, id: format!("{}@{}", ic.hf_repo, ic.vision_onnx), slot: Mutex::new(None) };
+        let vision = LazyVision { cfg: &self.cfg, dir: &self.models_dir, id: self.cfg.image_model_id(), slot: Mutex::new(None) };
         let gate = || self.gate();
         let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, gate: &gate };
         tier1

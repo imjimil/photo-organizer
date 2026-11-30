@@ -27,7 +27,7 @@ impl OnnxTextEmbedder {
         let pad_id = tokenizer.get_padding().map(|p| p.pad_id as i64).unwrap_or(0);
         tokenizer.with_padding(None);
         Ok(Self {
-            id: format!("{}@{}", cfg.hf_repo, cfg.onnx_file),
+            id: cfg.model_id(),
             session: OnnxSession::load(&dir.join(&cfg.onnx_file))?,
             tokenizer,
             pad_id,

@@ -21,12 +21,18 @@ interface Props {
   onCopyImage: (card: Card) => void
   onMenu: (x: number, y: number, entries: MenuEntry[]) => void
   albumEntries: (ids: number[]) => MenuEntry[]
+  /** Leave the viewer and list images like this one. */
+  onShowSimilar: (card: Card) => void
+  /** Switch to images like `card`, opening `cards[index]`. */
+  onOpenSimilar: (card: Card, cards: Card[], index: number) => void
   toast: (msg: string) => void
 }
 
 const STRIP = 64
 const TOP = 52
 const INFO = 352
+/** Similar images shown in the info panel (two rows of three). */
+const SIMILAR = 6
 
 function fit(card: Card, info: boolean): DOMRect {
   const w = window.innerWidth - (info ? INFO : 0) - 64
@@ -50,6 +56,7 @@ export function Viewer(p: Props) {
   const [open, setOpen] = useState(false)
   const [loaded, setDetail] = useState<Detail | null>(null)
   const [fullId, setFullId] = useState<number | null>(null)
+  const [similar, setSimilar] = useState<{ id: number; cards: Card[] } | null>(null)
   const [, setSize] = useState(0)
   const closing = useRef(false)
   const detail = loaded?.card.id === card.id ? loaded : null
@@ -84,6 +91,17 @@ export function Viewer(p: Props) {
       live = false
     }
   }, [card.id])
+
+  useEffect(() => {
+    if (!p.infoOpen) return
+    let live = true
+    // Fetch a full page so "Show All" and opening one need no second round-trip.
+    api.similar(card.id, 120).then((cards) => live && setSimilar({ id: card.id, cards }), () => {})
+    return () => {
+      live = false
+    }
+  }, [card.id, p.infoOpen])
+  const similarCards = similar?.id === card.id ? similar.cards : null
 
   const close = useCallback(() => {
     if (closing.current) return
@@ -126,6 +144,7 @@ export function Viewer(p: Props) {
     const r = e.currentTarget.getBoundingClientRect()
     p.onMenu(r.right - 220, r.bottom + 6, [
       { label: 'Copy Image', icon: 'image', run: () => p.onCopyImage(card) },
+      { label: 'Show Similar', icon: 'photos', run: () => p.onShowSimilar(card) },
       { label: 'Add to Album', icon: 'album', submenu: p.albumEntries([card.id]) },
       'separator',
       { label: revealLabel, icon: 'reveal', run: () => api.reveal(card.path).catch((err) => p.toast(String(err))) },
@@ -229,6 +248,21 @@ export function Viewer(p: Props) {
               </>
             )}
           </dl>
+          {similarCards && similarCards.length > 0 && (
+            <section className="info-similar" aria-label="Similar quotes">
+              <div className="info-similar-head">
+                <span>Similar</span>
+                {similarCards.length > SIMILAR && <button onClick={() => p.onShowSimilar(card)}>Show All</button>}
+              </div>
+              <div className="info-similar-grid">
+                {similarCards.slice(0, SIMILAR).map((c, i) => (
+                  <button key={c.id} onClick={() => p.onOpenSimilar(card, similarCards, i)} aria-label={c.name} title={c.name}>
+                    <img src={api.src(c.thumb)} alt="" draggable={false} loading="lazy" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <div className="info-actions">
             <button className="btn primary" onClick={() => p.onCopyText([card.id])} disabled={!detail?.text.trim()}>
               Copy Text

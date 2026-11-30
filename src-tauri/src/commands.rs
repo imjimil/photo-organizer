@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use opal_core::library::thumbnail_path;
-use opal_core::search::{parse, SearchEngine};
+use opal_core::search::{parse, similar as similar_to, SearchEngine};
 use opal_core::store::{ImageRow, LibraryStats, View};
 use opal_core::types::{ContentHash, ImageId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -191,6 +191,25 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
         let mut exact = plan.exact_phrases.clone();
         exact.extend(plan.include_words.iter().cloned());
         Ok(SearchResult { cards, exact, elapsed_ms: start.elapsed().as_millis() as u64 })
+    })
+    .await
+}
+
+/// Images most like `id` by look and meaning, from stored vectors (no model load).
+#[tauri::command]
+pub async fn similar(engine: Eng<'_>, id: i64, limit: usize) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let cfg = e.config();
+        let hits = similar_to(&e.store, &cfg.text_model_id(), &cfg.image_model_id(), &row.file.content_hash, limit).map_err(s)?;
+        let mut cards = Vec::with_capacity(hits.len());
+        for (h, _) in hits {
+            if let Some(r) = e.store.images_for_hash(&h).map_err(s)?.into_iter().next() {
+                cards.push(card(&e, r));
+            }
+        }
+        Ok(cards)
     })
     .await
 }

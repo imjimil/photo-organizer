@@ -33,6 +33,11 @@ const downloadListeners = new Set<(e: DownloadEvent) => void>()
 let downloadTimer: number | undefined
 
 export const mock: Api = {
+  async similar(id, limit) {
+    await wait(60)
+    const i = rows.findIndex((r) => r.id === id)
+    return rows.filter((_, j) => j !== i && (j * 7 + i) % 5 === 0).slice(0, limit).map((r) => card(r))
+  },
   async modelStatus() {
     return { ready: modelsReady, missingBytes: modelsReady ? 0 : MODEL_BYTES, dir: '~/Library/Application Support/com.opal.gallery/models' }
   },

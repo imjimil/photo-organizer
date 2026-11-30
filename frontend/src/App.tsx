@@ -63,6 +63,7 @@ export default function App() {
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
     progress: null,
@@ -75,8 +76,11 @@ export default function App() {
   const seq = useRef(0)
 
   const searching = query.trim() !== ''
-  const grouped = !searching && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
-  const shown = useMemo(() => (searching && result ? result.cards : grouped ? byDateDesc(cards) : cards), [searching, result, grouped, cards])
+  const grouped = !searching && !similarTo && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
+  const shown = useMemo(
+    () => (similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards),
+    [similarTo, searching, result, grouped, cards],
+  )
 
   const toast = useCallback((msg: string) => {
     setToastMsg(msg)
@@ -216,6 +220,7 @@ export default function App() {
   }, [])
 
   const goTo = (v: View) => {
+    setSimilarTo(null)
     setQuery('')
     setSelection(new Set())
     setFilter('all')
@@ -228,6 +233,7 @@ export default function App() {
     const fix = (c: Card) => (set.has(c.id) ? { ...c, ...patch } : c)
     setCards((cs) => cs.map(fix))
     setResult((r) => r && { ...r, cards: r.cards.map(fix) })
+    setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
   }
 
   const setFavorite = async (ids: number[], on: boolean) => {
@@ -334,6 +340,23 @@ export default function App() {
     } else openAt(index)
   }
 
+  /** Shows images like `c` in the grid; `open` opens one of them in the viewer. */
+  const showSimilar = useCallback(
+    async (c: Card, open?: { cards: Card[]; index: number }) => {
+      try {
+        const cards = open?.cards ?? (await api.similar(c.id, 120))
+        setSelection(new Set())
+        setSimilarTo({ cards })
+        scroller.current?.scrollTo({ top: 0 })
+        if (open) setViewer((v) => v && { ...v, index: open.index })
+        else setViewer(null)
+      } catch (e) {
+        toast(String(e))
+      }
+    },
+    [toast],
+  )
+
   const tileMenu = (index: number, e: MouseEvent) => {
     const c = shown[index]
     const ids = selection.has(c.id) ? [...selection] : [c.id]
@@ -344,6 +367,7 @@ export default function App() {
       entries: [
         ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
         { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
+        ...(ids.length === 1 ? [{ label: 'Show Similar', icon: 'photos' as const, run: () => void showSimilar(c) }] : []),
         ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
         'separator',
         { label: allFav ? 'Unfavorite' : 'Favorite', icon: 'heart', run: () => void setFavorite(ids, !allFav) },
@@ -370,6 +394,7 @@ export default function App() {
       else if (cmd && e.key === '-') setZoom(zoom - 1)
       else if (cmd && e.key === ',') setSettings(true)
       else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
+      else if (e.key === 'Escape' && similarTo && !typing) setSimilarTo(null)
       else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
         const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
         if (Number.isFinite(i)) openAt(i)
@@ -395,8 +420,10 @@ export default function App() {
             ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
             : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'quote' : 'quotes'}`
-  const title = searching ? 'Results' : viewName
-  const subtitle = searching
+  const title = similarTo ? 'Similar' : searching ? 'Results' : viewName
+  const subtitle = similarTo
+    ? `${count(similarTo.cards.length)} alike in look or meaning`
+    : searching
     ? result
       ? `${count(result.cards.length)} for “${query.trim()}”`
       : 'Searching…'
@@ -456,7 +483,11 @@ export default function App() {
           searchRef={searchRef}
           zoom={zoom}
           selected={selection.size}
-          onQuery={setQuery}
+          onQuery={(q) => {
+            setSimilarTo(null)
+            setQuery(q)
+          }}
+          onBack={similarTo ? () => setSimilarTo(null) : undefined}
           onCommit={(q) => remember(q)}
           onZoom={setZoom}
           onClearSelection={() => setSelection(new Set())}
@@ -519,6 +550,11 @@ export default function App() {
             />
           ) : noSources ? (
             <Welcome dropping={dropping} onAdd={addFolder} />
+          ) : similarTo && similarTo.cards.length === 0 ? (
+            <div className="nothing">
+              <h2>No similar quotes yet</h2>
+              <p>Opal finds similar quotes once their words and look have been analyzed.{status.running && ' Indexing is still running.'}</p>
+            </div>
           ) : searching && searchError ? (
             <div className="nothing">
               <h2>Search isn’t available yet</h2>
@@ -570,7 +606,7 @@ export default function App() {
                 })
               }
               onContext={tileMenu}
-              onEnd={!searching && more ? () => void load(view, false, cards.length) : undefined}
+              onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length) : undefined}
             />
           )}
         </div>
@@ -596,6 +632,8 @@ export default function App() {
           onCopyImage={(c) => void doCopyImage(c)}
           onMenu={(x, y, entries) => setMenu({ x, y, entries })}
           albumEntries={albumEntries}
+          onShowSimilar={(c) => void showSimilar(c)}
+          onOpenSimilar={(c, cards, index) => void showSimilar(c, { cards, index })}
           toast={toast}
         />
       )}

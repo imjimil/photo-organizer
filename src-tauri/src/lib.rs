@@ -34,6 +34,7 @@ pub fn run() {
             commands::remove_from_album,
             commands::search,
             commands::image_detail,
+            commands::similar,
             commands::sources,
             commands::add_source,
             commands::remove_source,

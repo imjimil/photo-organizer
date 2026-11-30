@@ -19,6 +19,8 @@ interface Props {
   onZoom: (z: number) => void
   onClearSelection: () => void
   onSettings: () => void
+  /** Shown as a back button before the title (e.g. leaving Similar). */
+  onBack?: () => void
 }
 
 /** Unified title-bar toolbar; swaps to selection actions while items are selected (Google Photos). */
@@ -35,6 +37,11 @@ export function Toolbar({ searchRef, ...p }: Props) {
         </div>
       ) : (
         <>
+          {p.onBack && (
+            <button className="tb-btn back" onClick={p.onBack} aria-label="Back" title="Back (Esc)">
+              <Icon name="left" />
+            </button>
+          )}
           <div className="tb-title" data-tauri-drag-region>
             <h1>{p.title}</h1>
             <p>{p.subtitle}</p>
