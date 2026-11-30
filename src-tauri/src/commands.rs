@@ -437,3 +437,111 @@ pub async fn trash_duplicates(app: AppHandle, engine: Eng<'_>, groups: Vec<Vec<i
     engine.start_index(app); // the scan notices the files are gone
     Ok(moved)
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailureDto {
+    id: i64,
+    name: String,
+    path: String,
+    thumb: Option<String>,
+    /// "reading" | "understanding" | "looking", matching the indexing phases.
+    stage: &'static str,
+    reason: String,
+}
+
+/// Images that could not be indexed, with the reason. Files no longer in the library are left out.
+#[tauri::command]
+pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::new();
+        for f in e.store.failures().map_err(s)? {
+            let Some(row) = f.files.into_iter().next() else { continue };
+            let thumb = thumbnail_path(&e.thumbs, &f.content_hash);
+            out.push(FailureDto {
+                id: row.id.0,
+                name: row.file.rel_path.rsplit('/').next().unwrap_or(&row.file.rel_path).to_string(),
+                path: row.abs_path.to_string_lossy().into_owned(),
+                thumb: thumb.exists().then(|| thumb.to_string_lossy().into_owned()),
+                stage: match f.stage {
+                    opal_core::types::Stage::Ocr => "reading",
+                    opal_core::types::Stage::TextEmbed => "understanding",
+                    opal_core::types::Stage::ImageEmbed => "looking",
+                },
+                reason: f.reason,
+            });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Clears failures (all, or only `ids`) and starts indexing so they are tried again.
+#[tauri::command]
+pub fn retry_failed(app: AppHandle, engine: Eng<'_>, ids: Option<Vec<i64>>) -> Res<()> {
+    match ids {
+        None => {
+            engine.store.retry_failed().map_err(s)?;
+        }
+        Some(ids) => {
+            for id in ids {
+                if let Some(row) = engine.store.image(ImageId(id)).map_err(s)? {
+                    engine.store.retry_failed_hash(&row.file.content_hash).map_err(s)?;
+                }
+            }
+        }
+    }
+    engine.start_index(app);
+    Ok(())
+}
+
+/// Plain-text report for bug reports: versions, machine, index counts and recent log lines, home folder hidden.
+#[tauri::command]
+pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
+    let st = engine.store.stats().map_err(s)?;
+    let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
+    let log_dir = app.path().app_log_dir().map_err(s)?;
+    let text = format!(
+        "Opal {version}\nOS: {os} {arch}\nMemory: {avail} free of {total}\nModels: {models} ({ready})\n\
+         Library: {images} images, {read} text read, {understood} understood, {seen} analyzed, {failed} need attention\n\
+         Index: {status:?}\n\n--- recent log ---\n{log}\n",
+        version = app.package_info().version,
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        avail = gb(opal_core::sys::available_memory()),
+        total = gb(opal_core::sys::total_memory()),
+        models = engine.models_dir().display(),
+        ready = if engine.missing_model_bytes() == 0 { "ready" } else { "missing" },
+        images = st.images,
+        read = st.ocr_done,
+        understood = st.text_done,
+        seen = st.image_done,
+        failed = st.failed,
+        status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+        log = crate::logging::tail(&log_dir, 200),
+    );
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    Ok(crate::logging::redact_home(&text, &home))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsDto {
+    index_on_battery: bool,
+}
+
+#[tauri::command]
+pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
+    let on = engine.store.setting(crate::engine::SETTING_INDEX_ON_BATTERY).map_err(s)?;
+    Ok(SettingsDto { index_on_battery: on.as_deref() == Some("1") })
+}
+
+#[tauri::command]
+pub fn set_setting(engine: Eng<'_>, key: String, on: bool) -> Res<()> {
+    let key = match key.as_str() {
+        "indexOnBattery" => crate::engine::SETTING_INDEX_ON_BATTERY,
+        _ => return Err(format!("unknown setting {key}")),
+    };
+    engine.store.set_setting(key, if on { "1" } else { "0" }).map_err(s)
+}

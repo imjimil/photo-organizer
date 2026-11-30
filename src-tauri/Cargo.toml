@@ -19,7 +19,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 opal-core = { path = "../crates/opal-core" }
 trash = "5.4.0"
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

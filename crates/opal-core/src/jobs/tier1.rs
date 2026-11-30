@@ -122,6 +122,7 @@ impl Tier1<'_> {
                     }
                     Err(_) if !w.abs_path.exists() => {} // drive unplugged / file moved: stays pending for the next run
                     Err(e) => {
+                        tracing::warn!(path = %w.abs_path.display(), "reading text failed: {e}");
                         self.store.mark_failed(Stage::Ocr, &w.content_hash, &e.to_string())?;
                         bad += 1;
                     }
@@ -155,6 +156,7 @@ impl Tier1<'_> {
                     }
                     Err(_) if !w.abs_path.exists() => {}
                     Err(e) => {
+                        tracing::warn!(path = %w.abs_path.display(), "image analysis failed: {e}");
                         self.store.mark_failed(Stage::ImageEmbed, &w.content_hash, &e.to_string())?;
                         bad += 1;
                     }
@@ -164,6 +166,7 @@ impl Tier1<'_> {
             stats.failed += bad;
             meter.tick(ok, bad);
         }
+        tracing::info!(?stats, degraded_ocr = self.ocr.degraded(), "tier 1 finished");
         Ok(stats)
     }
 
@@ -203,6 +206,7 @@ impl Tier1<'_> {
         let vectors = match self.text.embed_documents(&texts) {
             Ok(v) => v,
             Err(e) => {
+                tracing::warn!(items = with_text.len(), "text embedding failed: {e}");
                 for (w, _) in &with_text {
                     self.store.mark_failed(Stage::TextEmbed, &w.content_hash, &e.to_string())?;
                 }

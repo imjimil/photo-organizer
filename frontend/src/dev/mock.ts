@@ -38,7 +38,33 @@ let dupes: { ids: number[]; trash: number[] }[] = [
   { ids: [rows[12]?.id, rows[13]?.id], trash: [rows[13]?.id] },
 ].filter((g) => g.ids.every((id) => id !== undefined))
 
+let failed = rows.slice(100, 103).map((r, i) => ({
+  id: r.id,
+  name: r.name,
+  path: r.path,
+  thumb: r.thumb,
+  stage: (['reading', 'looking', 'looking'] as const)[i],
+  reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
+}))
+const settings = { indexOnBattery: false }
+
 export const mock: Api = {
+  async failures() {
+    await wait(80)
+    return failed
+  },
+  async retryFailed(ids) {
+    failed = ids ? failed.filter((f) => !ids.includes(f.id)) : []
+  },
+  async diagnostics() {
+    return 'Opal 0.1.0 (mock)'
+  },
+  async settings() {
+    return { ...settings }
+  },
+  async setSetting(key, on) {
+    settings[key] = on
+  },
   async duplicates() {
     await wait(120)
     return dupes.map((g) => ({ cards: g.ids.map((id) => card(rows.find((r) => r.id === id)!)), trash: g.trash }))
@@ -153,7 +179,7 @@ export const mock: Api = {
   addSource: async () => {},
   removeSource: async () => {},
   async overview() {
-    return { status, images: rows.length, read: 244, understood: 241, seen: status.done, failed: 0 }
+    return { status, images: rows.length, read: 244, understood: 241, seen: status.done, failed: failed.length }
   },
   startIndex: async () => {},
   cancelIndex: async () => {},

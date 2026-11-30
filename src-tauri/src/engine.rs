@@ -280,7 +280,7 @@ impl Engine {
         *slot = None; // stop the old watcher first
         match Watcher::start(roots, WATCH_DEBOUNCE, on_change) {
             Ok(w) => *slot = Some(w),
-            Err(e) => eprintln!("opal: {e}"),
+            Err(e) => tracing::warn!("folder watching unavailable: {e}"),
         }
     }
 

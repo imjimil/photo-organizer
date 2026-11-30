@@ -165,5 +165,6 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     cancel.check()?;
     report.missing = store.mark_missing(&source.id, &seen)?;
     store.set_source_scanned(&source.id)?;
+    tracing::info!(source = %source.name, added = report.added, missing = report.missing, failed = report.failed, "scan finished");
     Ok(report)
 }

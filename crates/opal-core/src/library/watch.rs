@@ -40,7 +40,7 @@ impl Watcher {
         .map_err(|e| Error::InvalidInput(format!("cannot watch folders: {e}")))?;
         for root in roots.iter().filter(|r| r.is_dir()) {
             if let Err(e) = inner.watch(root, RecursiveMode::Recursive) {
-                eprintln!("opal: not watching {}: {e}", root.display());
+                tracing::warn!("not watching {}: {e}", root.display());
             }
         }
         std::thread::spawn(move || {

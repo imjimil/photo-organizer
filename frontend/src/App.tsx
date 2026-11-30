@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Sort, type Source, type View } from './api'
+import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Sort, type Source, type View } from './api'
 import { Grid } from './components/Grid'
 import { Icon } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
@@ -10,6 +10,7 @@ import { Viewer } from './components/Viewer'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
+import { AttentionSheet } from './components/AttentionSheet'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc } from './lib/dates'
 import { remember } from './lib/recent'
@@ -64,6 +65,8 @@ export default function App() {
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [attention, setAttention] = useState<Failure[] | null | false>(false)
+  const [indexOnBattery, setIndexOnBattery] = useState<boolean | null>(null)
   const [sort, setSort] = useState<Sort>({ kind: 'newest' })
   const [dupes, setDupes] = useState<DupGroup[] | null>(null)
   const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
@@ -190,6 +193,10 @@ export default function App() {
     }, 250)
     return () => window.clearTimeout(t)
   }, [sent])
+
+  useEffect(() => {
+    if (settings) api.settings().then((x) => setIndexOnBattery(x.indexOnBattery), () => {})
+  }, [settings])
 
   // Theme
   useEffect(() => {
@@ -702,7 +709,7 @@ export default function App() {
         />
       )}
 
-      {settings && (
+      {settings && attention === false && (
         <SettingsSheet
           overview={overview}
           sources={sources ?? []}
@@ -715,7 +722,39 @@ export default function App() {
             toast('Rescanning folders')
           }}
           onPause={() => void api.cancelIndex()}
+          onAttention={() => {
+            setAttention(null)
+            api.failures().then(setAttention, (e) => toast(String(e)))
+          }}
+          indexOnBattery={indexOnBattery}
+          onIndexOnBattery={(on) => {
+            setIndexOnBattery(on)
+            api.setSetting('indexOnBattery', on).catch((e) => toast(String(e)))
+          }}
+          onCopyDiagnostics={() =>
+            api
+              .diagnostics()
+              .then((t) => navigator.clipboard.writeText(t))
+              .then(() => toast('Diagnostics copied'), (e) => toast(String(e)))
+          }
           onClose={() => setSettings(false)}
+        />
+      )}
+      {attention !== false && (
+        <AttentionSheet
+          failures={attention}
+          toast={toast}
+          onClose={() => setAttention(false)}
+          onRetry={(ids) => {
+            api.retryFailed(ids).then(
+              () => {
+                toast(ids?.length === 1 ? 'Trying again' : 'Trying all again')
+                setAttention((a) => (a && ids ? a.filter((f) => !ids.includes(f.id)) : []))
+                refreshMeta()
+              },
+              (e) => toast(String(e)),
+            )
+          }}
         />
       )}
 

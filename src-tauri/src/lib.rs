@@ -1,15 +1,22 @@
 mod commands;
 mod engine;
+mod logging;
 
 use std::sync::Arc;
 
 use tauri::Manager;
+
+/// Keeps the log writer flushing for the app's lifetime.
+struct LogGuard(#[allow(dead_code)] std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>>);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Some(guard) = app.path().app_log_dir().ok().and_then(|d| logging::init(&d)) {
+                app.manage(LogGuard(std::sync::Mutex::new(Some(guard))));
+            }
             let engine = engine::Engine::open(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
             // The webview may only load thumbnails and the user's own source folders.
             let scope = app.asset_protocol_scope();
@@ -46,6 +53,11 @@ pub fn run() {
             commands::model_status,
             commands::duplicates,
             commands::trash_duplicates,
+            commands::failures,
+            commands::retry_failed,
+            commands::diagnostics,
+            commands::settings,
+            commands::set_setting,
             commands::download_models,
             commands::cancel_download,
         ])

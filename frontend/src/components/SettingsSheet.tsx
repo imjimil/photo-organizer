@@ -13,6 +13,10 @@ interface Props {
   onRemoveFolder: (s: Source) => void
   onRescan: () => void
   onPause: () => void
+  onAttention: () => void
+  indexOnBattery: boolean | null
+  onIndexOnBattery: (on: boolean) => void
+  onCopyDiagnostics: () => void
   onClose: () => void
 }
 
@@ -54,12 +58,33 @@ export function SettingsSheet(p: Props) {
           <div className="stat"><b>{n(o?.images)}</b><span>Quotes</span></div>
           <div className="stat"><b>{n(o?.read)}</b><span>Text read</span></div>
           <div className="stat"><b>{n(o?.seen)}</b><span>Images analyzed</span></div>
-          <div className="stat"><b>{n(o?.failed)}</b><span>Couldn’t open</span></div>
+          {o && o.failed > 0 ? (
+            <button className="stat attention" onClick={p.onAttention}>
+              <b>{n(o.failed)}</b>
+              <span>Need attention</span>
+            </button>
+          ) : (
+            <div className="stat"><b>0</b><span>Need attention</span></div>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
           <button className="btn" onClick={p.onRescan}>Rescan Folders</button>
           {o?.status.running && <button className="btn" onClick={p.onPause}>Pause Indexing</button>}
         </div>
+        <label className="list switch-row">
+          <span className="main">
+            <span>Index on battery power</span>
+            <span>When off, indexing waits until this computer is plugged in.</span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="switch"
+            checked={p.indexOnBattery ?? false}
+            disabled={p.indexOnBattery === null}
+            onChange={(e) => p.onIndexOnBattery(e.target.checked)}
+          />
+        </label>
       </section>
       <section>
         <h3>Appearance</h3>
@@ -69,6 +94,20 @@ export function SettingsSheet(p: Props) {
               {t === 'system' ? 'Automatic' : t === 'light' ? 'Light' : 'Dark'}
             </button>
           ))}
+        </div>
+      </section>
+      <section>
+        <h3>Troubleshooting</h3>
+        <div className="list">
+          <div className="list-row">
+            <div className="main">
+              <div>Copy Diagnostics</div>
+              <div>Version, library counts and recent log lines. No images or quote text.</div>
+            </div>
+            <button className="btn" onClick={p.onCopyDiagnostics}>
+              Copy
+            </button>
+          </div>
         </div>
       </section>
     </Sheet>

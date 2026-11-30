@@ -97,12 +97,30 @@ export interface DownloadEvent {
   finished: boolean
 }
 
+export interface Failure {
+  id: number
+  name: string
+  path: string
+  thumb: string | null
+  stage: 'reading' | 'understanding' | 'looking'
+  reason: string
+}
+
+export interface Settings {
+  indexOnBattery: boolean
+}
+
 export interface Api {
   page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
   similar(id: number, limit: number): Promise<Card[]>
   duplicates(): Promise<DupGroup[]>
+  failures(): Promise<Failure[]>
+  retryFailed(ids?: number[]): Promise<void>
+  diagnostics(): Promise<string>
+  settings(): Promise<Settings>
+  setSetting(key: keyof Settings, on: boolean): Promise<void>
   trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
   albums(): Promise<Album[]>
@@ -134,6 +152,11 @@ const tauri: Api = {
   imageDetail: (id) => invoke('image_detail', { id }),
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),
+  failures: () => invoke('failures'),
+  retryFailed: (ids) => invoke('retry_failed', { ids }),
+  diagnostics: () => invoke('diagnostics'),
+  settings: () => invoke('settings'),
+  setSetting: (key, on) => invoke('set_setting', { key, on }),
   trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
   albums: () => invoke('albums'),

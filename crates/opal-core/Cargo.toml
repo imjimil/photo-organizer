@@ -21,6 +21,7 @@ sysinfo = { version = "0.38.4", default-features = false, features = ["system"] 
 sha2 = "0.11.2"
 ureq = { version = "3.5.2", default-features = false, features = ["native-tls"] }
 notify = "9.0.0"
+tracing = "0.1.44"
 
 [dev-dependencies]
 tempfile = "3"

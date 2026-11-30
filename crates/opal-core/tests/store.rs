@@ -128,3 +128,29 @@ fn settings_roundtrip() {
     store.set_setting("index_on_battery", "0").unwrap();
     assert_eq!(store.setting("index_on_battery").unwrap().as_deref(), Some("0"));
 }
+
+#[test]
+fn failures_include_visible_files() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    seed(&s, &src, "copy/a.png", b"a");
+    s.mark_failed(Stage::ImageEmbed, &h, "bad pixels").unwrap();
+    let f = s.failures().unwrap();
+    assert_eq!(f.len(), 1);
+    let mut files: Vec<_> = f[0].files.iter().map(|r| r.file.rel_path.clone()).collect();
+    files.sort();
+    assert_eq!(files, vec!["a.png", "copy/a.png"]);
+}
+
+#[test]
+fn retry_one_hash_only() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    let b = seed(&s, &src, "b.png", b"b");
+    s.mark_failed(Stage::Ocr, &a, "x").unwrap();
+    s.mark_failed(Stage::Ocr, &b, "y").unwrap();
+    s.retry_failed_hash(&a).unwrap();
+    let left: Vec<_> = s.failures().unwrap().into_iter().map(|f| f.content_hash).collect();
+    assert_eq!(left, vec![b]);
+    assert_eq!(s.pending(Stage::Ocr, "fake", 10).unwrap().len(), 1);
+}

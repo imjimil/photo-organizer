@@ -105,6 +105,8 @@ pub struct Failure {
     pub content_hash: ContentHash,
     pub stage: Stage,
     pub reason: String,
+    /// Visible files with this content (empty when all are gone or offline).
+    pub files: Vec<ImageRow>,
 }
 
 pub struct Store {
@@ -444,20 +446,31 @@ impl Store {
         self.set_stage(stage, h, "", "failed", Some(reason))
     }
 
+    /// Clears one image's failures so it is retried on the next run.
+    pub fn retry_failed_hash(&self, h: &ContentHash) -> Result<()> {
+        self.conn().execute("DELETE FROM stage_status WHERE status = 'failed' AND content_hash = ?", [&h.0])?;
+        Ok(())
+    }
+
     /// Clears failures so they are retried on the next run.
     pub fn retry_failed(&self) -> Result<usize> {
         Ok(self.conn().execute("DELETE FROM stage_status WHERE status = 'failed'", [])?)
     }
 
+    /// Failed stages, oldest first, each with the visible files it affects.
     pub fn failures(&self) -> Result<Vec<Failure>> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT content_hash, stage, error FROM stage_status WHERE status = 'failed' ORDER BY updated_at")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (h, stage, reason) = row?;
+        let rows: Vec<(String, String, Option<String>)> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT content_hash, stage, error FROM stage_status WHERE status = 'failed' ORDER BY updated_at")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for (h, stage, reason) in rows {
             let stage = Stage::ALL.into_iter().find(|s| s.as_str() == stage).ok_or_else(|| Error::Db(format!("bad stage {stage}")))?;
-            out.push(Failure { content_hash: ContentHash(h), stage, reason: reason.unwrap_or_default() });
+            let h = ContentHash(h);
+            let files = self.images_for_hash(&h)?;
+            out.push(Failure { content_hash: h, stage, reason: reason.unwrap_or_default(), files });
         }
         Ok(out)
     }
