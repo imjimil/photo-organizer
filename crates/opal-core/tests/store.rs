@@ -188,3 +188,28 @@ fn add_source_rejects_nested_and_aliased_folders() {
     }
     assert!(s.add_source("Other", &other).is_ok());
 }
+
+#[test]
+fn changed_ocr_text_invalidates_its_meaning_vector() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.ensure_vec_table(VecKind::TextQuote, "txt", 2).unwrap();
+    s.put_ocr(&h, "fast", "keep goign").unwrap();
+    s.mark_done(Stage::Ocr, &h, "fast").unwrap();
+    s.put_vector(VecKind::TextQuote, "txt", &h, &[1.0, 0.0]).unwrap();
+    s.mark_done(Stage::TextEmbed, &h, "txt").unwrap();
+    s.put_ocr(&h, "accurate", "keep goign").unwrap(); // same words: nothing to redo
+    assert!(s.pending(Stage::TextEmbed, "txt", 10).unwrap().is_empty());
+    s.put_ocr(&h, "accurate", "keep going").unwrap();
+    assert_eq!(s.pending(Stage::TextEmbed, "txt", 10).unwrap().len(), 1);
+    assert_eq!(s.vector(VecKind::TextQuote, "txt", &h).unwrap(), None);
+}
+
+#[test]
+fn has_pending_can_ignore_fallback_results() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.mark_done(Stage::Ocr, &h, "vision-fast").unwrap();
+    assert!(s.has_pending(&[(Stage::Ocr, "vision")]).unwrap());
+    assert!(!s.has_pending_except(Stage::Ocr, "vision", "vision-fast").unwrap());
+}

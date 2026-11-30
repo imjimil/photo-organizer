@@ -421,6 +421,17 @@ impl Store {
         Ok(false)
     }
 
+    /// Like [`Store::has_pending`] for one stage, but items already done by `except` (a fallback engine)
+    /// don't count, so a degraded engine does not reload models just to skip them.
+    pub fn has_pending_except(&self, stage: Stage, model_id: &str, except: &str) -> Result<bool> {
+        for w in self.pending(stage, model_id, usize::MAX)? {
+            if self.stage_model(stage, &w.content_hash)?.as_deref() != Some(except) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Visible hashes with no `done` row for `model_id` and no `failed` row for `stage`.
     /// `TextEmbed` additionally requires OCR to be done.
     pub fn pending(&self, stage: Stage, model_id: &str, limit: usize) -> Result<Vec<WorkItem>> {
@@ -510,6 +521,19 @@ impl Store {
     pub fn put_ocr(&self, h: &ContentHash, engine: &str, text: &str) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let old: Option<String> = tx.query_row("SELECT text FROM ocr WHERE content_hash = ?", [&h.0], |r| r.get(0)).optional()?;
+        if old.as_deref().is_some_and(|o| o != text) {
+            // The words changed (e.g. the accurate OCR model replaced fallback text): the meaning vector is stale.
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage = 'text_embed'", [&h.0])?;
+            let tables: Vec<String> = {
+                let mut stmt = tx.prepare("SELECT table_name FROM vec_tables WHERE kind = 'text_quote'")?;
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for t in tables {
+                tx.execute(&format!("DELETE FROM {t} WHERE rowid = (SELECT id FROM hashes WHERE content_hash = ?)"), [&h.0])?;
+            }
+        }
         tx.execute("INSERT OR REPLACE INTO ocr (content_hash, engine, text) VALUES (?, ?, ?)", params![h.0, engine, text])?;
         tx.execute("DELETE FROM fts_text WHERE content_hash = ?", [&h.0])?;
         tx.execute("INSERT INTO fts_text (content_hash, text) VALUES (?, ?)", params![h.0, fts::squash(text)])?;

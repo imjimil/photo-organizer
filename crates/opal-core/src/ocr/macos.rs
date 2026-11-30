@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 use objc2::rc::autoreleasepool;
 use objc2::AllocAnyThread;
@@ -8,7 +8,7 @@ use objc2_vision::{
     VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
 };
 
-use super::{join_lines, require_file, Ocr, OcrText};
+use super::{join_lines, require_file, FallbackTracker, Ocr, OcrText};
 use crate::error::{Error, Result};
 
 pub struct VisionOcr;
@@ -19,8 +19,8 @@ impl Ocr for VisionOcr {
     }
 
     /// Accurate model first; if Vision fails to run it (seen on macOS 27.2 as an `e5rt` error 13 while the
-    /// fast model still works), fall back to the fast model and mark the text for a later redo. After the first
-    /// such fallback this process goes straight to the fast model.
+    /// fast model still works), fall back to the fast model and mark the text for a later redo. After
+    /// several fallbacks in a row (not one odd image) this process goes straight to the fast model.
     fn recognize(&self, path: &Path) -> Result<OcrText> {
         require_file(path)?;
         let fast = |t: OcrText| OcrText { engine: Some(FAST_ENGINE), ..t };
@@ -28,10 +28,13 @@ impl Ocr for VisionOcr {
             return recognize(path, VNRequestTextRecognitionLevel::Fast).map(fast);
         }
         match recognize(path, VNRequestTextRecognitionLevel::Accurate) {
-            Ok(t) => Ok(t),
+            Ok(t) => {
+                FALLBACKS.primary_ok();
+                Ok(t)
+            }
             Err(accurate) => match recognize(path, VNRequestTextRecognitionLevel::Fast) {
                 Ok(t) => {
-                    ACCURATE_BROKEN.store(true, Ordering::Relaxed);
+                    FALLBACKS.fell_back();
                     Ok(fast(t))
                 }
                 Err(_) => Err(accurate), // the image itself is unreadable
@@ -40,12 +43,12 @@ impl Ocr for VisionOcr {
     }
 
     fn degraded(&self) -> bool {
-        ACCURATE_BROKEN.load(Ordering::Relaxed)
+        FALLBACKS.degraded()
     }
 }
 
-/// Set once the accurate model failed and the fast one worked in this process.
-static ACCURATE_BROKEN: AtomicBool = AtomicBool::new(false);
+/// Process-wide: degraded once the accurate model failed (and the fast one worked) several images in a row.
+static FALLBACKS: FallbackTracker = FallbackTracker { in_a_row: AtomicUsize::new(0), degraded: AtomicBool::new(false) };
 const FAST_ENGINE: &str = "apple-vision-fast";
 
 fn recognize(path: &Path, level: VNRequestTextRecognitionLevel) -> Result<OcrText> {

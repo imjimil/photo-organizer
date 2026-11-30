@@ -344,8 +344,14 @@ impl Engine {
         }
         let ocr = native_ocr().map_err(err)?;
         let (text_id, image_id) = (self.cfg.text_model_id(), self.cfg.image_model_id());
-        let stages = [(Stage::Ocr, ocr.engine_id()), (Stage::TextEmbed, text_id.as_str()), (Stage::ImageEmbed, image_id.as_str())];
-        if !self.store.has_pending(&stages).map_err(err)? {
+        let ocr_work = if ocr.degraded() {
+            // Text already read by the fallback model is kept until the accurate model works again (next launch).
+            self.store.has_pending_except(Stage::Ocr, ocr.engine_id(), &format!("{}-fast", ocr.engine_id())).map_err(err)?
+        } else {
+            self.store.has_pending(&[(Stage::Ocr, ocr.engine_id())]).map_err(err)?
+        };
+        let stages = [(Stage::TextEmbed, text_id.as_str()), (Stage::ImageEmbed, image_id.as_str())];
+        if !ocr_work && !self.store.has_pending(&stages).map_err(err)? {
             return Ok(()); // nothing new: don't load ~1.2 GB of models just to find that out
         }
         let text = self.text_model()?;

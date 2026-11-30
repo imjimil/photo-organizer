@@ -33,6 +33,32 @@ pub trait Ocr: Send + Sync {
     }
 }
 
+/// Decides when an engine's primary model is broken rather than one image being odd: after
+/// [`FallbackTracker::LIMIT`] fallbacks in a row the engine counts as degraded for the rest of the process.
+#[derive(Debug, Default)]
+pub struct FallbackTracker {
+    pub(crate) in_a_row: std::sync::atomic::AtomicUsize,
+    pub(crate) degraded: std::sync::atomic::AtomicBool,
+}
+
+impl FallbackTracker {
+    pub const LIMIT: usize = 3;
+
+    pub fn primary_ok(&self) {
+        self.in_a_row.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn fell_back(&self) {
+        if self.in_a_row.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 >= Self::LIMIT {
+            self.degraded.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn degraded(&self) -> bool {
+        self.degraded.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 pub fn native_ocr() -> Result<Box<dyn Ocr>> {
     #[cfg(target_os = "macos")]
     return Ok(Box::new(macos::VisionOcr));
@@ -53,4 +79,27 @@ pub(crate) fn require_file(path: &Path) -> Result<()> {
 pub(crate) fn join_lines(lines: Vec<(String, f32)>) -> OcrText {
     let confidence = if lines.is_empty() { 1.0 } else { lines.iter().map(|l| l.1).sum::<f32>() / lines.len() as f32 };
     OcrText { text: lines.into_iter().map(|l| l.0).collect::<Vec<_>>().join("\n"), confidence, engine: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FallbackTracker;
+
+    #[test]
+    fn one_odd_image_does_not_degrade() {
+        let t = FallbackTracker::default();
+        t.fell_back();
+        t.primary_ok();
+        t.fell_back();
+        assert!(!t.degraded());
+    }
+
+    #[test]
+    fn consecutive_fallbacks_degrade() {
+        let t = FallbackTracker::default();
+        for _ in 0..3 {
+            t.fell_back();
+        }
+        assert!(t.degraded());
+    }
 }
