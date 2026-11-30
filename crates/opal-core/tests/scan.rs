@@ -149,3 +149,16 @@ fn heic_is_marked_failed_not_ignored() {
     assert_eq!(r.failed, 1);
     assert!(store.failures().unwrap().iter().any(|f| f.stage == Stage::Ocr));
 }
+
+#[test]
+fn rescan_regenerates_missing_thumbnail() {
+    let (_d, store, src) = setup();
+    let thumbs = src.path.with_file_name("thumbs");
+    scan(&store, &src);
+    let row = store.library_page(0, 1).unwrap().remove(0);
+    let path = opal_core::library::thumbnail_path(&thumbs, &row.file.content_hash);
+    assert!(store.thumb_size(&row.file.content_hash).unwrap().is_some());
+    std::fs::remove_file(&path).unwrap();
+    scan(&store, &src);
+    assert!(path.exists());
+}

@@ -59,15 +59,18 @@ fn list(root: &Path) -> Vec<Entry> {
         .collect()
 }
 
-/// Decodes once to validate the image and write its thumbnail (dimensions only when the thumbnail is cached).
-fn validate(abs: &Path, hash: &ContentHash, thumbs: &Path) -> std::result::Result<(u32, u32), String> {
+/// Decodes once to validate the image and write its trimmed thumbnail. Returns original dimensions and,
+/// when a thumbnail was written, its dimensions (a cached thumbnail is only measured).
+type Size = (u32, u32);
+
+fn validate(abs: &Path, hash: &ContentHash, thumbs: &Path) -> std::result::Result<(Size, Option<Size>), String> {
     let out = thumbnail_path(thumbs, hash);
     if out.exists() {
-        return image::image_dimensions(abs).map_err(|e| e.to_string());
+        return image::image_dimensions(abs).map(|d| (d, None)).map_err(|e| e.to_string());
     }
     let img = image::open(abs).map_err(|e| e.to_string())?;
-    write_thumbnail(&img, &out, THUMB_EDGE).map_err(|e| e.to_string())?;
-    Ok((img.width(), img.height()))
+    let t = write_thumbnail(&img, &out, THUMB_EDGE).map_err(|e| e.to_string())?;
+    Ok(((img.width(), img.height()), Some(t)))
 }
 
 /// Incrementally syncs one source into the store. A missing root marks the source offline and changes nothing else.
@@ -80,10 +83,16 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     }
     let mut seen = HashSet::new();
     let mut todo = Vec::new();
+    let mut stale = Vec::new();
     for e in list(&source.path) {
         seen.insert(e.rel.clone());
         match store.known_file(&source.id, &e.rel)? {
-            Some((size, mtime, _)) if size == e.size && mtime == e.mtime => report.unchanged += 1,
+            Some((size, mtime, h)) if size == e.size && mtime == e.mtime => {
+                report.unchanged += 1;
+                if !thumbnail_path(thumbs, &h).exists() {
+                    stale.push((e.abs.clone(), h));
+                }
+            }
             _ => todo.push(e),
         }
     }
@@ -102,9 +111,18 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
             first.entry(h).or_insert(&e.abs);
         }
     }
-    let dims: HashMap<&ContentHash, std::result::Result<(u32, u32), String>> =
-        first.into_par_iter().map(|(h, abs)| (h, validate(abs, h, thumbs))).collect();
+    let checked: HashMap<&ContentHash, _> = first.into_par_iter().map(|(h, abs)| (h, validate(abs, h, thumbs))).collect();
     cancel.check()?;
+    // Thumbnails lost from the cache (or from an older thumbnail version) for unchanged files.
+    let regenerated: Vec<_> = stale.par_iter().map(|(abs, h)| (h, validate(abs, h, thumbs))).collect();
+    let written = regenerated.iter().map(|(h, r)| (*h, r)).chain(checked.iter().map(|(h, r)| (*h, r)));
+    for (h, r) in written {
+        if let Ok((_, Some((w, ht)))) = r {
+            store.put_thumb(h, *w, *ht)?;
+        }
+    }
+    let dims: HashMap<&ContentHash, std::result::Result<Size, String>> =
+        checked.iter().map(|(h, r)| (*h, r.as_ref().map(|(d, _)| *d).map_err(Clone::clone))).collect();
     for (e, h) in &hashed {
         let h = match h {
             Ok(h) => h,

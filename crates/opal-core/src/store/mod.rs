@@ -1,5 +1,6 @@
 //! SQLite store: sources, images, per-stage status, OCR text (FTS5 trigram) and vectors (sqlite-vec).
 
+mod collections;
 mod fts;
 mod vectors;
 
@@ -15,7 +16,7 @@ pub use fts::FtsQuery;
 use crate::error::{Error, Result};
 use crate::types::{ContentHash, ImageId, SourceId, Stage};
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql")];
 
 /// Visible = image not deleted, source enabled and online.
 const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1";
@@ -61,6 +62,27 @@ pub struct ImageRow {
     pub id: ImageId,
     pub file: ImageFile,
     pub abs_path: PathBuf,
+    /// Trimmed thumbnail size, when one has been written.
+    pub thumb: Option<(u32, u32)>,
+    pub favorite: bool,
+}
+
+/// What a grid shows. Each lists one row per distinct content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum View {
+    All,
+    Favorites,
+    Recent,
+    Album(i64),
+    Folder(SourceId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Album {
+    pub id: i64,
+    pub name: String,
+    pub count: usize,
+    pub cover: Option<ContentHash>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,8 +199,8 @@ impl Store {
         let conn = self.conn();
         conn.execute("INSERT OR IGNORE INTO hashes (content_hash) VALUES (?)", [&f.content_hash.0])?;
         let id = conn.query_row(
-            "INSERT INTO images (source_id, rel_path, content_hash, size, mtime, width, height)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO images (source_id, rel_path, content_hash, size, mtime, width, height, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())
              ON CONFLICT (source_id, rel_path) DO UPDATE SET content_hash = ?3, size = ?4, mtime = ?5,
                width = ?6, height = ?7, deleted_at = NULL
              RETURNING id",
@@ -223,8 +245,12 @@ impl Store {
     fn image_rows(&self, filter: &str, p: &[&dyn rusqlite::ToSql]) -> Result<Vec<ImageRow>> {
         let conn = self.conn();
         let sql = format!(
-            "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path
-             FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE} AND {filter}"
+            "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path,
+                    th.width, th.height, f.content_hash IS NOT NULL
+             FROM images i JOIN sources s ON s.id = i.source_id
+             LEFT JOIN thumbs th ON th.content_hash = i.content_hash
+             LEFT JOIN favorites f ON f.content_hash = i.content_hash
+             WHERE {VISIBLE} AND {filter}"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(p, |r| {
@@ -232,6 +258,11 @@ impl Store {
             Ok(ImageRow {
                 id: ImageId(r.get(0)?),
                 abs_path: PathBuf::from(r.get::<_, String>(8)?).join(&rel),
+                thumb: match (r.get::<_, Option<u32>>(9)?, r.get::<_, Option<u32>>(10)?) {
+                    (Some(w), Some(h)) => Some((w, h)),
+                    _ => None,
+                },
+                favorite: r.get(11)?,
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
                     rel_path: rel,
@@ -255,17 +286,55 @@ impl Store {
         self.image_rows("1 ORDER BY i.mtime DESC, i.id DESC LIMIT ?", &[&(limit.min(i64::MAX as usize) as i64)])
     }
 
+    pub fn put_thumb(&self, h: &ContentHash, width: u32, height: u32) -> Result<()> {
+        self.conn().execute("INSERT OR REPLACE INTO thumbs (content_hash, width, height) VALUES (?, ?, ?)", params![h.0, width, height])?;
+        Ok(())
+    }
+
+    pub fn thumb_size(&self, h: &ContentHash) -> Result<Option<(u32, u32)>> {
+        Ok(self.conn().query_row("SELECT width, height FROM thumbs WHERE content_hash = ?", [&h.0], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
     pub fn image(&self, id: ImageId) -> Result<Option<ImageRow>> {
         Ok(self.image_rows("i.id = ?", &[&id.0])?.pop())
     }
 
-    /// Library view: one row per distinct content (lowest visible id), newest first.
+    /// Library view (newest first); kept for eval and older callers.
     pub fn library_page(&self, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
-        let filter =
-            "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
-                     WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1)
-             ORDER BY i.mtime DESC, i.id DESC LIMIT ? OFFSET ?";
-        self.image_rows(filter, &[&(limit as i64), &(offset as i64)])
+        self.page(&View::All, offset, limit)
+    }
+
+    /// One page of a view: one row per distinct content (its lowest visible id; within a folder view,
+    /// the lowest id in that folder).
+    pub fn page(&self, view: &View, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
+        let first = |scope: &str| {
+            format!(
+                "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
+                         WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope})"
+            )
+        };
+        let (lim, off) = (limit as i64, offset as i64);
+        match view {
+            View::All => self.image_rows(&format!("{} ORDER BY i.mtime DESC, i.id DESC LIMIT ? OFFSET ?", first("")), &[&lim, &off]),
+            View::Recent => self.image_rows(&format!("{} ORDER BY i.added_at DESC, i.id DESC LIMIT ? OFFSET ?", first("")), &[&lim, &off]),
+            View::Favorites => self.image_rows(
+                &format!("{} AND f.content_hash IS NOT NULL ORDER BY f.added_at DESC, i.id DESC LIMIT ? OFFSET ?", first("")),
+                &[&lim, &off],
+            ),
+            View::Album(id) => self.image_rows(
+                &format!(
+                    "{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?)
+                     ORDER BY (SELECT added_at FROM album_items WHERE album_id = ? AND content_hash = i.content_hash) DESC, i.id DESC
+                     LIMIT ? OFFSET ?",
+                    first("")
+                ),
+                &[id, id, &lim, &off],
+            ),
+            View::Folder(src) => self.image_rows(
+                &format!("i.source_id = ? AND {} ORDER BY i.mtime DESC, i.id DESC LIMIT ? OFFSET ?", first("AND j.source_id = i.source_id")),
+                &[&src.0, &lim, &off],
+            ),
+        }
     }
 
     /// Counts over visible distinct content.
