@@ -15,7 +15,7 @@ pub fn ensure_thumbnail(cache_dir: &Path, h: &ContentHash, src: &Path, max_edge:
     if out.exists() {
         return Ok(out);
     }
-    let img = image::open(src).map_err(|e| Error::Image(e.to_string()))?;
+    let img = super::decode::open(src)?;
     write_thumbnail(&img, &out, max_edge)?;
     Ok(out)
 }

@@ -50,7 +50,7 @@ impl SiglipVision {
     /// Resize to the model square (bicubic), scale to [-1, 1], CHW.
     fn pixels(&self, path: &Path) -> Result<Vec<f32>> {
         let s = self.cfg.image_size;
-        let img = image::open(path).map_err(|e| Error::Image(format!("{}: {e}", path.display())))?;
+        let img = crate::library::decode::open(path)?;
         let rgb = img.resize_exact(s, s, FilterType::CatmullRom).to_rgb8();
         let n = (s * s) as usize;
         let mut chw = vec![0.0f32; 3 * n];

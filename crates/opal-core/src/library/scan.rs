@@ -11,8 +11,8 @@ use crate::error::{Error, Result};
 use crate::store::{ImageFile, Source, Store};
 use crate::types::{ContentHash, Stage};
 
-/// Decodable formats plus common ones we can't decode yet (HEIC, TIFF, AVIF): those are listed so they
-/// surface as failures with a reason instead of silently never appearing.
+/// Every format [`super::decode`] opens. HEIC/HEIF/AVIF use the OS decoder; a machine without one
+/// (Windows without the HEIF extension) records a failure with the reason instead of hiding the file.
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "tif", "tiff", "avif"];
 const THUMB_EDGE: u32 = 512;
 
@@ -66,9 +66,9 @@ type Size = (u32, u32);
 fn validate(abs: &Path, hash: &ContentHash, thumbs: &Path) -> std::result::Result<(Size, Option<Size>), String> {
     let out = thumbnail_path(thumbs, hash);
     if out.exists() {
-        return image::image_dimensions(abs).map(|d| (d, None)).map_err(|e| e.to_string());
+        return super::decode::dimensions(abs).map(|d| (d, None)).map_err(|e| e.to_string());
     }
-    let img = image::open(abs).map_err(|e| e.to_string())?;
+    let img = super::decode::open(abs).map_err(|e| e.to_string())?;
     let t = write_thumbnail(&img, &out, THUMB_EDGE).map_err(|e| e.to_string())?;
     Ok(((img.width(), img.height()), Some(t)))
 }

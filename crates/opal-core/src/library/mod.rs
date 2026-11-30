@@ -1,5 +1,6 @@
 //! Library sources: incremental scanning, hashing, validation and thumbnails.
 
+pub mod decode;
 mod scan;
 mod thumbs;
 mod watch;
