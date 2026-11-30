@@ -87,13 +87,13 @@ fn row(id: i64, path: &std::path::Path) -> opal_core::store::ImageRow {
 }
 
 #[test]
+#[cfg(unix)] // needs a symlink; Windows symlinks require admin rights
 fn trash_check_refuses_the_same_file_seen_twice() {
     use opal_core::library::dupes::{files_to_trash, DupGroup};
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("q.png");
     std::fs::write(&file, b"x").unwrap();
     let alias = dir.path().join("alias.png");
-    #[cfg(unix)]
     std::os::unix::fs::symlink(&file, &alias).unwrap();
     let groups = [DupGroup { members: vec![row(1, &file), row(2, &alias)] }];
     assert!(files_to_trash(&groups, &[vec![2]]).is_err(), "trashing the alias would remove the only copy");
