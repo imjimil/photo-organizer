@@ -11,6 +11,8 @@ use crate::types::{Stage, VecKind};
 
 const OCR_CHUNK: usize = 8;
 const EMBED_CHUNK: usize = 32;
+/// Smaller SigLIP batches bound activation memory; 8 measured the same 1.8 img/s as 32 on CPU.
+const IMAGE_CHUNK: usize = 8;
 const OCR_THREADS: usize = 4;
 /// Texts shorter than this (non-space chars) are not worth a text vector.
 const MIN_TEXT_CHARS: usize = 3;
@@ -105,7 +107,7 @@ impl Tier1<'_> {
         }
 
         let mut meter = self.meter(Stage::ImageEmbed, self.image.model_id(), on_progress)?;
-        for chunk in self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
+        for chunk in self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?.chunks(IMAGE_CHUNK) {
             cancel.check()?;
             let paths: Vec<_> = chunk.iter().map(|w| w.abs_path.as_path()).collect();
             let (mut ok, mut bad) = (0, 0);

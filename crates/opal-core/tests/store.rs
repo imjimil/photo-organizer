@@ -71,3 +71,17 @@ fn offline_source_hidden_not_deleted() {
     s.set_source_online(&src, true).unwrap();
     assert!(s.visible_hashes().unwrap().contains(&h));
 }
+
+#[test]
+fn fts_phrase_matches_across_line_breaks() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h, "vision", "the grief stays\nand  we grow").unwrap();
+    for p in ["the grief stays and we grow", "stays  and\twe"] {
+        let q = FtsQuery { phrases: vec![p.into()], ..Default::default() };
+        assert_eq!(s.fts(&q, 10).unwrap().len(), 1, "{p}");
+    }
+    let short = FtsQuery { phrases: vec!["stays\nand".into()], words: vec!["we".into()], ..Default::default() };
+    assert_eq!(s.fts(&short, 10).unwrap().len(), 1, "LIKE fallback");
+    assert_eq!(s.ocr_text(&h).unwrap().unwrap(), "the grief stays\nand  we grow", "display text keeps line breaks");
+}

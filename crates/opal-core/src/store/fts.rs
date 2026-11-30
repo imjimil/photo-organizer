@@ -12,6 +12,11 @@ pub struct FtsQuery {
     pub any_word: bool,
 }
 
+/// OCR breaks quotes into lines; index and match on single-spaced text so phrases span line breaks.
+pub(crate) fn squash(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn quote(term: &str) -> String {
     format!("\"{}\"", term.replace('"', "\"\""))
 }
@@ -20,6 +25,7 @@ impl Store {
     /// Full-text matches, best first, scored `-bm25` (higher is better).
     /// Terms under 3 characters cannot use the trigram index and fall back to `LIKE` (unranked).
     pub fn fts(&self, q: &FtsQuery, k: usize) -> Result<Vec<(ContentHash, f64)>> {
+        let q = &FtsQuery { phrases: q.phrases.iter().map(|p| squash(p)).collect(), ..q.clone() };
         let terms: Vec<&String> = q.phrases.iter().chain(&q.words).filter(|t| !t.trim().is_empty()).collect();
         if terms.is_empty() {
             return Ok(vec![]);
@@ -46,7 +52,7 @@ impl Store {
         if !q.words.is_empty() {
             clauses.push(format!("({})", vec![cond; q.words.len()].join(if q.any_word { " OR " } else { " AND " })));
         }
-        let sql = format!("SELECT content_hash, 0.0 FROM ocr WHERE {} LIMIT {}", clauses.join(" AND "), k);
+        let sql = format!("SELECT content_hash, 0.0 FROM fts_text WHERE {} LIMIT {}", clauses.join(" AND "), k);
         let args: Vec<String> = q.phrases.iter().chain(&q.words).map(like).collect();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(args), |r| Ok((ContentHash(r.get(0)?), r.get(1)?)))?;

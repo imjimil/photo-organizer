@@ -324,7 +324,7 @@ impl Store {
         let tx = conn.transaction()?;
         tx.execute("INSERT OR REPLACE INTO ocr (content_hash, engine, text) VALUES (?, ?, ?)", params![h.0, engine, text])?;
         tx.execute("DELETE FROM fts_text WHERE content_hash = ?", [&h.0])?;
-        tx.execute("INSERT INTO fts_text (content_hash, text) VALUES (?, ?)", params![h.0, text])?;
+        tx.execute("INSERT INTO fts_text (content_hash, text) VALUES (?, ?)", params![h.0, fts::squash(text)])?;
         tx.commit()?;
         Ok(())
     }

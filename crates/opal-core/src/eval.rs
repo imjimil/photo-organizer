@@ -97,9 +97,16 @@ pub fn run_eval(engine: &SearchEngine, queries: &[EvalQuery], labels: &HashMap<S
     let mut per_query = Vec::new();
     for q in queries {
         let start = Instant::now();
-        let ranked: Vec<String> = engine.search(&parse(&q.text), 50)?.into_iter().map(|h| h.rel_path).collect();
+        let hits = engine.search(&parse(&q.text), 50)?;
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         let g = labels.get(&q.id).unwrap_or(&empty);
+        // One hit stands for every identical copy of a file; credit it with its best-labelled path.
+        let mut ranked = Vec::with_capacity(hits.len());
+        for h in hits {
+            let copies = engine.store.images_for_hash(&h.content_hash)?;
+            let best = copies.into_iter().map(|r| r.file.rel_path).max_by_key(|p| g.get(p).copied().unwrap_or(0));
+            ranked.push(best.unwrap_or(h.rel_path));
+        }
         per_query.push(QueryScore { id: q.id.clone(), kind: q.kind.clone(), ndcg10: ndcg_at(10, &ranked, g), recall20: recall_at(20, &ranked, g), mrr: mrr(&ranked, g), ms });
     }
     let mean = |f: fn(&QueryScore) -> f64| per_query.iter().map(f).sum::<f64>() / per_query.len().max(1) as f64;
