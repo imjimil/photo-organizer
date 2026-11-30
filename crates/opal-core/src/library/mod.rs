@@ -2,12 +2,14 @@
 
 mod scan;
 mod thumbs;
+mod watch;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub use scan::{scan_source, ScanReport, IMAGE_EXTENSIONS};
 pub use thumbs::{ensure_thumbnail, thumbnail_path, trim_borders};
+pub use watch::Watcher;
 
 #[derive(Clone, Debug, Default)]
 pub struct CancelToken(Arc<AtomicBool>);

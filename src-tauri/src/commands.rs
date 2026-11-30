@@ -263,9 +263,11 @@ pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
 }
 
 #[tauri::command]
-pub fn remove_source(engine: Eng<'_>, id: String) -> Res<()> {
+pub fn remove_source(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
     engine.cancel_index();
-    engine.store.remove_source(&SourceId(id)).map_err(s)
+    engine.store.remove_source(&SourceId(id)).map_err(s)?;
+    engine.rewatch(app);
+    Ok(())
 }
 
 #[derive(Serialize)]

@@ -19,6 +19,7 @@ pub fn run() {
             }
             let engine = Arc::new(engine);
             engine.start_idle_ticker();
+            engine.rewatch(app.handle().clone());
             app.manage(engine);
             Ok(())
         })

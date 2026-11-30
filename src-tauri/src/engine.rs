@@ -1,12 +1,13 @@
 //! App state around `opal-core`: one store, lazily loaded models, one background indexing job.
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use opal_core::embed::{ImageEmbedder, ImageTextEmbedder, TextEmbedder};
 use opal_core::error::Result as CoreResult;
 use opal_core::jobs::{Gate, Tier1};
-use opal_core::library::{scan_source, CancelToken};
+use opal_core::library::{scan_source, CancelToken, Watcher};
 use opal_core::models::download::{download, missing, HttpFetch};
 use opal_core::models::{TIER1, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig};
 use opal_core::ocr::native_ocr;
@@ -18,6 +19,8 @@ use tauri::{AppHandle, Emitter};
 const MODELS_TOML: &str = include_str!("../../eval/models.toml");
 
 /// Search models free themselves after this long unused.
+/// Quiet time after the last file change before a watched folder is rescanned.
+const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
 const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
 /// Indexing waits while less than this is free, so the Mac never swap-thrashes.
 const MIN_FREE_MEMORY: u64 = 1536 * 1024 * 1024;
@@ -101,6 +104,9 @@ pub struct Engine {
     search_models: Mutex<Option<(Arc<SearchModels>, Instant)>>,
     job: Mutex<Option<CancelToken>>,
     download: Mutex<Option<CancelToken>>,
+    watcher: Mutex<Option<Watcher>>,
+    /// A change arrived while indexing ran: index once more when it finishes.
+    rerun: AtomicBool,
     pub status: Arc<Mutex<IndexStatus>>,
 }
 
@@ -126,6 +132,8 @@ impl Engine {
             search_models: Mutex::new(None),
             job: Mutex::new(None),
             download: Mutex::new(None),
+            watcher: Mutex::new(None),
+            rerun: AtomicBool::new(false),
             status: Arc::new(Mutex::new(IndexStatus { phase: "idle", ..Default::default() })),
         })
     }
@@ -255,11 +263,29 @@ impl Engine {
         }
     }
 
-    /// Scans every source, then runs Tier 1. No-op while a job is running. Emits `index-status`.
+    /// Watches every enabled source; changes start an incremental index. Call after sources change.
+    pub fn rewatch(self: &Arc<Self>, app: AppHandle) {
+        let roots = self.store.list_sources().map(|v| v.into_iter().filter(|s| s.enabled).map(|s| s.path).collect()).unwrap_or_default();
+        let me = Arc::downgrade(self);
+        let on_change = Box::new(move || {
+            if let Some(e) = me.upgrade() {
+                e.start_index(app.clone());
+            }
+        });
+        let mut slot = self.watcher.lock().unwrap_or_else(|p| p.into_inner());
+        *slot = None; // stop the old watcher first
+        match Watcher::start(roots, WATCH_DEBOUNCE, on_change) {
+            Ok(w) => *slot = Some(w),
+            Err(e) => eprintln!("opal: {e}"),
+        }
+    }
+
+    /// Scans every source, then runs Tier 1. While a job is running, queues one more run. Emits `index-status`.
     pub fn start_index(self: &Arc<Self>, app: AppHandle) {
         let cancel = {
             let mut job = self.job.lock().unwrap_or_else(|p| p.into_inner());
             if job.is_some() {
+                self.rerun.store(true, Ordering::SeqCst);
                 return;
             }
             let c = CancelToken::new();
@@ -273,9 +299,23 @@ impl Engine {
                 *me.status.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
                 let _ = app.emit("index-status", s);
             };
-            set(IndexStatus { running: true, phase: "scanning", ..Default::default() });
-            let result = me.run_index(&cancel, &set);
+            let result = loop {
+                me.rerun.store(false, Ordering::SeqCst);
+                set(IndexStatus { running: true, phase: "scanning", ..Default::default() });
+                let r = me.run_index(&cancel, &set);
+                if r.is_err() || !me.rerun.load(Ordering::SeqCst) {
+                    break r;
+                }
+            };
             *me.job.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            me.rewatch(app.clone()); // re-arms roots that came back online
+            // A change that landed between the last check and releasing the job must not be lost;
+            // a paused (cancelled) run is not restarted by queued changes.
+            let rerun = me.rerun.swap(false, Ordering::SeqCst);
+            if rerun && result.is_ok() {
+                me.start_index(app.clone());
+                return;
+            }
             let error = match result {
                 Err(e) if e != "cancelled" => Some(e),
                 _ => None,
