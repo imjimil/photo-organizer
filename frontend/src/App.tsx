@@ -11,6 +11,8 @@ import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
 import { AttentionSheet } from './components/AttentionSheet'
+import { ShortcutsSheet } from './components/ShortcutsSheet'
+import type { MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc } from './lib/dates'
 import { remember } from './lib/recent'
@@ -19,6 +21,22 @@ import { termsOf } from './lib/text'
 import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
 
 const PAGE = 400
+
+/** ⌘/Ctrl + key → command; the macOS menu shows the same accelerators. */
+const KEY_COMMANDS: Record<string, MenuId> = {
+  f: 'find',
+  o: 'add-folder',
+  r: 'rescan',
+  ',': 'settings',
+  '=': 'zoom-in',
+  '+': 'zoom-in',
+  '-': 'zoom-out',
+  '1': 'view-all',
+  '2': 'view-favorites',
+  '3': 'view-recent',
+  '4': 'view-duplicates',
+  '/': 'shortcuts',
+}
 const IDLE: IndexStatus = { running: false, phase: 'idle', done: 0, total: 0, error: null, paused: null }
 type Filter = 'all' | 'words' | 'visual'
 
@@ -65,6 +83,7 @@ export default function App() {
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [shortcuts, setShortcuts] = useState(false)
   const [attention, setAttention] = useState<Failure[] | null | false>(false)
   const [indexOnBattery, setIndexOnBattery] = useState<boolean | null>(null)
   const [sort, setSort] = useState<Sort>({ kind: 'newest' })
@@ -411,18 +430,72 @@ export default function App() {
 
   // ---------- keyboard ----------
 
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings) return
-      const cmd = e.metaKey || e.ctrlKey
-      const typing = e.target instanceof HTMLInputElement
-      if (cmd && (e.key === 'f' || e.key === 'k')) {
+  /** One handler for menu-bar commands and their keyboard shortcuts. */
+  const command = (id: MenuId) => {
+    const nav = (v: View) => {
+      setViewer(null)
+      goTo(v)
+    }
+    switch (id) {
+      case 'find':
+        setViewer(null)
         searchRef.current?.focus()
         searchRef.current?.select()
-      } else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
-      else if (cmd && (e.key === '=' || e.key === '+')) setZoom(zoom + 1)
-      else if (cmd && e.key === '-') setZoom(zoom - 1)
-      else if (cmd && e.key === ',') setSettings(true)
+        break
+      case 'add-folder':
+        void addFolder()
+        break
+      case 'rescan':
+        api.startIndex()
+        toast('Rescanning folders')
+        break
+      case 'settings':
+        setSettings(true)
+        break
+      case 'zoom-in':
+        setZoom(zoom + 1)
+        break
+      case 'zoom-out':
+        setZoom(zoom - 1)
+        break
+      case 'info':
+        setInfoOpen((o) => {
+          store('opal.info', !o)
+          return !o
+        })
+        break
+      case 'view-all':
+        nav({ kind: 'all' })
+        break
+      case 'view-favorites':
+        nav({ kind: 'favorites' })
+        break
+      case 'view-recent':
+        nav({ kind: 'recent' })
+        break
+      case 'view-duplicates':
+        nav({ kind: 'duplicates' })
+        break
+      case 'shortcuts':
+        setShortcuts(true)
+        break
+    }
+  }
+  const commandRef = useRef(command)
+  useEffect(() => {
+    commandRef.current = command
+  })
+  useEffect(() => api.onMenu((id) => commandRef.current(id as MenuId)), [])
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (viewer || menu || settings || shortcuts || attention !== false) return
+      const cmd = e.metaKey || e.ctrlKey
+      const typing = e.target instanceof HTMLInputElement
+      const id = cmd ? KEY_COMMANDS[e.key] : undefined
+      if (id) command(id)
+      else if (cmd && e.key === 'k') command('find')
+      else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
       else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
       else if (e.key === 'Escape' && similarTo && !typing) setSimilarTo(null)
       else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
@@ -740,6 +813,7 @@ export default function App() {
           onClose={() => setSettings(false)}
         />
       )}
+      {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
       {attention !== false && (
         <AttentionSheet
           failures={attention}

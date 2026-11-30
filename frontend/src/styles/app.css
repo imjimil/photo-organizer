@@ -1318,3 +1318,33 @@ button.stat {
   object-fit: cover;
   color: var(--label-3);
 }
+
+/* ---------- keyboard shortcuts ---------- */
+
+.shortcuts {
+  margin: 0;
+  columns: 2;
+  column-gap: 24px;
+}
+
+.shortcuts div {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px 0;
+  break-inside: avoid;
+}
+
+.shortcuts dt {
+  flex: 1;
+}
+
+.shortcuts dd {
+  margin: 0;
+}
+
+.shortcuts kbd {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-2);
+}

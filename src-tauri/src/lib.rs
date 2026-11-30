@@ -1,10 +1,12 @@
 mod commands;
 mod engine;
 mod logging;
+#[cfg(target_os = "macos")]
+mod menu;
 
 use std::sync::Arc;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// Keeps the log writer flushing for the app's lifetime.
 struct LogGuard(#[allow(dead_code)] std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>>);
@@ -12,7 +14,18 @@ struct LogGuard(#[allow(dead_code)] std::sync::Mutex<Option<tracing_appender::no
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // A second launch focuses the running window instead of opening another library.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        .on_menu_event(|app, event| {
+            let _ = app.emit("menu", event.id().0.clone());
+        })
         .setup(|app| {
             if let Some(guard) = app.path().app_log_dir().ok().and_then(|d| logging::init(&d)) {
                 app.manage(LogGuard(std::sync::Mutex::new(Some(guard))));
@@ -24,6 +37,8 @@ pub fn run() {
             for s in engine.store.list_sources()? {
                 scope.allow_directory(&s.path, true)?;
             }
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu::build(app.handle())?)?;
             let engine = Arc::new(engine);
             engine.start_idle_ticker();
             engine.rewatch(app.handle().clone());

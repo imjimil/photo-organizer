@@ -143,6 +143,8 @@ export interface Api {
   pickFolder(): Promise<string | null>
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
+  /** Native menu commands (macOS menu bar); ids are `MenuId` in lib/shortcuts.ts. */
+  onMenu(cb: (id: string) => void): () => void
   src(path: string): string
 }
 
@@ -186,6 +188,10 @@ const tauri: Api = {
   },
   onIndexStatus(cb) {
     const off = listen<IndexStatus>('index-status', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  onMenu(cb) {
+    const off = listen<string>('menu', (e) => cb(e.payload))
     return () => void off.then((f) => f())
   },
   onDrop(cb) {

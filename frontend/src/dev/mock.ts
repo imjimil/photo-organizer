@@ -49,6 +49,9 @@ let failed = rows.slice(100, 103).map((r, i) => ({
 const settings = { indexOnBattery: false }
 
 export const mock: Api = {
+  onMenu() {
+    return () => {}
+  },
   async failures() {
     await wait(80)
     return failed
