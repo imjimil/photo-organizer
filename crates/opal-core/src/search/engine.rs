@@ -1,0 +1,110 @@
+use std::collections::{HashMap, HashSet};
+
+use super::filters::passes;
+use super::{rrf, SearchMode, SearchPlan};
+use crate::embed::{ImageEmbedder, TextEmbedder};
+use crate::error::{Error, Result};
+use crate::models::FusionWeights;
+use crate::store::{FtsQuery, Store};
+use crate::types::{ContentHash, ImageId, VecKind};
+
+const DEPTH: usize = 100;
+const EXACT_DEPTH: usize = 1000;
+const RRF_K: f32 = 60.0;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MatchKinds {
+    pub exact: bool,
+    pub fts: bool,
+    pub text_vec: bool,
+    pub image_vec: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub image_id: ImageId,
+    pub content_hash: ContentHash,
+    pub rel_path: String,
+    pub score: f32,
+    pub kinds: MatchKinds,
+}
+
+pub struct SearchEngine<'a> {
+    pub store: &'a Store,
+    pub text: &'a dyn TextEmbedder,
+    pub image: &'a dyn ImageEmbedder,
+    pub weights: FusionWeights,
+}
+
+fn hashes<T>(list: Vec<(ContentHash, T)>) -> Vec<ContentHash> {
+    list.into_iter().map(|x| x.0).collect()
+}
+
+impl SearchEngine<'_> {
+    /// A model that has not indexed anything yet contributes nothing instead of failing the search.
+    fn knn(&self, kind: VecKind, model_id: &str, q: &[f32]) -> Result<Vec<ContentHash>> {
+        match self.store.knn(kind, model_id, q, DEPTH) {
+            Ok(v) => Ok(hashes(v)),
+            Err(Error::NotFound(_)) => Ok(vec![]),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn search(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
+        if plan.mode == SearchMode::FilterOnly {
+            return self.filter_only(plan, limit);
+        }
+        let exact = if plan.exact_phrases.is_empty() && plan.include_words.is_empty() {
+            vec![]
+        } else {
+            let q = FtsQuery { phrases: plan.exact_phrases.clone(), words: plan.include_words.clone(), any_word: false };
+            hashes(self.store.fts(&q, EXACT_DEPTH)?)
+        };
+        let (mut fts, mut text_vec, mut image_vec) = (vec![], vec![], vec![]);
+        if !plan.meaning_text.is_empty() {
+            let words = plan.meaning_text.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect();
+            fts = hashes(self.store.fts(&FtsQuery { words, any_word: true, ..Default::default() }, DEPTH)?);
+            text_vec = self.knn(VecKind::TextQuote, self.text.model_id(), &self.text.embed_query(&plan.meaning_text)?)?;
+            image_vec = self.knn(VecKind::Image, self.image.model_id(), &self.image.embed_text(&plan.meaning_text)?)?;
+        }
+        let w = self.weights;
+        let fused = rrf(
+            &[(w.w_fts, exact.clone()), (w.w_fts, fts.clone()), (w.w_text_vec, text_vec.clone()), (w.w_image_vec, image_vec.clone())],
+            RRF_K,
+        );
+        let sets: [HashSet<&ContentHash>; 4] = [&exact, &fts, &text_vec, &image_vec].map(|l| l.iter().collect());
+        let mut hits = Vec::new();
+        for (h, score) in fused {
+            let kinds = MatchKinds { exact: sets[0].contains(&h), fts: sets[1].contains(&h), text_vec: sets[2].contains(&h), image_vec: sets[3].contains(&h) };
+            if plan.mode == SearchMode::Exact && !kinds.exact {
+                continue;
+            }
+            let ocr = self.store.ocr_text(&h)?.unwrap_or_default();
+            for row in self.store.images_for_hash(&h)?.into_iter().filter(|r| passes(plan, r, &ocr)) {
+                hits.push(Hit { image_id: row.id, content_hash: h.clone(), rel_path: row.file.rel_path, score, kinds: kinds.clone() });
+            }
+        }
+        hits.sort_by_key(|h| !h.kinds.exact); // stable: exact matches first, fused order within
+        hits.truncate(limit);
+        Ok(hits)
+    }
+
+    fn filter_only(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
+        let mut ocr_cache: HashMap<ContentHash, String> = HashMap::new();
+        let mut hits = Vec::new();
+        for row in self.store.recent_images(usize::MAX)? {
+            let h = row.file.content_hash.clone();
+            if !ocr_cache.contains_key(&h) {
+                let text = self.store.ocr_text(&h)?.unwrap_or_default();
+                ocr_cache.insert(h.clone(), text);
+            }
+            if passes(plan, &row, &ocr_cache[&h]) {
+                hits.push(Hit { image_id: row.id, content_hash: h, rel_path: row.file.rel_path, score: 0.0, kinds: MatchKinds::default() });
+                if hits.len() == limit {
+                    break;
+                }
+            }
+        }
+        Ok(hits)
+    }
+}
