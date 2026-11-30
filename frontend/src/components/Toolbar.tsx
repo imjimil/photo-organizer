@@ -19,6 +19,8 @@ interface Props {
   onZoom: (z: number) => void
   onClearSelection: () => void
   onSettings: () => void
+  /** Opens the view options menu (sort, shuffle) under the given button rect. */
+  onViewOptions?: (r: DOMRect) => void
   /** Shown as a back button before the title (e.g. leaving Similar). */
   onBack?: () => void
 }
@@ -52,6 +54,11 @@ export function Toolbar({ searchRef, ...p }: Props) {
             <input type="range" min={0} max={ZOOM_ROWS.length - 1} step={1} value={p.zoom} onChange={(e) => p.onZoom(+e.target.value)} aria-label="Thumbnail size" />
             <Icon name="plus" />
           </label>
+          {p.onViewOptions && (
+            <button className="tb-btn" onClick={(e) => p.onViewOptions?.(e.currentTarget.getBoundingClientRect())} aria-label="View options" title="Sort and shuffle">
+              <Icon name="more" />
+            </button>
+          )}
           <button className="tb-btn" onClick={p.onSettings} aria-label="Settings" title={`Settings (${mod},)`}>
             <Icon name="gear" />
           </button>

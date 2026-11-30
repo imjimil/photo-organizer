@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Source, type View } from './api'
+import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Sort, type Source, type View } from './api'
 import { Grid } from './components/Grid'
 import { Icon } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
@@ -64,6 +64,7 @@ export default function App() {
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [sort, setSort] = useState<Sort>({ kind: 'newest' })
   const [dupes, setDupes] = useState<DupGroup[] | null>(null)
   const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
@@ -78,7 +79,7 @@ export default function App() {
   const seq = useRef(0)
 
   const searching = query.trim() !== ''
-  const grouped = !searching && !similarTo && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
+  const grouped = !searching && !similarTo && sort.kind === 'newest' && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
   const shown = useMemo(
     () => (similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards),
     [similarTo, searching, result, grouped, cards],
@@ -99,7 +100,7 @@ export default function App() {
     setAlbums(a)
   }, [])
 
-  const load = useCallback(async (v: View, reset: boolean, offset: number) => {
+  const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort) => {
     if (loading.current && !reset) return
     if (v.kind === 'duplicates') {
       const groups = await api.duplicates().catch(() => [])
@@ -110,7 +111,7 @@ export default function App() {
     }
     loading.current = true
     try {
-      const page = await api.page(v, reset ? 0 : offset, PAGE)
+      const page = await api.page(v, reset ? 0 : offset, PAGE, order)
       setCards((c) => (reset ? page : [...c, ...page]))
       setMore(page.length === PAGE)
     } finally {
@@ -147,19 +148,19 @@ export default function App() {
   useEffect(() => {
     // `load` sets state only after awaiting the backend.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    load(view, true, 0)
+    load(view, true, 0, sort)
     scroller.current?.scrollTo({ top: 0 })
-  }, [view, load])
+  }, [view, sort, load])
 
   // New images appear while indexing.
   useEffect(() => {
     if (!status.running) return
     const t = window.setInterval(() => {
       api.overview().then(setOverview)
-      if (!searching && !viewer && view.kind !== 'duplicates') load(view, true, 0)
+      if (!searching && !viewer && view.kind !== 'duplicates') load(view, true, 0, sort)
     }, 10_000)
     return () => window.clearInterval(t)
-  }, [status.running, searching, viewer, view, load])
+  }, [status.running, searching, viewer, view, sort, load])
 
   // Search as you type (newest query wins); filter chips add engine operators.
   const sent = useMemo(() => {
@@ -312,7 +313,7 @@ export default function App() {
   const removeFolder = async (s: Source) => {
     await api.removeSource(s.id)
     if (view.kind === 'folder' && view.id === s.id) goTo({ kind: 'all' })
-    else load(view, true, 0)
+    else load(view, true, 0, sort)
     await refreshMeta()
     toast(`${s.name} removed from Opal`)
   }
@@ -516,6 +517,28 @@ export default function App() {
             setQuery(q)
           }}
           onBack={similarTo ? () => setSimilarTo(null) : undefined}
+          onViewOptions={
+            searching || similarTo || view.kind === 'duplicates'
+              ? undefined
+              : (r) => {
+                  const pick = (label: string, next: Sort) => ({
+                    label,
+                    icon: sort.kind === next.kind ? ('check' as const) : undefined,
+                    run: () => setSort(next),
+                  })
+                  setMenu({
+                    x: r.right - 200,
+                    y: r.bottom + 6,
+                    entries: [
+                      pick('Newest First', { kind: 'newest' }),
+                      pick('Oldest First', { kind: 'oldest' }),
+                      pick('Recently Added', { kind: 'added' }),
+                      'separator',
+                      { label: 'Shuffle', icon: 'refresh', run: () => setSort({ kind: 'shuffle', seed: Math.floor(Math.random() * 4294967295) }) },
+                    ],
+                  })
+                }
+          }
           onCommit={(q) => remember(q)}
           onZoom={setZoom}
           onClearSelection={() => setSelection(new Set())}
@@ -647,7 +670,7 @@ export default function App() {
                 })
               }
               onContext={tileMenu}
-              onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length) : undefined}
+              onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length, sort) : undefined}
             />
           )}
         </div>

@@ -20,6 +20,8 @@ export function Menu({ x, y, entries, onClose }: Props) {
   const [active, setActive] = useState(-1)
   const [sub, setSub] = useState<{ index: number; x: number; y: number } | null>(null)
   const items = entries.map((e, i) => ({ e, i })).filter(({ e }) => e !== 'separator')
+  // When any row has an icon, rows without one keep its slot so labels line up (checkmark menus).
+  const indent = entries.some((e) => e !== 'separator' && e.icon)
 
   useLayoutEffect(() => {
     const r = ref.current!.getBoundingClientRect()
@@ -64,6 +66,7 @@ export function Menu({ x, y, entries, onClose }: Props) {
             <MenuItem
               key={i}
               entry={e}
+              indent={indent}
               selected={items[active]?.i === i || sub?.index === i}
               onHover={(el) => {
                 setActive(items.findIndex((it) => it.i === i))
@@ -90,7 +93,16 @@ export function Menu({ x, y, entries, onClose }: Props) {
   )
 }
 
-function MenuItem({ entry, selected, onHover, onRun }: { entry: Exclude<MenuEntry, 'separator'>; selected: boolean; onHover: (el: HTMLElement) => void; onRun: () => void }) {
+function MenuItem({
+  entry,
+  indent,
+  selected,
+  onHover,
+  onRun,
+}: {
+  entry: Exclude<MenuEntry, 'separator'>
+  indent: boolean
+  selected: boolean; onHover: (el: HTMLElement) => void; onRun: () => void }) {
   const disabled = 'run' in entry && entry.disabled
   let tail: ReactNode = null
   if ('submenu' in entry) tail = <Icon name="right" className="shortcut" />
@@ -105,7 +117,7 @@ function MenuItem({ entry, selected, onHover, onRun }: { entry: Exclude<MenuEntr
       onClick={onRun}
       style={'danger' in entry && entry.danger ? { color: selected ? undefined : '#ff3b30' } : undefined}
     >
-      {entry.icon && <Icon name={entry.icon} />}
+      {entry.icon ? <Icon name={entry.icon} /> : indent && <span className="icon icon-slot" aria-hidden="true" />}
       <span>{entry.label}</span>
       {tail}
     </button>

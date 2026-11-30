@@ -48,3 +48,49 @@ fn views_filter_by_folder() {
     assert_eq!(s.page(&View::All, 0, 10).unwrap().len(), 2);
     assert_eq!(s.page(&View::Recent, 0, 10).unwrap().len(), 2);
 }
+
+fn names(rows: Vec<opal_core::store::ImageRow>) -> Vec<String> {
+    rows.into_iter().map(|r| r.file.rel_path).collect()
+}
+
+fn dated(s: &opal_core::store::Store, src: &opal_core::types::SourceId, n: usize) {
+    for i in 0..n {
+        let bytes = format!("img{i}");
+        let h = opal_core::types::ContentHash::from_bytes(bytes.as_bytes());
+        s.upsert_image(&opal_core::store::ImageFile {
+            source_id: src.clone(),
+            rel_path: format!("{i:02}.png"),
+            content_hash: h,
+            size: 1,
+            mtime: 1_700_000_000 + i as i64,
+            width: Some(10),
+            height: Some(10),
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn sort_oldest_reverses_newest() {
+    use opal_core::store::Sort;
+    let (s, src) = store_with_source(Path::new("/lib"));
+    dated(&s, &src, 5);
+    let newest = names(s.page_sorted(&View::All, Sort::Newest, 0, 10).unwrap());
+    let mut oldest = names(s.page_sorted(&View::All, Sort::Oldest, 0, 10).unwrap());
+    assert_eq!(newest[0], "04.png");
+    oldest.reverse();
+    assert_eq!(newest, oldest);
+}
+
+#[test]
+fn shuffle_is_stable_per_seed_and_differs_across_seeds() {
+    use opal_core::store::Sort;
+    let (s, src) = store_with_source(Path::new("/lib"));
+    dated(&s, &src, 30);
+    let pages = |seed| -> Vec<String> { (0..3).flat_map(|p| names(s.page_sorted(&View::All, Sort::Shuffle(seed), p * 10, 10).unwrap())).collect() };
+    let (a, b, c) = (pages(7), pages(7), pages(8));
+    assert_eq!(a, b);
+    assert_eq!(a.iter().collect::<std::collections::HashSet<_>>().len(), 30);
+    assert_ne!(a, c);
+    assert_ne!(a, names(s.page_sorted(&View::All, Sort::Newest, 0, 30).unwrap()));
+}

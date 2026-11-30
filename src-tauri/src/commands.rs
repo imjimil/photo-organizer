@@ -6,7 +6,7 @@ use std::sync::Arc;
 use opal_core::library::dupes::{duplicate_groups, trash_plan, NEAR_DUP};
 use opal_core::library::thumbnail_path;
 use opal_core::search::{parse, similar as similar_to, SearchEngine};
-use opal_core::store::{ImageRow, LibraryStats, View};
+use opal_core::store::{ImageRow, LibraryStats, Sort, View};
 use opal_core::types::{ContentHash, ImageId, SourceId};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
@@ -85,10 +85,34 @@ impl From<ViewArg> for View {
     }
 }
 
+#[derive(Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SortArg {
+    #[default]
+    Newest,
+    Oldest,
+    Added,
+    Shuffle {
+        seed: u32,
+    },
+}
+
+impl From<SortArg> for Sort {
+    fn from(s: SortArg) -> Self {
+        match s {
+            SortArg::Newest => Sort::Newest,
+            SortArg::Oldest => Sort::Oldest,
+            SortArg::Added => Sort::RecentlyAdded,
+            SortArg::Shuffle { seed } => Sort::Shuffle(seed),
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn page(engine: Eng<'_>, view: ViewArg, offset: usize, limit: usize) -> Res<Vec<Card>> {
+pub async fn page(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, offset: usize, limit: usize) -> Res<Vec<Card>> {
     let e = engine.inner().clone();
-    blocking(move || Ok(e.store.page(&view.into(), offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
+    let sort = sort.unwrap_or_default().into();
+    blocking(move || Ok(e.store.page_sorted(&view.into(), sort, offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
 }
 
 fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {

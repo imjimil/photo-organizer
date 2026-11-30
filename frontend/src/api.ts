@@ -26,6 +26,8 @@ export type View =
   | { kind: 'folder'; id: string }
   | { kind: 'duplicates' }
 
+export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } | { kind: 'shuffle'; seed: number }
+
 export interface SearchResult {
   cards: Card[]
   exact: string[]
@@ -96,7 +98,7 @@ export interface DownloadEvent {
 }
 
 export interface Api {
-  page(view: View, offset: number, limit: number): Promise<Card[]>
+  page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
   similar(id: number, limit: number): Promise<Card[]>
@@ -127,7 +129,7 @@ export interface Api {
 }
 
 const tauri: Api = {
-  page: (view, offset, limit) => invoke('page', { view, offset, limit }),
+  page: (view, offset, limit, sort) => invoke('page', { view, sort, offset, limit }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
   similar: (id, limit) => invoke('similar', { id, limit }),

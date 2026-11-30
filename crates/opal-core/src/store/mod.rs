@@ -67,6 +67,15 @@ pub struct ImageRow {
     pub favorite: bool,
 }
 
+/// Order of a page. `Shuffle` carries a seed so paging through one shuffle is consistent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Newest,
+    Oldest,
+    RecentlyAdded,
+    Shuffle(u32),
+}
+
 /// What a grid shows. Each lists one row per distinct content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum View {
@@ -304,9 +313,15 @@ impl Store {
         self.page(&View::All, offset, limit)
     }
 
-    /// One page of a view: one row per distinct content (its lowest visible id; within a folder view,
-    /// the lowest id in that folder).
+    /// One page of a view in its natural order (see [`Store::page_sorted`]).
     pub fn page(&self, view: &View, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
+        self.page_sorted(view, Sort::Newest, offset, limit)
+    }
+
+    /// One page of a view: one row per distinct content (its lowest visible id; within a folder view,
+    /// the lowest id in that folder). `Newest` is each view's natural order (modified time; added-to-collection
+    /// time for Favorites and albums; added-to-library time for Recent); `Oldest` reverses it.
+    pub fn page_sorted(&self, view: &View, sort: Sort, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
         let first = |scope: &str| {
             format!(
                 "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
@@ -314,27 +329,31 @@ impl Store {
             )
         };
         let (lim, off) = (limit as i64, offset as i64);
-        match view {
-            View::All => self.image_rows(&format!("{} ORDER BY i.mtime DESC, i.id DESC LIMIT ? OFFSET ?", first("")), &[&lim, &off]),
-            View::Recent => self.image_rows(&format!("{} ORDER BY i.added_at DESC, i.id DESC LIMIT ? OFFSET ?", first("")), &[&lim, &off]),
-            View::Favorites => self.image_rows(
-                &format!("{} AND f.content_hash IS NOT NULL ORDER BY f.added_at DESC, i.id DESC LIMIT ? OFFSET ?", first("")),
-                &[&lim, &off],
-            ),
-            View::Album(id) => self.image_rows(
-                &format!(
-                    "{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?)
-                     ORDER BY (SELECT added_at FROM album_items WHERE album_id = ? AND content_hash = i.content_hash) DESC, i.id DESC
-                     LIMIT ? OFFSET ?",
-                    first("")
-                ),
-                &[id, id, &lim, &off],
-            ),
-            View::Folder(src) => self.image_rows(
-                &format!("i.source_id = ? AND {} ORDER BY i.mtime DESC, i.id DESC LIMIT ? OFFSET ?", first("AND j.source_id = i.source_id")),
-                &[&src.0, &lim, &off],
-            ),
-        }
+        let album_added = "(SELECT added_at FROM album_items WHERE album_id = ?2 AND content_hash = i.content_hash)";
+        // (filter, natural order key); `?1` is the source id, `?2` the album id when the view needs them.
+        let (filter, key): (String, &str) = match view {
+            View::All => (first(""), "i.mtime"),
+            View::Recent => (first(""), "i.added_at"),
+            View::Favorites => (format!("{} AND f.content_hash IS NOT NULL", first("")), "f.added_at"),
+            View::Album(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?2)", first("")), album_added),
+            View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), "i.mtime"),
+        };
+        let order = match sort {
+            Sort::Newest => format!("{key} DESC, i.id DESC"),
+            Sort::Oldest => format!("{key} ASC, i.id ASC"),
+            Sort::RecentlyAdded => "i.added_at DESC, i.id DESC".to_string(),
+            // A fixed permutation of ids per seed: stable across pages, different per seed.
+            Sort::Shuffle(seed) => format!("(((i.id + {seed}) * 2654435761) % 4294967296), i.id"),
+        };
+        let src = match view {
+            View::Folder(id) => id.0.clone(),
+            _ => String::new(),
+        };
+        let album = match view {
+            View::Album(id) => *id,
+            _ => 0,
+        };
+        self.image_rows(&format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &lim, &off])
     }
 
     /// Counts over visible distinct content.
