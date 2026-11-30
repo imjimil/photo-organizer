@@ -391,6 +391,16 @@ impl Store {
 
     // ---- stages ----
 
+    /// Whether any of `(stage, model_id)` has work left, so a caller can skip loading models when idle.
+    pub fn has_pending(&self, stages: &[(Stage, &str)]) -> Result<bool> {
+        for (stage, model) in stages {
+            if !self.pending(*stage, model, 1)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Visible hashes with no `done` row for `model_id` and no `failed` row for `stage`.
     /// `TextEmbed` additionally requires OCR to be done.
     pub fn pending(&self, stage: Stage, model_id: &str, limit: usize) -> Result<Vec<WorkItem>> {

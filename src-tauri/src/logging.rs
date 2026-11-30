@@ -8,12 +8,13 @@ use tracing_subscriber::EnvFilter;
 const PREFIX: &str = "opal.log";
 const KEEP_DAYS: usize = 7;
 
-/// Daily `opal.log.<date>` files in `dir`, 7 kept. Level `info` unless `OPAL_LOG` says otherwise
+/// Daily `opal.log.<date>` files in `dir`, 7 kept. Level `info` (ONNX Runtime `warn`) unless `OPAL_LOG` says otherwise
 /// (e.g. `OPAL_LOG=debug`). Panics are logged with a backtrace. Keep the guard alive for the app's lifetime.
 pub fn init(dir: &Path) -> Option<WorkerGuard> {
+    std::fs::create_dir_all(dir).ok()?; // first launch: the appender prunes old files before creating any
     let appender = RollingFileAppender::builder().rotation(Rotation::DAILY).filename_prefix(PREFIX).max_log_files(KEEP_DAYS).build(dir).ok()?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = EnvFilter::try_from_env("OPAL_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = EnvFilter::try_from_env("OPAL_LOG").unwrap_or_else(|_| EnvFilter::new("info,ort=warn"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(false).try_init().ok()?;
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

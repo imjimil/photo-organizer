@@ -342,8 +342,13 @@ impl Engine {
         if self.missing_model_bytes() > 0 {
             return Ok(()); // browsing works after the scan; Tier 1 starts once Setup has downloaded the models
         }
-        let text = self.text_model()?;
         let ocr = native_ocr().map_err(err)?;
+        let (text_id, image_id) = (self.cfg.text_model_id(), self.cfg.image_model_id());
+        let stages = [(Stage::Ocr, ocr.engine_id()), (Stage::TextEmbed, text_id.as_str()), (Stage::ImageEmbed, image_id.as_str())];
+        if !self.store.has_pending(&stages).map_err(err)? {
+            return Ok(()); // nothing new: don't load ~1.2 GB of models just to find that out
+        }
+        let text = self.text_model()?;
         let vision = LazyVision { cfg: &self.cfg, dir: &self.models_dir, id: self.cfg.image_model_id(), slot: Mutex::new(None) };
         let gate = || self.gate();
         let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, gate: &gate };

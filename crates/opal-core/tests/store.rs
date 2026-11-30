@@ -154,3 +154,15 @@ fn retry_one_hash_only() {
     assert_eq!(left, vec![b]);
     assert_eq!(s.pending(Stage::Ocr, "fake", 10).unwrap().len(), 1);
 }
+
+#[test]
+fn has_pending_reports_any_stage_with_work() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    let stages = [(Stage::Ocr, "ocr"), (Stage::ImageEmbed, "img")];
+    assert!(s.has_pending(&stages).unwrap());
+    s.mark_done(Stage::Ocr, &h, "ocr").unwrap();
+    assert!(s.has_pending(&stages).unwrap());
+    s.mark_done(Stage::ImageEmbed, &h, "img").unwrap();
+    assert!(!s.has_pending(&stages).unwrap());
+}
