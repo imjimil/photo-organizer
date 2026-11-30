@@ -1,141 +1,268 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, isMac, type Card, type IndexStatus, type Overview, type SearchResult, type Source } from './api'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { api, revealLabel, type Album, type Card, type IndexStatus, type Overview, type SearchResult, type Source, type View } from './api'
 import { Grid } from './components/Grid'
+import { Icon } from './components/Icon'
+import { Menu, type MenuEntry } from './components/Menu'
+import { SettingsSheet, type Theme } from './components/SettingsSheet'
 import { Sidebar } from './components/Sidebar'
+import { Toolbar } from './components/Toolbar'
 import { Viewer } from './components/Viewer'
+import { Welcome } from './components/Welcome'
+import { copyImage, copyText } from './lib/clipboard'
+import { byDateDesc } from './lib/dates'
+import { remember } from './lib/recent'
+import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
+import { termsOf } from './lib/text'
+import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
 
-const PAGE = 300
+const PAGE = 400
 const IDLE: IndexStatus = { running: false, phase: 'idle', done: 0, total: 0, error: null }
+type Filter = 'all' | 'words' | 'visual'
 
-/** Words worth highlighting in the viewer: quoted phrases, +words, and plain words (not operators). */
-function termsOf(query: string, exact: string[]): string[] {
-  const plain = query
-    .replace(/["“”][^"“”]*["“”]?/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w && !/^[-+]?\w+:/.test(w) && !w.startsWith('-'))
-    .map((w) => w.replace(/^\+/, '').replace(/[^\p{L}\p{N}']/gu, ''))
-  return [...exact, ...plain].filter((t) => t.length >= 3)
+const stored = <T,>(key: string, fallback: T): T => {
+  try {
+    const v = localStorage.getItem(key)
+    return v === null ? fallback : (JSON.parse(v) as T)
+  } catch {
+    return fallback
+  }
+}
+const store = (key: string, v: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(v))
+  } catch {
+    /* per-device preference only */
+  }
 }
 
 export default function App() {
+  const [view, setView] = useState<View>({ kind: 'all' })
+  const [cards, setCards] = useState<Card[]>([])
+  const [more, setMore] = useState(true)
   const [query, setQuery] = useState('')
-  const [lastResult, setResult] = useState<SearchResult | null>(null)
-  const [pending, setBusy] = useState(false)
-  const [library, setLibrary] = useState<Card[]>([])
-  const [libraryDone, setLibraryDone] = useState(false)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [folderFilter, setFolderFilter] = useState<string | null>(null)
+  const [result, setResult] = useState<SearchResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [selection, setSelection] = useState<Set<number>>(new Set())
+  const [anchor, setAnchor] = useState<number | null>(null)
+  const [zoom, setZoomState] = useState(() => clampZoom(stored('opal.zoom', DEFAULT_ZOOM)))
+  const [animate, setAnimate] = useState(false)
+  const [viewer, setViewer] = useState<{ index: number; origin: DOMRect } | null>(null)
+  const [infoOpen, setInfoOpen] = useState(() => stored('opal.info', true))
+  const [albums, setAlbums] = useState<Album[]>([])
   const [sources, setSources] = useState<Source[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [status, setStatus] = useState<IndexStatus>(IDLE)
-  const [viewer, setViewer] = useState<{ index: number; origin: DOMRect } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
+  const [renaming, setRenaming] = useState<number | 'new' | null>(null)
+  const [settings, setSettings] = useState(false)
+  const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
+  const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
-  const [lastError, setError] = useState<string | null>(null)
-  const input = useRef<HTMLInputElement>(null)
+  const [scrolled, setScrolled] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const loading = useRef(false)
   const seq = useRef(0)
 
+  const searching = query.trim() !== ''
+  const grouped = !searching && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
+  const shown = useMemo(() => (searching && result ? result.cards : grouped ? byDateDesc(cards) : cards), [searching, result, grouped, cards])
+
   const toast = useCallback((msg: string) => {
     setToastMsg(msg)
-    window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), 1800)
+    window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), 2000)
   }, [])
 
-  const refresh = useCallback(async () => {
-    const [s, o] = await Promise.all([api.sources(), api.overview()])
+  // ---------- data ----------
+
+  const refreshMeta = useCallback(async () => {
+    const [s, o, a] = await Promise.all([api.sources(), api.overview(), api.albums()])
     setSources(s)
     setOverview(o)
     setStatus(o.status)
+    setAlbums(a)
   }, [])
 
-  const loadMore = useCallback(async (reset = false) => {
-    if (loading.current) return
+  const load = useCallback(async (v: View, reset: boolean, offset: number) => {
+    if (loading.current && !reset) return
     loading.current = true
     try {
-      const offset = reset ? 0 : library.length
-      const page = await api.library(offset, PAGE)
-      setLibrary((l) => (reset ? page : [...l, ...page]))
-      setLibraryDone(page.length < PAGE)
+      const page = await api.page(v, reset ? 0 : offset, PAGE)
+      setCards((c) => (reset ? page : [...c, ...page]))
+      setMore(page.length === PAGE)
     } finally {
       loading.current = false
     }
-  }, [library.length])
+  }, [])
 
-  // Launch: load state, then pick up any new screenshots in the background.
   useEffect(() => {
     // Both only set state after awaiting the backend.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    refresh().then(() => api.startIndex())
-    loadMore(true)
+    refreshMeta().then(() => api.startIndex())
     return api.onIndexStatus((s) => {
       setStatus(s)
-      if (!s.running) {
-        refresh()
-        loadMore(true)
-      }
+      if (!s.running) refreshMeta()
     })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [refreshMeta])
 
-  // While indexing, refresh the library now and then so new images appear.
+  useEffect(() => {
+    load(view, true, 0)
+    scroller.current?.scrollTo({ top: 0 })
+  }, [view, load])
+
+  // New images appear while indexing.
   useEffect(() => {
     if (!status.running) return
     const t = window.setInterval(() => {
       api.overview().then(setOverview)
-      if (!query.trim()) loadMore(true)
-    }, 8000)
+      if (!searching && !viewer) load(view, true, 0)
+    }, 10_000)
     return () => window.clearInterval(t)
-  }, [status.running, query, loadMore])
+  }, [status.running, searching, viewer, view, load])
 
-  // Search as you type, newest query wins.
-  useEffect(() => {
+  // Search as you type (newest query wins); filter chips add engine operators.
+  const sent = useMemo(() => {
     const q = query.trim()
+    if (!q) return ''
+    const folder = sources?.find((s) => s.id === folderFilter)
+    return [q, filter === 'words' && 'has:text', filter === 'visual' && 'type:visual', folder && `in:"${folder.name}"`].filter(Boolean).join(' ')
+  }, [query, filter, folderFilter, sources])
+
+  useEffect(() => {
     const id = ++seq.current
-    if (!q) return
+    if (!sent) return
     const t = window.setTimeout(async () => {
       setBusy(true)
       try {
-        const r = await api.search(q, 200)
+        const r = await api.search(sent, 300)
         if (id !== seq.current) return
         setResult(r)
-        setError(null)
+        setSearchError(null)
+        setSelection((s) => selectionAfterRefresh(s, r.cards.map((c) => c.id)))
         scroller.current?.scrollTo({ top: 0 })
       } catch (e) {
-        if (id === seq.current) setError(String(e))
+        if (id === seq.current) setSearchError(String(e))
       } finally {
         if (id === seq.current) setBusy(false)
       }
-    }, 280)
+    }, 250)
     return () => window.clearTimeout(t)
-  }, [query])
+  }, [sent])
 
-  // ⌘K / Ctrl+K or "/" focuses search from anywhere.
+  // Theme
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const typing = document.activeElement instanceof HTMLInputElement
-      if (((e.metaKey || e.ctrlKey) && e.key === 'k') || (e.key === '/' && !typing && !viewer)) {
-        e.preventDefault()
-        input.current?.focus()
-        input.current?.select()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [viewer])
+    if (theme === 'system') document.documentElement.removeAttribute('data-theme')
+    else document.documentElement.setAttribute('data-theme', theme)
+    store('opal.theme', theme)
+  }, [theme])
 
-  // An empty query shows the library; stale results/errors from the last query are ignored.
-  const searching = query.trim() !== ''
-  const result = searching ? lastResult : null
-  const error = searching ? lastError : null
-  const busy = searching && pending
-  const cards = result ? result.cards : library
-  const terms = useMemo(() => termsOf(query, result?.exact ?? []), [query, result])
+  // Drag a folder onto the window to add it.
+  useEffect(
+    () =>
+      api.onDrop(async (paths, over) => {
+        setDropping(over)
+        if (!paths?.length) return
+        let added = 0
+        for (const p of paths) {
+          try {
+            await api.addSource(p)
+            added++
+          } catch (e) {
+            toast(String(e))
+          }
+        }
+        if (added) {
+          toast(added === 1 ? 'Folder added' : `${added} folders added`)
+          refreshMeta()
+        }
+      }),
+    [toast, refreshMeta],
+  )
+
+  // ---------- actions ----------
+
+  const setZoom = useCallback((z: number) => {
+    const next = clampZoom(z)
+    setAnimate(true)
+    setZoomState(next)
+    store('opal.zoom', next)
+    window.setTimeout(() => setAnimate(false), 300)
+  }, [])
+
+  const goTo = (v: View) => {
+    setQuery('')
+    setSelection(new Set())
+    setFilter('all')
+    setFolderFilter(null)
+    setView(v)
+  }
+
+  const patchCards = (ids: number[], patch: Partial<Card>) => {
+    const set = new Set(ids)
+    const fix = (c: Card) => (set.has(c.id) ? { ...c, ...patch } : c)
+    setCards((cs) => cs.map(fix))
+    setResult((r) => r && { ...r, cards: r.cards.map(fix) })
+  }
+
+  const setFavorite = async (ids: number[], on: boolean) => {
+    patchCards(ids, { favorite: on })
+    if (!on && view.kind === 'favorites') setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
+    await api.setFavorite(ids, on)
+    toast(on ? (ids.length === 1 ? 'Added to Favorites' : `${ids.length} added to Favorites`) : 'Removed from Favorites')
+  }
+
+  const addToAlbum = async (album: Album | 'new', ids: number[]) => {
+    let id: number
+    let name: string
+    if (album === 'new') {
+      name = 'New Album'
+      id = await api.createAlbum(name)
+    } else ({ id, name } = album)
+    await api.addToAlbum(id, ids)
+    setAlbums(await api.albums())
+    if (album === 'new') setRenaming(id)
+    toast(`Added to ${name}`)
+  }
+
+  const albumEntries = (ids: number[]): MenuEntry[] => [
+    ...albums.map((a) => ({ label: a.name, icon: 'album' as const, run: () => void addToAlbum(a, ids) })),
+    ...(albums.length ? (['separator'] as const) : []),
+    { label: 'New Album…', icon: 'plus', run: () => void addToAlbum('new', ids) },
+  ]
+
+  const doCopyText = async (ids: number[]) => {
+    const n = await copyText(ids)
+    toast(n === 0 ? 'No words in this selection' : n === 1 ? 'Text copied' : `Text from ${n} quotes copied`)
+  }
+
+  const doCopyImage = async (c: Card) => {
+    try {
+      await copyImage(c.path)
+      toast('Image copied')
+    } catch {
+      toast('This image could not be copied')
+    }
+  }
+
+  const removeFromAlbum = async (ids: number[]) => {
+    if (view.kind !== 'album') return
+    await api.removeFromAlbum(view.id, ids)
+    setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
+    setSelection(new Set())
+    setAlbums(await api.albums())
+    toast('Removed from album')
+  }
 
   const addFolder = async () => {
     const path = await api.pickFolder()
     if (!path) return
     try {
       await api.addSource(path)
-      await refresh()
-      toast('Folder added')
+      await refreshMeta()
+      toast('Folder added. Indexing has started.')
     } catch (e) {
       toast(String(e))
     }
@@ -143,109 +270,322 @@ export default function App() {
 
   const removeFolder = async (s: Source) => {
     await api.removeSource(s.id)
-    await refresh()
-    loadMore(true)
-    toast(`${s.name} removed`)
+    if (view.kind === 'folder' && view.id === s.id) goTo({ kind: 'all' })
+    else load(view, true, 0)
+    await refreshMeta()
+    toast(`${s.name} removed from Opal`)
   }
 
+  const onRename = async (id: number | 'new' | null, name?: string) => {
+    setRenaming(null)
+    if (id === null || !name) return
+    if (id === 'new') {
+      const created = await api.createAlbum(name)
+      setAlbums(await api.albums())
+      goTo({ kind: 'album', id: created })
+    } else {
+      await api.renameAlbum(id, name)
+      setAlbums(await api.albums())
+    }
+  }
+
+  const deleteAlbum = async (a: Album) => {
+    if (!window.confirm(`Delete the album “${a.name}”? The quotes stay in your library.`)) return
+    await api.deleteAlbum(a.id)
+    if (view.kind === 'album' && view.id === a.id) goTo({ kind: 'all' })
+    setAlbums(await api.albums())
+    toast(`${a.name} deleted`)
+  }
+
+  const openAt = (index: number) => {
+    const el = document.querySelector<HTMLElement>(`.tile[data-index="${index}"]`)
+    setViewer({ index, origin: el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50, 100, 100) })
+  }
+
+  const onTile = (index: number, e: MouseEvent<HTMLElement>) => {
+    const id = shown[index].id
+    if (e.shiftKey && anchor !== null) setSelection((s) => rangeSelect(s, shown.map((c) => c.id), anchor, id))
+    else if (e.metaKey || e.ctrlKey || selection.size > 0) {
+      setSelection((s) => toggle(s, id))
+      setAnchor(id)
+    } else openAt(index)
+  }
+
+  const tileMenu = (index: number, e: MouseEvent) => {
+    const c = shown[index]
+    const ids = selection.has(c.id) ? [...selection] : [c.id]
+    const allFav = ids.every((id) => shown.find((x) => x.id === id)?.favorite)
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      entries: [
+        ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
+        { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
+        ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
+        'separator',
+        { label: allFav ? 'Unfavorite' : 'Favorite', icon: 'heart', run: () => void setFavorite(ids, !allFav) },
+        { label: 'Add to Album', icon: 'album', submenu: albumEntries(ids) },
+        ...(view.kind === 'album' && !searching ? [{ label: 'Remove from Album', icon: 'minus' as const, run: () => void removeFromAlbum(ids) }] : []),
+        'separator',
+        ...(ids.length === 1 ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(c.path).catch((err) => toast(String(err))) }] : []),
+      ],
+    })
+  }
+
+  // ---------- keyboard ----------
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (viewer || menu || settings) return
+      const cmd = e.metaKey || e.ctrlKey
+      const typing = e.target instanceof HTMLInputElement
+      if (cmd && (e.key === 'f' || e.key === 'k')) {
+        searchRef.current?.focus()
+        searchRef.current?.select()
+      } else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
+      else if (cmd && (e.key === '=' || e.key === '+')) setZoom(zoom + 1)
+      else if (cmd && e.key === '-') setZoom(zoom - 1)
+      else if (cmd && e.key === ',') setSettings(true)
+      else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
+      else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
+        const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
+        if (Number.isFinite(i)) openAt(i)
+        else return
+      } else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+
+  // ---------- derived ----------
+
+  const terms = useMemo(() => termsOf(query, result?.exact ?? []), [query, result])
+  const viewName =
+    view.kind === 'all'
+      ? 'All Quotes'
+      : view.kind === 'favorites'
+        ? 'Favorites'
+        : view.kind === 'recent'
+          ? 'Recently Added'
+          : view.kind === 'album'
+            ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
+            : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
+  const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'quote' : 'quotes'}`
+  const title = searching ? 'Results' : viewName
+  const subtitle = searching
+    ? result
+      ? `${count(result.cards.length)} for “${query.trim()}”`
+      : 'Searching…'
+    : view.kind === 'all' && overview
+      ? count(overview.images)
+      : count(cards.length, more)
   const noSources = sources !== null && sources.length === 0
-  const shortcut = isMac ? '⌘K' : 'Ctrl K'
+  const sel = [...selection]
+  const allSelFav = sel.length > 0 && sel.every((id) => shown.find((c) => c.id === id)?.favorite)
 
   return (
-    <div className="app">
+    <div className="app" onContextMenu={(e) => e.preventDefault()}>
       <Sidebar
-        sources={sources ?? []}
-        total={overview?.images ?? 0}
+        view={view}
+        searching={searching}
+        overview={overview}
         status={status}
-        libraryActive={!result}
-        onLibrary={() => {
-          setQuery('')
-          scroller.current?.scrollTo({ top: 0, behavior: 'smooth' })
-        }}
-        onAdd={addFolder}
-        onRemove={removeFolder}
+        albums={albums}
+        sources={sources ?? []}
+        renaming={renaming}
+        onView={goTo}
+        onRename={onRename}
+        onAlbumMenu={(a, e) =>
+          setMenu({
+            x: e.clientX,
+            y: e.clientY,
+            entries: [
+              { label: 'Rename', icon: 'pencil', run: () => setRenaming(a.id) },
+              { label: 'Delete Album…', icon: 'trash', danger: true, run: () => void deleteAlbum(a) },
+            ],
+          })
+        }
+        onFolderMenu={(s, e) =>
+          setMenu({
+            x: e.clientX,
+            y: e.clientY,
+            entries: [
+              { label: revealLabel, icon: 'reveal', run: () => api.reveal(s.path).catch((err) => toast(String(err))) },
+              { label: 'Rescan', icon: 'refresh', run: () => void api.startIndex() },
+              'separator',
+              { label: 'Remove from Opal', icon: 'trash', danger: true, run: () => void removeFolder(s) },
+            ],
+          })
+        }
+        onAddFolder={addFolder}
+        onPause={() => void api.cancelIndex()}
+        onResume={() => void api.startIndex()}
       />
 
       <main className="content">
-        <div className="top" data-tauri-drag-region>
-          <div className={busy ? 'search busy' : 'search'}>
-            <input
-              ref={input}
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
-              placeholder="A feeling, a moment, or “exact words”"
-              aria-label="Search your quotes"
-              spellCheck={false}
-              disabled={noSources}
-            />
-            <div className="search-line">
-              <div />
-            </div>
-          </div>
-          <div className="meta" data-tauri-drag-region>
-            {result ? (
-              <span>{result.cards.length === 0 ? 'Nothing matched' : `${result.cards.length.toLocaleString()} ${result.cards.length === 1 ? 'quote' : 'quotes'}`}</span>
-            ) : overview && overview.images > 0 ? (
-              <span>Most recent first</span>
-            ) : null}
-            {!noSources && (
-              <span className="hint">
-                <kbd>{shortcut}</kbd> to search
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div ref={scroller} className={busy && result ? 'scroller swapping' : 'scroller'}>
-          {noSources ? (
-            <div className="empty">
-              <h2>Start with the folder where your quotes live</h2>
-              <p>
-                Opal reads the words in every image and learns what they mean, so you can find them by feeling, by moment, or by exact words.
-                Everything stays on this computer.
-              </p>
-              <button className="button" onClick={addFolder}>
-                Add folder
+        <Toolbar
+          title={title}
+          subtitle={subtitle}
+          scrolled={scrolled}
+          query={query}
+          busy={busy}
+          searchRef={searchRef}
+          zoom={zoom}
+          selected={selection.size}
+          onQuery={setQuery}
+          onCommit={(q) => remember(q)}
+          onZoom={setZoom}
+          onClearSelection={() => setSelection(new Set())}
+          onSettings={() => setSettings(true)}
+          selectionActions={
+            <div className="tb-group">
+              <button className="tb-btn text" onClick={() => void setFavorite(sel, !allSelFav)}>
+                <Icon name="heart" filled={allSelFav} />
+                {allSelFav ? 'Unfavorite' : 'Favorite'}
+              </button>
+              <button
+                className="tb-btn text"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setMenu({ x: r.left, y: r.bottom + 6, entries: albumEntries(sel) })
+                }}
+              >
+                <Icon name="album" />
+                Add to Album
+              </button>
+              {view.kind === 'album' && !searching && (
+                <button className="tb-btn text" onClick={() => void removeFromAlbum(sel)}>
+                  <Icon name="minus" />
+                  Remove
+                </button>
+              )}
+              <button className="tb-btn text" onClick={() => void doCopyText(sel)}>
+                <Icon name="copy" />
+                Copy Text
               </button>
             </div>
-          ) : error ? (
-            <div className="empty">
-              <h2>Search isn’t ready</h2>
-              <p>{error}</p>
+          }
+        />
+
+        {searching && !noSources && (
+          <div className="filters" role="group" aria-label="Filter results">
+            {(['all', 'words', 'visual'] as const).map((f) => (
+              <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                {f === 'all' ? 'All' : f === 'words' ? 'With words' : 'Images only'}
+              </button>
+            ))}
+            {(sources?.length ?? 0) > 1 &&
+              sources!.map((s) => (
+                <button key={s.id} className="chip" aria-pressed={folderFilter === s.id} onClick={() => setFolderFilter((f) => (f === s.id ? null : s.id))}>
+                  {s.name}
+                </button>
+              ))}
+          </div>
+        )}
+
+        <div ref={scroller} className="scroller" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
+          {noSources ? (
+            <Welcome dropping={dropping} onAdd={addFolder} />
+          ) : searching && searchError ? (
+            <div className="nothing">
+              <h2>Search isn’t available yet</h2>
+              <p>{searchError}</p>
             </div>
-          ) : result && result.cards.length === 0 ? (
-            <div className="empty">
-              <h2>Nothing matched “{query.trim()}”</h2>
+          ) : searching && result && result.cards.length === 0 && !busy ? (
+            <div className="nothing">
+              <h2>No results for “{query.trim()}”</h2>
               <p>
-                Try describing the feeling in other words, or put the exact words you remember in quotes, like <code>"the grief stays"</code>.
-                {status.running && ' Some images are still being indexed.'}
+                Try describing the feeling another way, or put words you remember in quotes, like <code>"the grief stays"</code>.
+                {status.running && ' Some quotes are still being indexed.'}
+              </p>
+            </div>
+          ) : !searching && cards.length === 0 && !more ? (
+            <div className="nothing">
+              <h2>{view.kind === 'favorites' ? 'No favorites yet' : view.kind === 'album' ? 'This album is empty' : 'Nothing here yet'}</h2>
+              <p>
+                {view.kind === 'favorites'
+                  ? 'Press F on any quote, or choose Favorite from its menu.'
+                  : view.kind === 'album'
+                    ? 'Select quotes and choose Add to Album.'
+                    : status.running
+                      ? 'Quotes appear here as they are found.'
+                      : 'Add a folder of images to get started.'}
               </p>
             </div>
           ) : (
             <Grid
-              cards={cards}
+              cards={shown}
+              grouped={grouped}
+              rowHeight={ZOOM_ROWS[zoom]}
+              animate={animate}
+              selection={selection}
+              hiddenId={viewer ? (shown[viewer.index]?.id ?? null) : null}
+              showWhy={searching}
               scroller={scroller}
-              hiddenId={viewer ? cards[viewer.index]?.id ?? null : null}
-              onOpen={(index, el) => setViewer({ index, origin: el.getBoundingClientRect() })}
-              onEnd={!result && !libraryDone ? () => void loadMore() : undefined}
+              onTile={onTile}
+              onOpen={(i) => openAt(i)}
+              onToggle={(id) => {
+                setSelection((s) => toggle(s, id))
+                setAnchor(id)
+              }}
+              onToggleDay={(ids) =>
+                setSelection((s) => {
+                  const all = ids.every((id) => s.has(id))
+                  const next = new Set(s)
+                  ids.forEach((id) => (all ? next.delete(id) : next.add(id)))
+                  return next
+                })
+              }
+              onContext={tileMenu}
+              onEnd={!searching && more ? () => void load(view, false, cards.length) : undefined}
             />
           )}
         </div>
       </main>
 
-      {viewer && cards[viewer.index] && (
+      {viewer && shown[viewer.index] && (
         <Viewer
-          cards={cards}
+          cards={shown}
           index={viewer.index}
           origin={viewer.origin}
           terms={terms}
+          backLabel={title}
+          albums={albums}
+          infoOpen={infoOpen}
+          onInfo={(o) => {
+            setInfoOpen(o)
+            store('opal.info', o)
+          }}
           onIndex={(index) => setViewer((v) => v && { ...v, index })}
           onClosed={() => setViewer(null)}
+          onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
+          onCopyText={(ids) => void doCopyText(ids)}
+          onCopyImage={(c) => void doCopyImage(c)}
+          onMenu={(x, y, entries) => setMenu({ x, y, entries })}
+          albumEntries={albumEntries}
           toast={toast}
         />
       )}
+
+      {settings && (
+        <SettingsSheet
+          overview={overview}
+          sources={sources ?? []}
+          theme={theme}
+          onTheme={setTheme}
+          onAddFolder={addFolder}
+          onRemoveFolder={(s) => void removeFolder(s)}
+          onRescan={() => {
+            api.startIndex()
+            toast('Rescanning folders')
+          }}
+          onPause={() => void api.cancelIndex()}
+          onClose={() => setSettings(false)}
+        />
+      )}
+
+      {menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
 
       <div className={toastMsg ? 'toast show' : 'toast'} role="status">
         {toastMsg}

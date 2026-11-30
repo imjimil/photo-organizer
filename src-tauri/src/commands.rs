@@ -34,6 +34,9 @@ pub struct Card {
     /// Display size: the trimmed thumbnail when known, else the original.
     width: u32,
     height: u32,
+    /// Original image size, for the viewer.
+    full_width: u32,
+    full_height: u32,
     mtime: i64,
     favorite: bool,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
@@ -51,6 +54,8 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         folder,
         width: r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4),
         height: r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5),
+        full_width: r.file.width.unwrap_or(4),
+        full_height: r.file.height.unwrap_or(5),
         mtime: r.file.mtime,
         favorite: r.favorite,
         matched: vec![],

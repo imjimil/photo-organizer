@@ -1,0 +1,85 @@
+/* Native macOS / Windows look. Images supply all colour; the accent is the system accent. */
+:root {
+  --accent: #0a84ff;
+  --window: #ffffff;
+  --sidebar-fallback: #ebebed;
+  --label: rgb(0 0 0 / 0.88);
+  --label-2: rgb(60 60 67 / 0.62);
+  --label-3: rgb(60 60 67 / 0.36);
+  --sep: rgb(0 0 0 / 0.1);
+  --fill: rgb(0 0 0 / 0.05);
+  --fill-2: rgb(0 0 0 / 0.09);
+  --control: #ffffff;
+  --field: rgb(0 0 0 / 0.055);
+  --tile-bg: rgb(0 0 0 / 0.04);
+  --menu: rgb(246 246 248 / 0.86);
+  --mark: rgb(255 214 10 / 0.45);
+  --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.16), 0 0 0 0.5px rgb(0 0 0 / 0.14);
+
+  --viewer: #0b0b0c;
+  --viewer-panel: #161618;
+  --viewer-label: rgb(255 255 255 / 0.92);
+  --viewer-label-2: rgb(235 235 245 / 0.55);
+  --viewer-fill: rgb(255 255 255 / 0.08);
+
+  --ui: system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  --words: ui-serif, 'New York', 'Iowan Old Style', Georgia, serif;
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-zoom: cubic-bezier(0.32, 0.72, 0, 1);
+  --t-fast: 120ms;
+  --t: 160ms;
+  --t-zoom: 380ms;
+
+  --toolbar: 52px;
+  --sidebar: 220px;
+  color-scheme: light;
+}
+
+@supports (color: AccentColor) {
+  :root {
+    --accent: AccentColor;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --window: #1e1e1e;
+    --sidebar-fallback: #2a2a2c;
+    --label: rgb(255 255 255 / 0.88);
+    --label-2: rgb(235 235 245 / 0.6);
+    --label-3: rgb(235 235 245 / 0.3);
+    --sep: rgb(255 255 255 / 0.1);
+    --fill: rgb(255 255 255 / 0.06);
+    --fill-2: rgb(255 255 255 / 0.11);
+    --control: #3a3a3c;
+    --field: rgb(255 255 255 / 0.07);
+    --tile-bg: rgb(255 255 255 / 0.05);
+    --menu: rgb(40 40 42 / 0.86);
+    --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.45), 0 0 0 0.5px rgb(255 255 255 / 0.14);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --window: #1e1e1e;
+  --sidebar-fallback: #2a2a2c;
+  --label: rgb(255 255 255 / 0.88);
+  --label-2: rgb(235 235 245 / 0.6);
+  --label-3: rgb(235 235 245 / 0.3);
+  --sep: rgb(255 255 255 / 0.1);
+  --fill: rgb(255 255 255 / 0.06);
+  --fill-2: rgb(255 255 255 / 0.11);
+  --control: #3a3a3c;
+  --field: rgb(255 255 255 / 0.07);
+  --tile-bg: rgb(255 255 255 / 0.05);
+  --menu: rgb(40 40 42 / 0.86);
+  --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.45), 0 0 0 0.5px rgb(255 255 255 / 0.14);
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-zoom: 140ms;
+  }
+}

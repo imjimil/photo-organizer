@@ -1,0 +1,253 @@
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: var(--toolbar) 1fr auto;
+  color: var(--viewer-label);
+  color-scheme: dark;
+}
+
+.viewer-bg {
+  position: absolute;
+  inset: 0;
+  background: var(--viewer);
+  opacity: 0;
+  transition: opacity var(--t-zoom) var(--ease-zoom);
+}
+
+.viewer.open .viewer-bg {
+  opacity: 1;
+}
+
+.viewer-bar {
+  position: relative;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 88px;
+  opacity: 0;
+  transition: opacity var(--t-zoom) var(--ease-zoom);
+}
+
+.viewer.open .viewer-bar,
+.viewer.open .viewer-strip,
+.viewer.open .info {
+  opacity: 1;
+}
+
+.viewer-bar .tb-btn {
+  color: var(--viewer-label-2);
+}
+
+.viewer-bar .tb-btn:hover,
+.viewer-bar .tb-btn[aria-pressed='true'] {
+  background: var(--viewer-fill);
+  color: var(--viewer-label);
+}
+
+.viewer-title {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.viewer-title b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.viewer-title span {
+  font-size: 11px;
+  color: var(--viewer-label-2);
+}
+
+.viewer-stage {
+  position: relative;
+  grid-row: 2;
+  grid-column: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.viewer-img {
+  position: fixed;
+  border-radius: 6px;
+  transform-origin: 0 0;
+  will-change: transform;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.viewer-nav {
+  position: absolute;
+  top: 50%;
+  width: 36px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: rgb(255 255 255 / 0.1);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  opacity: 0;
+  transition: opacity var(--t);
+}
+
+.viewer-stage:hover .viewer-nav {
+  opacity: 1;
+}
+
+.viewer-nav:hover {
+  background: rgb(255 255 255 / 0.2);
+}
+
+.viewer-nav.prev {
+  left: 16px;
+}
+
+.viewer-nav.next {
+  right: 16px;
+}
+
+.viewer-strip {
+  position: relative;
+  grid-row: 3;
+  grid-column: 1;
+  display: flex;
+  gap: 3px;
+  height: 64px;
+  padding: 8px 16px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  opacity: 0;
+  transition: opacity var(--t-zoom) var(--ease-zoom);
+}
+
+.viewer-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.viewer-strip button {
+  flex: none;
+  height: 44px;
+  border-radius: 3px;
+  overflow: hidden;
+  opacity: 0.5;
+  transition:
+    opacity var(--t-fast),
+    transform var(--t-fast);
+}
+
+.viewer-strip button:hover {
+  opacity: 0.85;
+}
+
+.viewer-strip button[aria-current='true'] {
+  opacity: 1;
+  outline: 2px solid white;
+  outline-offset: 1px;
+}
+
+.viewer-strip img {
+  height: 100%;
+  display: block;
+}
+
+.info {
+  position: relative;
+  grid-row: 2 / 4;
+  grid-column: 2;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 12px 12px 0;
+  padding: 18px 18px 16px;
+  border-radius: 12px;
+  background: var(--viewer-panel);
+  opacity: 0;
+  transition: opacity var(--t-zoom) var(--ease-zoom);
+}
+
+.info-text {
+  flex: 1;
+  min-height: 60px;
+  overflow-y: auto;
+  font: 15px/1.6 var(--words);
+  color: var(--viewer-label);
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.info-text.none {
+  font: 13px/1.5 var(--ui);
+  color: var(--viewer-label-2);
+}
+
+.info-text mark {
+  color: white;
+  background: rgb(255 214 10 / 0.38);
+}
+
+.info dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 14px;
+  margin: 16px 0 0;
+  padding-top: 14px;
+  border-top: 0.5px solid rgb(255 255 255 / 0.1);
+  font-size: 12px;
+}
+
+.info dt {
+  color: var(--viewer-label-2);
+}
+
+.info dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.info .albums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  white-space: normal;
+}
+
+.info .albums span {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--viewer-fill);
+}
+
+.info-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.info-actions .btn {
+  flex: 1;
+  background: var(--viewer-fill);
+  color: var(--viewer-label);
+  box-shadow: none;
+}
+
+.info-actions .btn.primary {
+  background: var(--accent);
+  color: white;
+}

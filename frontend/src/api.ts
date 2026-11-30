@@ -11,9 +11,19 @@ export interface Card {
   folder: string
   width: number
   height: number
+  fullWidth: number
+  fullHeight: number
   mtime: number
+  favorite: boolean
   matched: Matched[]
 }
+
+export type View =
+  | { kind: 'all' }
+  | { kind: 'favorites' }
+  | { kind: 'recent' }
+  | { kind: 'album'; id: number }
+  | { kind: 'folder'; id: string }
 
 export interface SearchResult {
   cards: Card[]
@@ -27,6 +37,14 @@ export interface Detail {
   source: string
   size: number
   copies: string[]
+  albums: number[]
+}
+
+export interface Album {
+  id: number
+  name: string
+  count: number
+  cover: string | null
 }
 
 export interface Source {
@@ -55,9 +73,16 @@ export interface Overview {
 }
 
 export interface Api {
-  library(offset: number, limit: number): Promise<Card[]>
+  page(view: View, offset: number, limit: number): Promise<Card[]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
+  setFavorite(ids: number[], on: boolean): Promise<void>
+  albums(): Promise<Album[]>
+  createAlbum(name: string): Promise<number>
+  renameAlbum(id: number, name: string): Promise<void>
+  deleteAlbum(id: number): Promise<void>
+  addToAlbum(album: number, ids: number[]): Promise<void>
+  removeFromAlbum(album: number, ids: number[]): Promise<void>
   sources(): Promise<Source[]>
   addSource(path: string): Promise<void>
   removeSource(id: string): Promise<void>
@@ -67,13 +92,21 @@ export interface Api {
   reveal(path: string): Promise<void>
   pickFolder(): Promise<string | null>
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
+  onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
   src(path: string): string
 }
 
 const tauri: Api = {
-  library: (offset, limit) => invoke('library', { offset, limit }),
+  page: (view, offset, limit) => invoke('page', { view, offset, limit }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
+  setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
+  albums: () => invoke('albums'),
+  createAlbum: (name) => invoke('create_album', { name }),
+  renameAlbum: (id, name) => invoke('rename_album', { id, name }),
+  deleteAlbum: (id) => invoke('delete_album', { id }),
+  addToAlbum: (album, ids) => invoke('add_to_album', { album, ids }),
+  removeFromAlbum: (album, ids) => invoke('remove_from_album', { album, ids }),
   sources: () => invoke('sources'),
   addSource: (path) => invoke('add_source', { path }),
   removeSource: (id) => invoke('remove_source', { id }),
@@ -90,6 +123,17 @@ const tauri: Api = {
     const off = listen<IndexStatus>('index-status', (e) => cb(e.payload))
     return () => void off.then((f) => f())
   },
+  onDrop(cb) {
+    const off = import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+      getCurrentWebview().onDragDropEvent((e) => {
+        const p = e.payload
+        if (p.type === 'over' || p.type === 'enter') cb(null, true)
+        else if (p.type === 'drop') cb(p.paths, false)
+        else cb(null, false)
+      }),
+    )
+    return () => void off.then((f) => f())
+  },
   src: (path) => convertFileSrc(path),
 }
 
@@ -100,3 +144,4 @@ export const api: Api = inTauri || !import.meta.env.DEV ? tauri : (await import(
 
 export const isMac = navigator.userAgent.includes('Mac')
 export const revealLabel = isMac ? 'Show in Finder' : 'Show in Explorer'
+export const mod = isMac ? '⌘' : 'Ctrl+'

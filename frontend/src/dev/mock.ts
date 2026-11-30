@@ -1,32 +1,47 @@
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
-import type { Api, Card, IndexStatus } from '../api'
+import type { Album, Api, Card, IndexStatus } from '../api'
 
 type Row = Omit<Card, 'matched'> & { text: string }
 const rows: Row[] = (await import('./mock-data.json')).default as Row[]
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
+let albums: (Album & { ids: number[] })[] = [
+  { id: 1, name: 'Grief', count: 0, cover: null, ids: rows.slice(10, 22).map((r) => r.id) },
+  { id: 2, name: 'Courage', count: 0, cover: null, ids: rows.slice(40, 48).map((r) => r.id) },
+  { id: 3, name: 'Love letters', count: 0, cover: null, ids: rows.slice(60, 75).map((r) => r.id) },
+]
 const card = (r: Row, matched: Card['matched'] = []): Card => {
   const { text, ...c } = r
   void text
-  return { ...c, matched }
+  return { ...c, favorite: favs.has(r.id), matched }
 }
 
-let status: IndexStatus = { running: true, phase: 'reading', done: 1204, total: 5000, error: null }
+let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null }
 const listeners = new Set<(s: IndexStatus) => void>()
 setInterval(() => {
-  status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 37 }
+  status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 3 }
   listeners.forEach((l) => l(status))
 }, 1500)
 
 export const mock: Api = {
-  async library(offset, limit) {
-    await wait(60)
-    return rows.slice(offset, offset + limit).map((r) => card(r))
+  async page(view, offset, limit) {
+    await wait(40)
+    let list = rows
+    if (view.kind === 'favorites') list = rows.filter((r) => favs.has(r.id))
+    if (view.kind === 'album') list = rows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
+    if (view.kind === 'recent') list = rows.slice(0, 60)
+    return list.slice(offset, offset + limit).map((r) => card(r))
   },
   async search(query, limit) {
-    await wait(120)
+    await wait(220)
     const exact = [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1])
-    const words = query.replace(/"[^"]*"/g, ' ').toLowerCase().split(/\W+/).filter((w) => w.length > 2)
+    const words = query
+      .replace(/"[^"]*"/g, ' ')
+      .replace(/\b\w+:\S*/g, ' ')
+      .toLowerCase()
+      .split(/\W+/)
+      .filter((w) => w.length > 2)
     const scored = rows
       .map((r) => {
         const t = r.text.toLowerCase()
@@ -34,25 +49,56 @@ export const mock: Api = {
         const n = words.filter((w) => t.includes(w)).length
         return { r, s: (hit ? 10 : 0) + n, hit, n }
       })
-      .filter((x) => x.s > 0)
+      .filter((x) => x.s > 0 && (!query.includes('has:text') || x.r.text.trim()))
       .sort((a, b) => b.s - a.s)
     return {
-      cards: scored.slice(0, limit).map(({ r, hit, n }) => card(r, [...(hit || n ? ['words' as const] : []), 'meaning' as const])),
+      cards: scored.slice(0, limit).map(({ r, hit, n }, i) => card(r, [...(hit || n > 1 ? (['words'] as const) : []), 'meaning', ...(i % 3 ? [] : (['look'] as const))])),
       exact,
       elapsedMs: 84,
     }
   },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
-    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [] }
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id) }
+  },
+  async setFavorite(ids, on) {
+    ids.forEach((id) => (on ? favs.add(id) : favs.delete(id)))
+  },
+  async albums() {
+    return albums.map((a) => {
+      const first = rows.find((r) => r.id === a.ids[0])
+      return { id: a.id, name: a.name, count: a.ids.length, cover: first?.thumb ?? null }
+    })
+  },
+  async createAlbum(name) {
+    const id = Math.max(0, ...albums.map((a) => a.id)) + 1
+    albums.push({ id, name, count: 0, cover: null, ids: [] })
+    return id
+  },
+  async renameAlbum(id, name) {
+    albums = albums.map((a) => (a.id === id ? { ...a, name } : a))
+  },
+  async deleteAlbum(id) {
+    albums = albums.filter((a) => a.id !== id)
+  },
+  async addToAlbum(album, ids) {
+    const a = albums.find((x) => x.id === album)!
+    a.ids = [...new Set([...ids, ...a.ids])]
+  },
+  async removeFromAlbum(album, ids) {
+    const a = albums.find((x) => x.id === album)!
+    a.ids = a.ids.filter((i) => !ids.includes(i))
   },
   async sources() {
-    return [{ id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1 }]
+    return [
+      { id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1 },
+      { id: 's2', name: 'Instagram saves', path: '/Volumes/Archive/Instagram saves', online: false, lastScanAt: 1 },
+    ]
   },
   addSource: async () => {},
   removeSource: async () => {},
   async overview() {
-    return { status, images: rows.length, read: 1204, understood: 1100, seen: 400, failed: 0 }
+    return { status, images: rows.length, read: 244, understood: 241, seen: status.done, failed: 0 }
   },
   startIndex: async () => {},
   cancelIndex: async () => {},
@@ -62,5 +108,6 @@ export const mock: Api = {
     listeners.add(cb)
     return () => listeners.delete(cb)
   },
+  onDrop: () => () => {},
   src: (path) => `/@fs${path}`,
 }

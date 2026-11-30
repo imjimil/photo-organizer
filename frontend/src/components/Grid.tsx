@@ -1,33 +1,42 @@
-import justifiedLayout from 'justified-layout'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { api, type Card } from '../api'
+import { layoutSections } from '../lib/layout'
+import { Icon } from './Icon'
 
 interface Props {
   cards: Card[]
-  scroller: RefObject<HTMLDivElement | null>
+  grouped: boolean
+  rowHeight: number
+  animate: boolean
+  selection: Set<number>
   hiddenId: number | null
+  showWhy: boolean
+  scroller: RefObject<HTMLDivElement | null>
+  onTile: (index: number, e: MouseEvent<HTMLElement>) => void
   onOpen: (index: number, el: HTMLElement) => void
+  onToggle: (id: number) => void
+  onToggleDay: (ids: number[]) => void
+  onContext: (index: number, e: MouseEvent) => void
   onEnd?: () => void
 }
 
-const OVERSCAN = 900
+const OVERSCAN = 1000
+const WHY = { words: 'Words', meaning: 'Meaning', look: 'Look' } as const
 
-/** Justified rows; only tiles near the viewport are mounted, so 10k images scroll like 100. */
-export function Grid({ cards, scroller, hiddenId, onOpen, onEnd }: Props) {
+export function Grid(p: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [view, setView] = useState({ top: 0, height: 1000 })
 
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
+    const el = ref.current!
     const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)))
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
 
   useEffect(() => {
-    const sc = scroller.current
+    const sc = p.scroller.current
     if (!sc) return
     const update = () => setView({ top: sc.scrollTop, height: sc.clientHeight })
     update()
@@ -37,38 +46,51 @@ export function Grid({ cards, scroller, hiddenId, onOpen, onEnd }: Props) {
       sc.removeEventListener('scroll', update)
       window.removeEventListener('resize', update)
     }
-  }, [scroller])
+  }, [p.scroller])
 
-  const layout = useMemo(
-    () =>
-      width > 0
-        ? justifiedLayout(
-            cards.map((c) => c.width / c.height),
-            {
-              containerWidth: width,
-              containerPadding: 0,
-              boxSpacing: 6,
-              targetRowHeight: width < 700 ? 150 : 196,
-              targetRowHeightTolerance: 0.3,
-            },
-          )
-        : { containerHeight: 0, boxes: [] },
-    [cards, width],
-  )
+  const layout = useMemo(() => layoutSections(p.cards, width, p.rowHeight, p.grouped), [p.cards, width, p.rowHeight, p.grouped])
 
+  const { onEnd } = p
   useEffect(() => {
-    if (onEnd && layout.containerHeight > 0 && view.top + view.height > layout.containerHeight - 1600) onEnd()
-  }, [onEnd, view, layout.containerHeight])
+    if (onEnd && layout.height > 0 && view.top + view.height > layout.height - 2000) onEnd()
+  }, [onEnd, view, layout.height])
 
   const lo = view.top - OVERSCAN
   const hi = view.top + view.height + OVERSCAN
+  const selecting = p.selection.size > 0
   return (
-    <div ref={ref} className="grid" style={{ height: layout.containerHeight }} role="list">
-      {layout.boxes.map((b, i) =>
-        b.top + b.height < lo || b.top > hi ? null : (
-          <Tile key={cards[i].id} card={cards[i]} box={b} hidden={cards[i].id === hiddenId} onOpen={(el) => onOpen(i, el)} />
-        ),
-      )}
+    <div ref={ref} className={['grid', selecting && 'selecting', !p.animate && 'no-anim'].filter(Boolean).join(' ')} style={{ height: layout.height }}>
+      {layout.items.map((it) => {
+        if (it.kind === 'header') {
+          if (it.top + 46 < lo || it.top > hi) return null
+          const all = it.ids.every((id) => p.selection.has(id))
+          return (
+            <div key={`h${it.key}`} className="day" style={{ top: it.top, height: 46 }}>
+              <span>{it.label}</span>
+              <button className={all ? 'check on' : 'check'} onClick={() => p.onToggleDay(it.ids)} aria-label={`Select ${it.label}`} aria-pressed={all}>
+                <Icon name="check" />
+              </button>
+            </div>
+          )
+        }
+        if (it.top + it.height < lo || it.top > hi) return null
+        const c = p.cards[it.index]
+        return (
+          <Tile
+            key={c.id}
+            card={c}
+            box={it}
+            index={it.index}
+            selected={p.selection.has(c.id)}
+            hidden={c.id === p.hiddenId}
+            showWhy={p.showWhy}
+            onTile={p.onTile}
+            onOpen={p.onOpen}
+            onToggle={p.onToggle}
+            onContext={p.onContext}
+          />
+        )
+      })}
     </div>
   )
 }
@@ -76,20 +98,34 @@ export function Grid({ cards, scroller, hiddenId, onOpen, onEnd }: Props) {
 interface TileProps {
   card: Card
   box: { top: number; left: number; width: number; height: number }
+  index: number
+  selected: boolean
   hidden: boolean
-  onOpen: (el: HTMLElement) => void
+  showWhy: boolean
+  onTile: Props['onTile']
+  onOpen: Props['onOpen']
+  onToggle: Props['onToggle']
+  onContext: Props['onContext']
 }
 
-const Tile = memo(function Tile({ card, box, hidden, onOpen }: TileProps) {
+const Tile = memo(function Tile({ card, box, index, selected, hidden, showWhy, onTile, onOpen, onToggle, onContext }: TileProps) {
   const [loaded, setLoaded] = useState(false)
   return (
-    <button
-      className={hidden ? 'tile hidden' : 'tile'}
+    <div
+      className={['tile', selected && 'selected', hidden && 'hidden'].filter(Boolean).join(' ')}
       style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
-      onClick={(e) => onOpen(e.currentTarget)}
+      tabIndex={0}
+      role="button"
       aria-label={card.name}
-      role="listitem"
+      aria-pressed={selected}
       data-id={card.id}
+      data-index={index}
+      onClick={(e) => onTile(index, e)}
+      onDoubleClick={(e) => onOpen(index, e.currentTarget)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onContext(index, e)
+      }}
     >
       <img
         src={api.src(card.thumb)}
@@ -107,6 +143,26 @@ const Tile = memo(function Tile({ card, box, hidden, onOpen }: TileProps) {
           }
         }}
       />
-    </button>
+      <button
+        className={selected ? 'check on' : 'check'}
+        tabIndex={-1}
+        aria-label={selected ? 'Deselect' : 'Select'}
+        onClick={(e) => {
+          e.stopPropagation()
+          onToggle(card.id)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Icon name="check" />
+      </button>
+      {card.favorite && <Icon name="heart" filled className="fav" />}
+      {showWhy && card.matched.length > 0 && (
+        <div className="why">
+          {card.matched.map((m) => (
+            <span key={m}>{WHY[m]}</span>
+          ))}
+        </div>
+      )}
+    </div>
   )
 })

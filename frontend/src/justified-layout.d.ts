@@ -11,6 +11,7 @@ declare module 'justified-layout' {
     boxSpacing?: number
     targetRowHeight?: number
     targetRowHeightTolerance?: number
+    maxNumRows?: number
   }
   export default function justifiedLayout(ratios: number[], options: Options): { containerHeight: number; boxes: Box[] }
 }

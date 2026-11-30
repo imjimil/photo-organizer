@@ -1,72 +1,152 @@
-import { api, type IndexStatus, type Source } from '../api'
-import { Icon } from './Icon'
+import { useState, type MouseEvent } from 'react'
+import type { Album, IndexStatus, Overview, Source, View } from '../api'
+import { Icon, type IconName } from './Icon'
 
 interface Props {
-  sources: Source[]
-  total: number
+  view: View
+  searching: boolean
+  overview: Overview | null
   status: IndexStatus
-  onLibrary: () => void
-  libraryActive: boolean
-  onAdd: () => void
-  onRemove: (s: Source) => void
+  albums: Album[]
+  sources: Source[]
+  renaming: number | 'new' | null
+  onView: (v: View) => void
+  onRename: (id: number | 'new' | null, name?: string) => void
+  onAlbumMenu: (a: Album, e: MouseEvent) => void
+  onFolderMenu: (s: Source, e: MouseEvent) => void
+  onAddFolder: () => void
+  onPause: () => void
+  onResume: () => void
 }
 
 const PHASE: Record<IndexStatus['phase'], string> = {
   idle: '',
   scanning: 'Checking folders',
   reading: 'Reading text',
-  understanding: 'Indexing meaning',
-  looking: 'Indexing images',
+  understanding: 'Learning meaning',
+  looking: 'Analyzing images',
 }
 
+const same = (a: View, b: View) => a.kind === b.kind && ('id' in a ? a.id : null) === ('id' in b ? b.id : null)
 const n = (x: number) => x.toLocaleString()
 
-export function Sidebar({ sources, total, status, onLibrary, libraryActive, onAdd, onRemove }: Props) {
-  return (
-    <nav className="sidebar" aria-label="Library" data-tauri-drag-region>
-      <div className="side-group">
-        <button className="side-row" aria-current={libraryActive} onClick={onLibrary}>
-          <Icon name="library" />
-          <span className="label">Library</span>
-          {total > 0 && <span className="count">{n(total)}</span>}
-        </button>
-      </div>
+export function Sidebar(p: Props) {
+  const row = (v: View, icon: IconName, label: string, count?: number) => (
+    <button className="side-row" aria-current={!p.searching && same(p.view, v)} onClick={() => p.onView(v)}>
+      <Icon name={icon} />
+      <span className="label">{label}</span>
+      {count !== undefined && count > 0 && <span className="count">{n(count)}</span>}
+    </button>
+  )
+  const o = p.overview
+  const pending = o ? o.images > 0 && (o.read < o.images || o.understood < o.read || o.seen < o.images) : false
 
-      <div className="side-group">
-        <div className="side-title">Folders</div>
-        {sources.map((s) => (
-          <div key={s.id} className={s.online ? 'side-row' : 'side-row offline'} title={s.online ? s.path : `${s.path} is not connected`}>
-            <Icon name="folder" />
-            <span className="label">{s.name}</span>
-            <button className="remove" onClick={() => onRemove(s)} aria-label={`Remove ${s.name}`}>
-              <Icon name="minus" />
+  return (
+    <nav className="sidebar" aria-label="Sidebar" data-tauri-drag-region>
+      <div className="side-scroll">
+        <div className="side-section">
+          <div className="side-title">Library</div>
+          {row({ kind: 'all' }, 'photos', 'All Quotes', o?.images)}
+          {row({ kind: 'favorites' }, 'heart', 'Favorites')}
+          {row({ kind: 'recent' }, 'clock', 'Recently Added')}
+        </div>
+
+        <div className="side-section">
+          <div className="side-title">
+            Albums
+            <button onClick={() => p.onRename('new')} aria-label="New album" title="New album">
+              <Icon name="plus" />
             </button>
           </div>
-        ))}
-        <button className="side-row side-add" onClick={onAdd}>
-          <Icon name="plus" />
-          <span className="label">Add folder</span>
-        </button>
+          {p.albums.map((a) =>
+            p.renaming === a.id ? (
+              <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRename(a.id, name)} />
+            ) : (
+              <div
+                key={a.id}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  p.onAlbumMenu(a, e)
+                }}
+                onDoubleClick={() => p.onRename(a.id)}
+              >
+                {row({ kind: 'album', id: a.id }, 'album', a.name, a.count)}
+              </div>
+            ),
+          )}
+          {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
+          {!p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group quotes you return to</div>}
+        </div>
+
+        <div className="side-section">
+          <div className="side-title">
+            Folders
+            <button onClick={p.onAddFolder} aria-label="Add folder" title="Add folder">
+              <Icon name="plus" />
+            </button>
+          </div>
+          {p.sources.map((s) => (
+            <div
+              key={s.id}
+              className={s.online ? undefined : 'offline'}
+              title={s.online ? s.path : `${s.path} is not connected`}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                p.onFolderMenu(s, e)
+              }}
+            >
+              {row({ kind: 'folder', id: s.id }, 'folder', s.online ? s.name : `${s.name} (not connected)`)}
+            </div>
+          ))}
+        </div>
       </div>
 
-      <div className="side-spacer" data-tauri-drag-region />
-
-      {status.running ? (
-        <div className="progress" aria-live="polite">
-          <span>
-            {PHASE[status.phase]}
-            {status.total > 0 && ` ${n(status.done)} of ${n(status.total)}`}
-          </span>
-          <button onClick={() => api.cancelIndex()}>Pause</button>
-          <div className="progress-line">
-            <div style={{ transform: `scaleX(${status.total ? status.done / status.total : 0.04})` }} />
+      {p.status.running ? (
+        <div className="status" aria-live="polite">
+          <div className="status-row">
+            <span>
+              {PHASE[p.status.phase]}
+              {p.status.total > 0 && ` ${Math.floor((100 * p.status.done) / p.status.total)}%`}
+            </span>
+            <button onClick={p.onPause}>Pause</button>
+          </div>
+          <div className="status-bar">
+            <div style={{ transform: `scaleX(${p.status.total ? Math.max(0.02, p.status.done / p.status.total) : 0.02})` }} />
           </div>
         </div>
-      ) : status.error ? (
-        <div className="progress" role="alert">
-          <span className="error">{status.error}</span>
+      ) : p.status.error ? (
+        <div className="status" role="alert">
+          <span className="error">{p.status.error}</span>
+        </div>
+      ) : pending ? (
+        <div className="status">
+          <div className="status-row">
+            <span>Indexing paused</span>
+            <button onClick={p.onResume}>Resume</button>
+          </div>
         </div>
       ) : null}
     </nav>
+  )
+}
+
+function NameRow({ initial, onDone }: { initial: string; onDone: (name?: string) => void }) {
+  const [v, setV] = useState(initial)
+  return (
+    <div className="side-row" aria-current="true">
+      <Icon name="album" />
+      <input
+        autoFocus
+        value={v}
+        placeholder="Album name"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => onDone(v.trim() || undefined)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onDone(v.trim() || undefined)
+          if (e.key === 'Escape') onDone(undefined)
+        }}
+      />
+    </div>
   )
 }

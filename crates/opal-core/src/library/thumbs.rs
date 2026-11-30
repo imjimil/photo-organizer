@@ -65,20 +65,48 @@ fn edge(len: u32, line: impl Fn(u32) -> Option<[f32; 3]>) -> u32 {
     (0..len).take_while(|&i| line(i).is_some_and(|m| dist(&m, &reference) < 24.0)).count() as u32
 }
 
+/// Widest/tallest shape a trimmed thumbnail may have; beyond this, trimmed bars are given back.
+const MAX_RATIO: f32 = 2.4;
+
 /// Trims flat letterbox/pillarbox bars (black, white, any solid color) so the content fills the tile.
-/// Returns the image unchanged when trimming would leave less than 40% of either side.
+/// Never produces a strip more extreme than 2.4:1 either way.
 pub fn trim_borders(img: &DynamicImage) -> DynamicImage {
     let rgb: RgbImage = img.to_rgb8();
     let (w, h) = rgb.dimensions();
     let col = |x: u32| flat((0..h).map(|y| rgb.get_pixel(x, y).0));
     let row = |y: u32| flat((0..w).map(|x| rgb.get_pixel(x, y).0));
-    let left = edge(w, col);
-    let right = edge(w, |i| col(w - 1 - i));
-    let top = edge(h, row);
-    let bottom = edge(h, |i| row(h - 1 - i));
-    let (nw, nh) = (w.saturating_sub(left + right), h.saturating_sub(top + bottom));
-    if left + right >= w || top + bottom >= h || nw * 10 < w * 4 || nh * 10 < h * 4 {
+    let (left, right) = (edge(w, col), edge(w, |i| col(w - 1 - i)));
+    let (top, bottom) = (edge(h, row), edge(h, |i| row(h - 1 - i)));
+    if left + right >= w || top + bottom >= h || left + right + top + bottom == 0 {
         return img.clone();
     }
-    img.crop_imm(left, top, nw, nh)
+    // Content box in original coordinates (no margin: a margin would bring the bar colour back).
+    let (mut x0, mut x1) = (left as f32, (w - right) as f32);
+    let (mut y0, mut y1) = (top as f32, (h - bottom) as f32);
+    // Grow the short side back toward the original until the shape is within bounds.
+    let grow = |a: &mut f32, b: &mut f32, want: f32, max: f32| {
+        let extra = (want - (*b - *a)).max(0.0) / 2.0;
+        *a -= extra;
+        *b += extra;
+        if *a < 0.0 {
+            *b = (*b - *a).min(max);
+            *a = 0.0;
+        }
+        if *b > max {
+            *a = (*a - (*b - max)).max(0.0);
+            *b = max;
+        }
+    };
+    if (x1 - x0) / (y1 - y0) > MAX_RATIO {
+        grow(&mut y0, &mut y1, (x1 - x0) / MAX_RATIO, h as f32);
+    }
+    if (y1 - y0) / (x1 - x0) > MAX_RATIO {
+        grow(&mut x0, &mut x1, (y1 - y0) / MAX_RATIO, w as f32);
+    }
+    let (x, y) = (x0.round() as u32, y0.round() as u32);
+    let (cw, ch) = ((x1.round() as u32).min(w) - x, (y1.round() as u32).min(h) - y);
+    if cw == w && ch == h {
+        return img.clone();
+    }
+    img.crop_imm(x, y, cw.max(1), ch.max(1))
 }

@@ -24,6 +24,18 @@ fn trim_removes_white_top_and_bottom() {
 fn trim_keeps_flat_or_mostly_flat_images() {
     let black = img(100, 100, |_, _| [0, 0, 0]);
     assert_eq!(trim_borders(&black).dimensions(), (100, 100));
+    // A narrow strip of content is not cropped to a sliver.
     let tiny = img(100, 100, |x, _| if (40..60).contains(&x) { [200, 10, 10] } else { [0, 0, 0] });
-    assert_eq!(trim_borders(&tiny).dimensions(), (100, 100));
+    let t = trim_borders(&tiny);
+    assert!(t.height() as f32 / t.width() as f32 <= 2.41, "{:?}", t.dimensions());
+}
+
+#[test]
+fn trim_never_makes_extreme_strips() {
+    // A thin text band in a tall white page: trimming fully would give ~6:1; it must stay ≤ 2.4:1.
+    let i = img(600, 600, |x, y| if (270..330).contains(&y) && (x * 5 + y) % 3 == 0 { [0, 0, 0] } else { [255, 255, 255] });
+    let t = trim_borders(&i);
+    let ratio = t.width() as f32 / t.height() as f32;
+    assert!(ratio <= 2.41, "ratio {ratio}");
+    assert!(t.height() < 600, "still trims some white");
 }
