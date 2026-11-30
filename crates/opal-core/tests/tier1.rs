@@ -1,0 +1,148 @@
+mod common;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use common::write_png;
+use opal_core::embed::{FakeImageEmbedder, FakeTextEmbedder, TextEmbedder};
+use opal_core::error::Result;
+use opal_core::jobs::Tier1;
+use opal_core::library::{scan_source, CancelToken};
+use opal_core::ocr::{FakeOcr, Ocr, OcrText};
+use opal_core::store::Store;
+use opal_core::types::{Stage, VecKind};
+
+struct Counting<'a>(&'a dyn Ocr, AtomicUsize);
+impl Ocr for Counting<'_> {
+    fn engine_id(&self) -> &str {
+        "counting"
+    }
+    fn recognize(&self, p: &Path) -> Result<OcrText> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.recognize(p)
+    }
+}
+
+struct Renamed(FakeTextEmbedder, &'static str);
+impl TextEmbedder for Renamed {
+    fn model_id(&self) -> &str {
+        self.1
+    }
+    fn dim(&self) -> usize {
+        self.0.dim
+    }
+    fn embed_documents(&self, t: &[&str]) -> Result<Vec<Vec<f32>>> {
+        self.0.embed_documents(t)
+    }
+    fn embed_query(&self, q: &str) -> Result<Vec<f32>> {
+        self.0.embed_query(q)
+    }
+}
+
+/// 10 images; even ones carry text.
+fn library() -> (tempfile::TempDir, Store, FakeOcr, Vec<PathBuf>) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    let mut map = HashMap::new();
+    let mut paths = vec![];
+    for i in 0..10u8 {
+        let p = root.join(format!("img{i}.png"));
+        write_png(&p, 4, 4, i);
+        if i % 2 == 0 {
+            map.insert(p.clone(), Some(format!("quote number {i} about hope")));
+        }
+        paths.push(p);
+    }
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", &root).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+    (dir, store, FakeOcr(map), paths)
+}
+
+fn run(store: &Store, ocr: &dyn Ocr, text: &dyn TextEmbedder, cancel: &CancelToken, stop_after: Option<usize>) -> Result<opal_core::jobs::Tier1Stats> {
+    let image = FakeImageEmbedder { dim: 16 };
+    let t = Tier1 { store, ocr, text, image: &image };
+    t.run(cancel, &|p| {
+        if stop_after.is_some_and(|n| p.stage == Stage::Ocr && p.done >= n) {
+            cancel.cancel();
+        }
+    })
+}
+
+#[test]
+fn run_indexes_everything() {
+    let (_d, store, ocr, _) = library();
+    let s = run(&store, &ocr, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!((s.ocr, s.image_embedded, s.text_embedded, s.failed), (10, 10, 5, 0));
+    let q = FakeTextEmbedder { dim: 16 }.embed_query("hope").unwrap();
+    assert_eq!(store.knn(VecKind::TextQuote, "fake-text", &q, 20).unwrap().len(), 5);
+    assert_eq!(store.knn(VecKind::Image, "fake-image", &q, 20).unwrap().len(), 10);
+}
+
+#[test]
+fn resume_does_not_redo_work() {
+    let (_d, store, ocr, _) = library();
+    let counting = Counting(&ocr, AtomicUsize::new(0));
+    let first = run(&store, &counting, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), Some(4));
+    assert!(matches!(first, Err(opal_core::error::Error::Cancelled)));
+    run(&store, &counting, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!(counting.1.load(Ordering::SeqCst), 10);
+}
+
+#[test]
+fn failing_image_does_not_stop_batch() {
+    let (_d, store, mut ocr, paths) = library();
+    ocr.0.insert(paths[3].clone(), None);
+    let s = run(&store, &ocr, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!((s.ocr, s.failed), (9, 1));
+    assert!(store.failures().unwrap().iter().any(|f| f.stage == Stage::Ocr));
+}
+
+#[test]
+fn model_change_reembeds() {
+    let (_d, store, ocr, _) = library();
+    let counting = Counting(&ocr, AtomicUsize::new(0));
+    run(&store, &counting, &Renamed(FakeTextEmbedder { dim: 16 }, "a"), &CancelToken::new(), None).unwrap();
+    let s = run(&store, &counting, &Renamed(FakeTextEmbedder { dim: 16 }, "b"), &CancelToken::new(), None).unwrap();
+    assert_eq!(s.text_embedded, 5);
+    assert_eq!(counting.1.load(Ordering::SeqCst), 10);
+}
+
+#[test]
+fn shared_hash_processed_once() {
+    let (d, store, ocr, paths) = library();
+    let other = d.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(&paths[0], other.join("copy.png")).unwrap();
+    store.add_source("other", &other).unwrap();
+    let src = store.list_sources().unwrap().remove(1);
+    scan_source(&store, &src, &d.path().join("thumbs"), &CancelToken::new()).unwrap();
+    let counting = Counting(&ocr, AtomicUsize::new(0));
+    run(&store, &counting, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!(counting.1.load(Ordering::SeqCst), 10);
+}
+
+struct Broken;
+impl TextEmbedder for Broken {
+    fn model_id(&self) -> &str {
+        "broken"
+    }
+    fn dim(&self) -> usize {
+        16
+    }
+    fn embed_documents(&self, _: &[&str]) -> Result<Vec<Vec<f32>>> {
+        Err(opal_core::error::Error::Model("boom".into()))
+    }
+    fn embed_query(&self, _: &str) -> Result<Vec<f32>> {
+        Err(opal_core::error::Error::Model("boom".into()))
+    }
+}
+
+#[test]
+fn text_model_error_marks_items_failed_and_finishes() {
+    let (_d, store, ocr, _) = library();
+    let s = run(&store, &ocr, &Broken, &CancelToken::new(), None).unwrap();
+    assert_eq!((s.text_embedded, s.failed), (0, 5));
+    assert_eq!(store.failures().unwrap().iter().filter(|f| f.stage == Stage::TextEmbed).count(), 5);
+}

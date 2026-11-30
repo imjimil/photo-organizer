@@ -1,0 +1,166 @@
+use std::time::Instant;
+
+use rayon::prelude::*;
+
+use crate::embed::{ImageEmbedder, TextEmbedder};
+use crate::error::{Error, Result};
+use crate::library::CancelToken;
+use crate::ocr::Ocr;
+use crate::store::{Store, WorkItem};
+use crate::types::{Stage, VecKind};
+
+const OCR_CHUNK: usize = 8;
+const EMBED_CHUNK: usize = 32;
+const OCR_THREADS: usize = 4;
+/// Texts shorter than this (non-space chars) are not worth a text vector.
+const MIN_TEXT_CHARS: usize = 3;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub stage: Stage,
+    pub done: usize,
+    pub total: usize,
+    pub failed: usize,
+    pub images_per_sec: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tier1Stats {
+    pub ocr: usize,
+    pub text_embedded: usize,
+    pub image_embedded: usize,
+    pub failed: usize,
+}
+
+/// Search-ready indexing: OCR, image vectors, text vectors. Each item is committed as soon as it finishes,
+/// so an interrupted run loses at most one chunk and a rerun picks up only what is pending.
+pub struct Tier1<'a> {
+    pub store: &'a Store,
+    pub ocr: &'a dyn Ocr,
+    pub text: &'a dyn TextEmbedder,
+    pub image: &'a dyn ImageEmbedder,
+}
+
+struct Meter<'a> {
+    stage: Stage,
+    total: usize,
+    done: usize,
+    failed: usize,
+    start: Instant,
+    on_progress: &'a dyn Fn(Progress),
+}
+
+impl Meter<'_> {
+    fn tick(&mut self, done: usize, failed: usize) {
+        self.done += done;
+        self.failed += failed;
+        let secs = self.start.elapsed().as_secs_f32().max(1e-3);
+        (self.on_progress)(Progress {
+            stage: self.stage,
+            done: self.done,
+            total: self.total,
+            failed: self.failed,
+            images_per_sec: self.done as f32 / secs,
+        });
+    }
+}
+
+impl Tier1<'_> {
+    pub fn run(&self, cancel: &CancelToken, on_progress: &dyn Fn(Progress)) -> Result<Tier1Stats> {
+        self.store.ensure_vec_table(VecKind::Image, self.image.model_id(), self.image.dim())?;
+        self.store.ensure_vec_table(VecKind::TextQuote, self.text.model_id(), self.text.dim())?;
+        let mut stats = Tier1Stats::default();
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(OCR_THREADS).build().map_err(|e| Error::Ocr(e.to_string()))?;
+
+        let mut meter = self.meter(Stage::Ocr, self.ocr.engine_id(), on_progress)?;
+        for chunk in self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?.chunks(OCR_CHUNK) {
+            cancel.check()?;
+            let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| self.ocr.recognize(&w.abs_path)).collect());
+            let (mut ok, mut bad) = (0, 0);
+            for (w, r) in chunk.iter().zip(results) {
+                match r {
+                    Ok(t) => {
+                        self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), &t.text)?;
+                        self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
+                        ok += 1;
+                    }
+                    Err(e) => {
+                        self.store.mark_failed(Stage::Ocr, &w.content_hash, &e.to_string())?;
+                        bad += 1;
+                    }
+                }
+            }
+            stats.ocr += ok;
+            stats.failed += bad;
+            meter.tick(ok, bad);
+        }
+
+        let mut meter = self.meter(Stage::ImageEmbed, self.image.model_id(), on_progress)?;
+        for chunk in self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
+            cancel.check()?;
+            let paths: Vec<_> = chunk.iter().map(|w| w.abs_path.as_path()).collect();
+            let (mut ok, mut bad) = (0, 0);
+            for (w, r) in chunk.iter().zip(self.image.embed_images(&paths)) {
+                match r {
+                    Ok(v) => {
+                        self.store.put_vector(VecKind::Image, self.image.model_id(), &w.content_hash, &v)?;
+                        self.store.mark_done(Stage::ImageEmbed, &w.content_hash, self.image.model_id())?;
+                        ok += 1;
+                    }
+                    Err(e) => {
+                        self.store.mark_failed(Stage::ImageEmbed, &w.content_hash, &e.to_string())?;
+                        bad += 1;
+                    }
+                }
+            }
+            stats.image_embedded += ok;
+            stats.failed += bad;
+            meter.tick(ok, bad);
+        }
+
+        let mut meter = self.meter(Stage::TextEmbed, self.text.model_id(), on_progress)?;
+        for chunk in self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
+            cancel.check()?;
+            let (ok, bad) = self.embed_text_chunk(chunk)?;
+            stats.text_embedded += ok;
+            stats.failed += bad;
+            meter.tick(chunk.len() - bad, bad);
+        }
+        Ok(stats)
+    }
+
+    fn meter<'p>(&self, stage: Stage, model_id: &str, on_progress: &'p dyn Fn(Progress)) -> Result<Meter<'p>> {
+        let total = self.store.pending(stage, model_id, usize::MAX)?.len();
+        Ok(Meter { stage, total, done: 0, failed: 0, start: Instant::now(), on_progress })
+    }
+
+    /// Embeds OCR text for the chunk; images without meaningful text are marked done without a vector.
+    /// Returns `(embedded, failed)`; a model error fails the chunk's items, not the run.
+    fn embed_text_chunk(&self, chunk: &[WorkItem]) -> Result<(usize, usize)> {
+        let id = self.text.model_id();
+        let mut with_text = Vec::new();
+        for w in chunk {
+            let text = self.store.ocr_text(&w.content_hash)?.unwrap_or_default();
+            if text.chars().filter(|c| !c.is_whitespace()).count() >= MIN_TEXT_CHARS {
+                with_text.push((w, text));
+            } else {
+                self.store.mark_done(Stage::TextEmbed, &w.content_hash, id)?;
+            }
+        }
+        let texts: Vec<&str> = with_text.iter().map(|(_, t)| t.as_str()).collect();
+        let vectors = match self.text.embed_documents(&texts) {
+            Ok(v) => v,
+            Err(e) => {
+                for (w, _) in &with_text {
+                    self.store.mark_failed(Stage::TextEmbed, &w.content_hash, &e.to_string())?;
+                }
+                return Ok((0, with_text.len()));
+            }
+        };
+        for ((w, _), v) in with_text.iter().zip(&vectors) {
+            self.store.put_vector(VecKind::TextQuote, id, &w.content_hash, v)?;
+            self.store.mark_done(Stage::TextEmbed, &w.content_hash, id)?;
+        }
+        Ok((vectors.len(), 0))
+    }
+}
