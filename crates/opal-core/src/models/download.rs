@@ -113,36 +113,111 @@ pub fn download(dir: &Path, files: &[ModelFile], fetch: &dyn Fetch, cancel: &Can
     Ok(())
 }
 
-/// HTTPS via the OS TLS stack. Honours `from` with a Range request; a server that ignores Range is skipped ahead.
+/// HTTPS via the OS TLS stack, in Range requests of `chunk` bytes. Every request has connect, response and body
+/// timeouts, so a stalled connection fails within minutes (and cancel is checked between reads) instead of
+/// hanging forever. A server that ignores Range is read from the start and skipped ahead.
 pub struct HttpFetch {
     agent: ureq::Agent,
+    chunk: u64,
 }
+
+const CHUNK: u64 = 32 * 1024 * 1024;
 
 impl Default for HttpFetch {
     fn default() -> Self {
+        Self::with_chunk(CHUNK)
+    }
+}
+
+impl HttpFetch {
+    pub fn with_chunk(chunk: u64) -> Self {
+        use std::time::Duration;
         use ureq::tls::{TlsConfig, TlsProvider};
         let agent = ureq::Agent::config_builder()
             .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).build())
             .user_agent("Opal")
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            // A 32 MB chunk must arrive within 5 minutes (about 110 KB/s); slower links fail and can resume.
+            .timeout_recv_body(Some(Duration::from_secs(300)))
             .build()
             .new_agent();
-        Self { agent }
+        Self { agent, chunk: chunk.max(1) }
+    }
+}
+
+/// `bytes a-b/total` → total.
+pub(crate) fn range_total(content_range: &str) -> Option<u64> {
+    content_range.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+struct ChunkedReader {
+    agent: ureq::Agent,
+    url: String,
+    pos: u64,
+    chunk: u64,
+    total: Option<u64>,
+    /// False once a server ignored Range and sent the whole rest of the file in one body.
+    ranged: bool,
+    body: Option<Box<dyn Read + Send>>,
+}
+
+impl ChunkedReader {
+    fn next_body(&mut self) -> std::io::Result<bool> {
+        let net = |e: ureq::Error| std::io::Error::other(format!("download failed: {e}"));
+        let range = format!("bytes={}-{}", self.pos, self.pos + self.chunk - 1);
+        let resp = match self.agent.get(&self.url).header("Range", &range).call() {
+            Ok(r) => r,
+            Err(ureq::Error::StatusCode(416)) => return Ok(false), // asked past the end
+            Err(e) => return Err(net(e)),
+        };
+        let partial = resp.status().as_u16() == 206;
+        if partial {
+            self.total = resp.headers().get("content-range").and_then(|v| v.to_str().ok()).and_then(range_total);
+        }
+        let mut body: Box<dyn Read + Send> = Box::new(resp.into_body().into_reader());
+        if !partial {
+            self.ranged = false;
+            std::io::copy(&mut (&mut body).take(self.pos), &mut std::io::sink())?;
+        }
+        self.body = Some(body);
+        Ok(true)
+    }
+}
+
+impl Read for ChunkedReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.body.is_none() {
+                if self.total.is_some_and(|t| self.pos >= t) || !self.next_body()? {
+                    return Ok(0);
+                }
+            }
+            let n = self.body.as_mut().map(|b| b.read(buf)).transpose()?.unwrap_or(0);
+            if n > 0 {
+                self.pos += n as u64;
+                return Ok(n);
+            }
+            self.body = None;
+            if !self.ranged || self.total.is_none() {
+                return Ok(0); // whole-file body finished, or a server that gave no total: stop here
+            }
+        }
     }
 }
 
 impl Fetch for HttpFetch {
     fn get(&self, url: &str, from: u64) -> Result<Box<dyn Read + Send>> {
-        let net = |e: ureq::Error| Error::Model(format!("download failed: {e}"));
-        let mut req = self.agent.get(url);
-        if from > 0 {
-            req = req.header("Range", &format!("bytes={from}-"));
-        }
-        let resp = req.call().map_err(net)?;
-        let partial = resp.status().as_u16() == 206;
-        let mut reader = resp.into_body().into_reader();
-        if from > 0 && !partial {
-            std::io::copy(&mut (&mut reader).take(from), &mut std::io::sink())?;
-        }
-        Ok(Box::new(reader))
+        Ok(Box::new(ChunkedReader { agent: self.agent.clone(), url: url.to_string(), pos: from, chunk: self.chunk, total: None, ranged: true, body: None }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn content_range_total() {
+        assert_eq!(super::range_total("bytes 0-99/5000"), Some(5000));
+        assert_eq!(super::range_total("bytes 0-99/*"), None);
+        assert_eq!(super::range_total("garbage"), None);
     }
 }

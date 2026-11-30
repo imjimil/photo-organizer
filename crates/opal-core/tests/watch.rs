@@ -58,3 +58,17 @@ fn missing_root_does_not_fail_watch() {
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn change_pending_when_watcher_stops_is_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (n, cb) = counter();
+    let w = Watcher::start(vec![root.clone()], Duration::from_secs(2), cb).unwrap();
+    settle();
+    write_png(&root.join("late.png"), 4, 4, 1);
+    std::thread::sleep(Duration::from_millis(400)); // event arrived, still inside the debounce window
+    drop(w);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(n.load(Ordering::SeqCst), 1);
+}

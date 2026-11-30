@@ -18,9 +18,9 @@ use tauri::{AppHandle, Emitter};
 
 const MODELS_TOML: &str = include_str!("../../eval/models.toml");
 
-/// Search models free themselves after this long unused.
 /// Quiet time after the last file change before a watched folder is rescanned.
 const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
+/// Search models free themselves after this long unused.
 const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
 /// Indexing waits while less than this is free, so the Mac never swap-thrashes.
 const MIN_FREE_MEMORY: u64 = 1536 * 1024 * 1024;
@@ -104,7 +104,8 @@ pub struct Engine {
     search_models: Mutex<Option<(Arc<SearchModels>, Instant)>>,
     job: Mutex<Option<CancelToken>>,
     download: Mutex<Option<CancelToken>>,
-    watcher: Mutex<Option<Watcher>>,
+    /// The watcher and the roots it was armed with (rebuilt only when they change).
+    watcher: Mutex<Option<(Watcher, Vec<PathBuf>)>>,
     /// A change arrived while indexing ran: index once more when it finishes.
     rerun: AtomicBool,
     pub status: Arc<Mutex<IndexStatus>>,
@@ -269,7 +270,13 @@ impl Engine {
 
     /// Watches every enabled source; changes start an incremental index. Call after sources change.
     pub fn rewatch(self: &Arc<Self>, app: AppHandle) {
-        let roots = self.store.list_sources().map(|v| v.into_iter().filter(|s| s.enabled).map(|s| s.path).collect()).unwrap_or_default();
+        // Roots that exist now: a drive that came back online must be re-armed, an unchanged set is left alone
+        // (re-creating the watcher restarts the OS event stream).
+        let roots: Vec<PathBuf> =
+            self.store.list_sources().map(|v| v.into_iter().filter(|s| s.enabled && s.path.is_dir()).map(|s| s.path).collect()).unwrap_or_default();
+        if self.watcher.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|(_, armed)| *armed == roots) {
+            return;
+        }
         let me = Arc::downgrade(self);
         let on_change = Box::new(move || {
             if let Some(e) = me.upgrade() {
@@ -278,8 +285,8 @@ impl Engine {
         });
         let mut slot = self.watcher.lock().unwrap_or_else(|p| p.into_inner());
         *slot = None; // stop the old watcher first
-        match Watcher::start(roots, WATCH_DEBOUNCE, on_change) {
-            Ok(w) => *slot = Some(w),
+        match Watcher::start(roots.clone(), WATCH_DEBOUNCE, on_change) {
+            Ok(w) => *slot = Some((w, roots)),
             Err(e) => tracing::warn!("folder watching unavailable: {e}"),
         }
     }

@@ -105,3 +105,13 @@ fn real_download_small_file() {
     download(dir.path(), &small, &HttpFetch::default(), &CancelToken::new(), &|_| {}).unwrap();
     assert!(missing(dir.path(), &small).is_empty());
 }
+
+#[test]
+#[ignore = "network: fetches 480 KB from huggingface.co in 100 KB ranges"]
+fn real_download_in_small_chunks() {
+    use opal_core::models::{download::HttpFetch, TIER1};
+    let dir = tempfile::tempdir().unwrap();
+    let small: Vec<ModelFile> = TIER1.iter().filter(|f| f.path == "onnx/model.onnx").cloned().collect();
+    download(dir.path(), &small, &HttpFetch::with_chunk(100_000), &CancelToken::new(), &|_| {}).unwrap();
+    assert!(missing(dir.path(), &small).is_empty());
+}

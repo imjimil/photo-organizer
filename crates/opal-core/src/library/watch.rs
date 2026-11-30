@@ -50,7 +50,11 @@ impl Watcher {
                     match rx.recv_timeout(debounce) {
                         Ok(()) => continue,
                         Err(RecvTimeoutError::Timeout) => break,
-                        Err(RecvTimeoutError::Disconnected) => return,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            // Stopped mid-burst (e.g. re-armed after indexing): don't lose the change.
+                            on_change();
+                            return;
+                        }
                     }
                 }
                 on_change();
