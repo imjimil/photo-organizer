@@ -35,7 +35,7 @@ Tier 1 for 5,000 images ≈ 25 min OCR + 7 min text + 46 min images. Text search
 
 - EmbeddingGemma vectors match Python (test `real_text_matches_python`).
 - SigLIP image vectors cosine 0.985–0.999 vs. Python fp16; text tower 1.000.
-- `opal-eval` on the same library: **nDCG@10 0.728, Recall@20 0.807, MRR 0.865, p95 query 114 ms** (`eval/baseline.json`),
+- `opal-eval` on the same library: **nDCG@10 0.730, Recall@20 0.797, MRR 0.865, p95 query 121 ms** (`eval/baseline.json`),
   within 0.02 of the Python harness. Remaining gap is OCR text differences (q07).
 - Full Tier 1 run (scan + OCR + text + image, 244 images): ~4 min, RSS peak 4.6 GB, steady 2.7 GB.
 
