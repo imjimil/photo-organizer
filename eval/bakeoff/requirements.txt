@@ -1,0 +1,9 @@
+torch
+transformers>=4.56
+sentence-transformers>=5.0
+ocrmac
+pillow
+numpy
+pyyaml
+llama-cpp-python
+huggingface_hub

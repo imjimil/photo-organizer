@@ -34,3 +34,6 @@ opal.env
 src-tauri/target/
 src-tauri/gen/
 .superpowers/
+target/
+eval/bakeoff/.venv/
+eval/bakeoff/.cache/
