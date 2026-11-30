@@ -7,3 +7,4 @@ pub mod search;
 pub mod embed;
 pub mod models;
 pub mod jobs;
+pub mod eval;
