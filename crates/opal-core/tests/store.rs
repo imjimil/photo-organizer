@@ -1,0 +1,73 @@
+mod common;
+use common::{seed, store_with_source};
+use opal_core::store::{FtsQuery, Store};
+use opal_core::types::{Stage, VecKind};
+
+fn words(w: &[&str]) -> FtsQuery {
+    FtsQuery { words: w.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+}
+
+#[test]
+fn open_twice_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opal.db");
+    let v1 = Store::open(&path).unwrap().schema_version().unwrap();
+    let v2 = Store::open(&path).unwrap().schema_version().unwrap();
+    assert!(v1 >= 1);
+    assert_eq!(v1, v2);
+}
+
+#[test]
+fn fts_finds_phrase_and_partial_word() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h1 = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h1, "vision", "The sun will rise again").unwrap();
+    let phrase = FtsQuery { phrases: vec!["sun will rise".into()], ..Default::default() };
+    assert_eq!(s.fts(&phrase, 10).unwrap()[0].0, h1);
+    assert!(s.fts(&words(&["risi"]), 10).unwrap().is_empty());
+    assert_eq!(s.fts(&words(&["rise"]), 10).unwrap()[0].0, h1);
+}
+
+#[test]
+fn fts_handles_unicode() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h1 = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h1, "vision", "Ne me quitte pas 💔 — 心").unwrap();
+    assert_eq!(s.fts(&words(&["quitte"]), 10).unwrap()[0].0, h1);
+    s.fts(&words(&["💔"]), 10).unwrap();
+    s.fts(&words(&["心"]), 10).unwrap();
+}
+
+#[test]
+fn knn_orders_by_cosine() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let hs: Vec<_> = ["a", "b", "c"].iter().map(|n| seed(&s, &src, n, n.as_bytes())).collect();
+    s.ensure_vec_table(VecKind::Image, "m", 3).unwrap();
+    for (h, v) in hs.iter().zip([[1.0, 0.0, 0.0], [0.9, 0.1, 0.0], [0.0, 1.0, 0.0]]) {
+        s.put_vector(VecKind::Image, "m", h, &v).unwrap();
+    }
+    let got: Vec<_> = s.knn(VecKind::Image, "m", &[1.0, 0.0, 0.0], 3).unwrap().into_iter().map(|x| x.0).collect();
+    assert_eq!(got, hs);
+}
+
+#[test]
+fn failed_stage_is_not_pending_and_is_listed() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    assert_eq!(s.pending(Stage::Ocr, "fake", 10).unwrap().len(), 1);
+    s.mark_failed(Stage::Ocr, &h, "decode error").unwrap();
+    assert!(s.pending(Stage::Ocr, "fake", 10).unwrap().is_empty());
+    let f = s.failures().unwrap();
+    assert_eq!((f[0].content_hash.clone(), f[0].stage, f[0].reason.as_str()), (h, Stage::Ocr, "decode error"));
+}
+
+#[test]
+fn offline_source_hidden_not_deleted() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.set_source_online(&src, false).unwrap();
+    assert!(!s.visible_hashes().unwrap().contains(&h));
+    assert_eq!(s.images_for_hash(&h).unwrap().len(), 0);
+    s.set_source_online(&src, true).unwrap();
+    assert!(s.visible_hashes().unwrap().contains(&h));
+}
