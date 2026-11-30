@@ -100,8 +100,9 @@ impl Tier1<'_> {
             for (w, r) in chunk.iter().zip(results) {
                 match r {
                     Ok(t) => {
-                        self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), &t.text)?;
-                        self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
+                        let engine = t.engine.unwrap_or(self.ocr.engine_id());
+                        self.store.put_ocr(&w.content_hash, engine, &t.text)?;
+                        self.store.mark_done(Stage::Ocr, &w.content_hash, engine)?;
                         ok += 1;
                     }
                     Err(_) if !w.abs_path.exists() => {} // drive unplugged / file moved: stays pending for the next run

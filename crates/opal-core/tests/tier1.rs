@@ -192,3 +192,27 @@ fn tier1_waits_while_gated() {
     assert!(paused.lock().unwrap().contains(&Some("x")));
     assert_eq!((s.ocr, s.image_embedded), (10, 10));
 }
+
+/// Reads like `FakeOcr` but reports a fallback engine, as Apple Vision does when its accurate model fails.
+struct Degraded<'a>(&'a FakeOcr);
+impl Ocr for Degraded<'_> {
+    /// Same primary id as `Counting`, so only the recorded fallback engine can make the second run redo work.
+    fn engine_id(&self) -> &str {
+        "counting"
+    }
+    fn recognize(&self, p: &Path) -> Result<OcrText> {
+        let mut t = self.0.recognize(p)?;
+        t.engine = Some("fake-fast");
+        Ok(t)
+    }
+}
+
+#[test]
+fn fallback_ocr_is_redone_when_primary_engine_works_again() {
+    let (_d, store, ocr, _) = library();
+    let s = run(&store, &Degraded(&ocr), &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!(s.ocr, 10); // searchable right away with the fallback text
+    let counting = Counting(&ocr, AtomicUsize::new(0));
+    run(&store, &counting, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!(counting.1.load(Ordering::SeqCst), 10);
+}

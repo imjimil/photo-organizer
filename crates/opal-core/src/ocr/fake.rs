@@ -15,7 +15,7 @@ impl Ocr for FakeOcr {
     fn recognize(&self, path: &Path) -> Result<OcrText> {
         match self.0.get(path) {
             Some(None) => Err(Error::Ocr(format!("fake failure: {}", path.display()))),
-            Some(Some(t)) => Ok(OcrText { text: t.clone(), confidence: 1.0 }),
+            Some(Some(t)) => Ok(OcrText { text: t.clone(), confidence: 1.0, engine: None }),
             None => Ok(OcrText::default()),
         }
     }

@@ -18,6 +18,9 @@ pub struct OcrText {
     pub text: String,
     /// Mean line confidence in 0..=1 (1.0 when the engine reports none).
     pub confidence: f32,
+    /// Set when a fallback engine produced the text (e.g. Vision's fast model after the accurate one failed).
+    /// Recorded instead of [`Ocr::engine_id`], so the next run with a working primary engine redoes it.
+    pub engine: Option<&'static str>,
 }
 
 pub trait Ocr: Send + Sync {
@@ -44,5 +47,5 @@ pub(crate) fn require_file(path: &Path) -> Result<()> {
 
 pub(crate) fn join_lines(lines: Vec<(String, f32)>) -> OcrText {
     let confidence = if lines.is_empty() { 1.0 } else { lines.iter().map(|l| l.1).sum::<f32>() / lines.len() as f32 };
-    OcrText { text: lines.into_iter().map(|l| l.0).collect::<Vec<_>>().join("\n"), confidence }
+    OcrText { text: lines.into_iter().map(|l| l.0).collect::<Vec<_>>().join("\n"), confidence, engine: None }
 }
