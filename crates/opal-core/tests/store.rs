@@ -85,3 +85,37 @@ fn fts_phrase_matches_across_line_breaks() {
     assert_eq!(s.fts(&short, 10).unwrap().len(), 1, "LIKE fallback");
     assert_eq!(s.ocr_text(&h).unwrap().unwrap(), "the grief stays\nand  we grow", "display text keeps line breaks");
 }
+
+#[test]
+fn library_page_shows_each_content_once_newest_first() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    seed(&s, &src, "copy/a.png", b"a");
+    seed(&s, &src, "b.png", b"b");
+    let page = s.library_page(0, 10).unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(s.library_page(1, 10).unwrap().len(), 1);
+    let first = s.image(page.iter().find(|r| r.file.content_hash == a).unwrap().id.clone()).unwrap().unwrap();
+    assert_eq!(first.file.content_hash, a);
+}
+
+#[test]
+fn stats_count_visible_content_and_stages() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    seed(&s, &src, "copy/a.png", b"a");
+    let b = seed(&s, &src, "b.png", b"b");
+    s.mark_done(Stage::Ocr, &a, "x").unwrap();
+    s.mark_failed(Stage::Ocr, &b, "bad").unwrap();
+    let st = s.stats().unwrap();
+    assert_eq!((st.images, st.ocr_done, st.text_done, st.image_done, st.failed), (2, 1, 0, 0, 1));
+}
+
+#[test]
+fn remove_source_deletes_its_images() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    seed(&s, &src, "a.png", b"a");
+    s.remove_source(&src).unwrap();
+    assert!(s.list_sources().unwrap().is_empty());
+    assert_eq!(s.stats().unwrap().images, 0);
+}

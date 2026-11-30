@@ -48,6 +48,15 @@ pub struct ImageFile {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct LibraryStats {
+    pub images: usize,
+    pub ocr_done: usize,
+    pub text_done: usize,
+    pub image_done: usize,
+    pub failed: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ImageRow {
     pub id: ImageId,
     pub file: ImageFile,
@@ -244,6 +253,42 @@ impl Store {
     /// Most recently modified visible images.
     pub fn recent_images(&self, limit: usize) -> Result<Vec<ImageRow>> {
         self.image_rows("1 ORDER BY i.mtime DESC, i.id DESC LIMIT ?", &[&(limit.min(i64::MAX as usize) as i64)])
+    }
+
+    pub fn image(&self, id: ImageId) -> Result<Option<ImageRow>> {
+        Ok(self.image_rows("i.id = ?", &[&id.0])?.pop())
+    }
+
+    /// Library view: one row per distinct content (lowest visible id), newest first.
+    pub fn library_page(&self, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
+        let filter =
+            "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
+                     WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1)
+             ORDER BY i.mtime DESC, i.id DESC LIMIT ? OFFSET ?";
+        self.image_rows(filter, &[&(limit as i64), &(offset as i64)])
+    }
+
+    /// Counts over visible distinct content.
+    pub fn stats(&self) -> Result<LibraryStats> {
+        let conn = self.conn();
+        let sql = format!(
+            "WITH v AS (SELECT DISTINCT i.content_hash h FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE})
+             SELECT (SELECT COUNT(*) FROM v),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'ocr' AND x.status = 'done'),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'text_embed' AND x.status = 'done'),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'image_embed' AND x.status = 'done'),
+                    (SELECT COUNT(DISTINCT x.content_hash) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.status = 'failed')"
+        );
+        Ok(conn.query_row(&sql, [], |r| {
+            let n = |i: usize| r.get::<_, i64>(i).map(|v| v as usize);
+            Ok(LibraryStats { images: n(0)?, ocr_done: n(1)?, text_done: n(2)?, image_done: n(3)?, failed: n(4)? })
+        })?)
+    }
+
+    /// Forgets a source and its images; derived data stays keyed by content for reuse.
+    pub fn remove_source(&self, id: &SourceId) -> Result<()> {
+        self.conn().execute("DELETE FROM sources WHERE id = ?", [&id.0])?;
+        Ok(())
     }
 
     pub fn visible_hashes(&self) -> Result<HashSet<ContentHash>> {
