@@ -188,10 +188,8 @@ impl ChunkedReader {
 impl Read for ChunkedReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         loop {
-            if self.body.is_none() {
-                if self.total.is_some_and(|t| self.pos >= t) || !self.next_body()? {
-                    return Ok(0);
-                }
+            if self.body.is_none() && (self.total.is_some_and(|t| self.pos >= t) || !self.next_body()?) {
+                return Ok(0);
             }
             let n = self.body.as_mut().map(|b| b.read(buf)).transpose()?.unwrap_or(0);
             if n > 0 {

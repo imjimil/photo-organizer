@@ -108,6 +108,8 @@ pub struct Engine {
     watcher: Mutex<Option<(Watcher, Vec<PathBuf>)>>,
     /// A change arrived while indexing ran: index once more when it finishes.
     rerun: AtomicBool,
+    /// Set by Pause; folder changes don't restart indexing until the user resumes or rescans.
+    paused: AtomicBool,
     pub status: Arc<Mutex<IndexStatus>>,
 }
 
@@ -135,6 +137,7 @@ impl Engine {
             download: Mutex::new(None),
             watcher: Mutex::new(None),
             rerun: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             status: Arc::new(Mutex::new(IndexStatus { phase: "idle", ..Default::default() })),
         })
     }
@@ -262,7 +265,14 @@ impl Engine {
         }
     }
 
+    /// Pause: stops the running job and keeps folder changes from restarting it.
     pub fn cancel_index(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        self.stop_job();
+    }
+
+    /// Stops the running job without pausing (e.g. before removing a folder).
+    pub fn stop_job(&self) {
         if let Some(c) = self.job.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
             c.cancel();
         }
@@ -280,7 +290,9 @@ impl Engine {
         let me = Arc::downgrade(self);
         let on_change = Box::new(move || {
             if let Some(e) = me.upgrade() {
-                e.start_index(app.clone());
+                if !e.paused.load(Ordering::SeqCst) {
+                    e.start_index(app.clone());
+                }
             }
         });
         let mut slot = self.watcher.lock().unwrap_or_else(|p| p.into_inner());
@@ -292,7 +304,9 @@ impl Engine {
     }
 
     /// Scans every source, then runs Tier 1. While a job is running, queues one more run. Emits `index-status`.
+    /// Any start (Resume, Rescan, a new folder…) ends a user pause; folder changes alone never call this while paused.
     pub fn start_index(self: &Arc<Self>, app: AppHandle) {
+        self.paused.store(false, Ordering::SeqCst);
         let cancel = {
             let mut job = self.job.lock().unwrap_or_else(|p| p.into_inner());
             if job.is_some() {

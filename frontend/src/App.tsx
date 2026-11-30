@@ -87,7 +87,8 @@ export default function App() {
   const [attention, setAttention] = useState<Failure[] | null | false>(false)
   const [indexOnBattery, setIndexOnBattery] = useState<boolean | null>(null)
   const [sort, setSort] = useState<Sort>({ kind: 'newest' })
-  const [dupes, setDupes] = useState<DupGroup[] | null>(null)
+  /** Groups, null while computing, or an error message. */
+  const [dupes, setDupes] = useState<DupGroup[] | string | null>(null)
   const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
@@ -122,10 +123,21 @@ export default function App() {
     setAlbums(a)
   }, [])
 
+  const viewRef = useRef(view)
+  useEffect(() => {
+    viewRef.current = view
+  }, [view])
+
   const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort) => {
     if (loading.current && !reset) return
     if (v.kind === 'duplicates') {
-      const groups = await api.duplicates().catch(() => [])
+      let groups: DupGroup[] | string
+      try {
+        groups = await api.duplicates()
+      } catch (e) {
+        groups = String(e)
+      }
+      if (viewRef.current.kind !== 'duplicates') return // the user moved on while groups were computed
       setCards([])
       setMore(false)
       setDupes(groups)
@@ -168,8 +180,6 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    // `load` sets state only after awaiting the backend.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     load(view, true, 0, sort)
     scroller.current?.scrollTo({ top: 0 })
   }, [view, sort, load])
@@ -533,9 +543,11 @@ export default function App() {
       ? `${count(result.cards.length)} for “${query.trim()}”`
       : 'Searching…'
     : view.kind === 'duplicates'
-      ? dupes
+      ? Array.isArray(dupes)
         ? `${dupes.length.toLocaleString()} ${dupes.length === 1 ? 'group' : 'groups'}`
-        : 'Checking…'
+        : dupes === null
+          ? 'Checking…'
+          : ''
       : view.kind === 'all' && overview
       ? count(overview.images)
       : count(cards.length, more)
@@ -685,6 +697,11 @@ export default function App() {
             dupes === null ? (
               <div className="nothing">
                 <p>Looking for duplicates…</p>
+              </div>
+            ) : typeof dupes === 'string' ? (
+              <div className="nothing">
+                <h2>Couldn’t check for duplicates</h2>
+                <p>{dupes}</p>
               </div>
             ) : dupes.length === 0 ? (
               <div className="nothing">
