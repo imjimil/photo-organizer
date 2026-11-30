@@ -306,3 +306,10 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* Short windows: the quote's words come first, so Similar keeps a single row. */
+@media (max-height: 760px) {
+  .info-similar-grid button:nth-child(n + 4) {
+    display: none;
+  }
+}
