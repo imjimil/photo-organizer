@@ -1,6 +1,6 @@
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
-import type { Album, Api, Card, IndexStatus } from '../api'
+import type { Album, Api, Card, DownloadEvent, IndexStatus } from '../api'
 
 type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
@@ -26,7 +26,38 @@ setInterval(() => {
   listeners.forEach((l) => l(status))
 }, 1500)
 
+// `?setup=1` previews the first-run model download.
+const MODEL_BYTES = 6_369_027_516
+let modelsReady = !new URLSearchParams(location.search).has('setup')
+const downloadListeners = new Set<(e: DownloadEvent) => void>()
+let downloadTimer: number | undefined
+
 export const mock: Api = {
+  async modelStatus() {
+    return { ready: modelsReady, missingBytes: modelsReady ? 0 : MODEL_BYTES, dir: '~/Library/Application Support/com.opal.gallery/models' }
+  },
+  async downloadModels() {
+    let done = 0
+    downloadTimer = window.setInterval(() => {
+      done = Math.min(MODEL_BYTES, done + 180_000_000)
+      const finished = done >= MODEL_BYTES
+      downloadListeners.forEach((l) => l({ file: 'onnx/text_model.onnx_data', done, total: MODEL_BYTES, error: null, finished: false }))
+      if (finished) {
+        window.clearInterval(downloadTimer)
+        modelsReady = true
+        downloadListeners.forEach((l) => l({ file: '', done: 0, total: 0, error: null, finished: true }))
+      }
+    }, 300)
+  },
+  async cancelDownload() {
+    window.clearInterval(downloadTimer)
+    downloadListeners.forEach((l) => l({ file: '', done: 0, total: 0, error: 'cancelled', finished: true }))
+  },
+  onModelDownload(cb) {
+    downloadListeners.add(cb)
+    return () => downloadListeners.delete(cb)
+  },
+
   async page(view, offset, limit) {
     await wait(40)
     let list = rows

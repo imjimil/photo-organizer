@@ -7,7 +7,8 @@ use opal_core::embed::{ImageEmbedder, ImageTextEmbedder, TextEmbedder};
 use opal_core::error::Result as CoreResult;
 use opal_core::jobs::{Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken};
-use opal_core::models::{load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig};
+use opal_core::models::download::{download, missing, HttpFetch};
+use opal_core::models::{TIER1, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig};
 use opal_core::ocr::native_ocr;
 use opal_core::store::Store;
 use opal_core::types::Stage;
@@ -69,6 +70,28 @@ pub struct IndexStatus {
     pub paused: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadEvent {
+    pub file: String,
+    pub done: u64,
+    pub total: u64,
+    pub error: Option<String>,
+    pub finished: bool,
+}
+
+/// `OPAL_MODELS_DIR`, else an already complete `~/opal-models` (developer machines), else `<app data>/models`.
+fn resolve_models_dir(data_dir: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("OPAL_MODELS_DIR") {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join("opal-models"));
+    match home {
+        Some(dir) if missing(&dir, TIER1).is_empty() => dir,
+        _ => data_dir.join("models"),
+    }
+}
+
 pub struct Engine {
     pub store: Arc<Store>,
     pub thumbs: PathBuf,
@@ -77,6 +100,7 @@ pub struct Engine {
     text: Mutex<Option<Arc<dyn TextEmbedder>>>,
     search_models: Mutex<Option<(Arc<SearchModels>, Instant)>>,
     job: Mutex<Option<CancelToken>>,
+    download: Mutex<Option<CancelToken>>,
     pub status: Arc<Mutex<IndexStatus>>,
 }
 
@@ -92,10 +116,7 @@ impl Engine {
     pub fn open(data_dir: PathBuf, cache_dir: PathBuf) -> Result<Self, String> {
         std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
         let store = Store::open(&data_dir.join("opal.db")).map_err(|e| e.to_string())?;
-        let models_dir = std::env::var_os("OPAL_MODELS_DIR")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("opal-models")))
-            .unwrap_or_else(|| data_dir.join("models"));
+        let models_dir = resolve_models_dir(&data_dir);
         Ok(Self {
             store: Arc::new(store),
             thumbs: cache_dir.join("thumbs-v2"),
@@ -104,8 +125,58 @@ impl Engine {
             text: Mutex::new(None),
             search_models: Mutex::new(None),
             job: Mutex::new(None),
+            download: Mutex::new(None),
             status: Arc::new(Mutex::new(IndexStatus { phase: "idle", ..Default::default() })),
         })
+    }
+
+    pub fn models_dir(&self) -> &Path {
+        &self.models_dir
+    }
+
+    /// Bytes still to download; 0 means search and indexing can run.
+    pub fn missing_model_bytes(&self) -> u64 {
+        missing(&self.models_dir, TIER1).iter().map(|f| f.size).sum()
+    }
+
+    /// Downloads missing models in the background, emitting `model-download`; starts indexing when done.
+    /// No-op while a download is running.
+    pub fn download_models(self: &Arc<Self>, app: AppHandle) {
+        let cancel = {
+            let mut slot = self.download.lock().unwrap_or_else(|p| p.into_inner());
+            if slot.is_some() {
+                return;
+            }
+            let c = CancelToken::new();
+            *slot = Some(c.clone());
+            c
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let emit = |e: DownloadEvent| {
+                let _ = app.emit("model-download", e);
+            };
+            let result = download(&me.models_dir, TIER1, &HttpFetch::default(), &cancel, &|p| {
+                emit(DownloadEvent { file: p.file, done: p.done, total: p.total, error: None, finished: false })
+            });
+            *me.download.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            let error = match result {
+                Ok(()) => None,
+                Err(opal_core::error::Error::Cancelled) => Some("cancelled".to_string()),
+                Err(e) => Some(e.to_string()),
+            };
+            let ok = error.is_none();
+            emit(DownloadEvent { file: String::new(), done: 0, total: 0, error, finished: true });
+            if ok {
+                me.start_index(app.clone());
+            }
+        });
+    }
+
+    pub fn cancel_download(&self) {
+        if let Some(c) = self.download.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            c.cancel();
+        }
     }
 
     fn missing(&self, e: opal_core::error::Error) -> String {
@@ -223,6 +294,9 @@ impl Engine {
         for (i, s) in sources.iter().filter(|s| s.enabled).enumerate() {
             set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), ..Default::default() });
             scan_source(&self.store, s, &self.thumbs, cancel).map_err(err)?;
+        }
+        if self.missing_model_bytes() > 0 {
+            return Ok(()); // browsing works after the scan; Tier 1 starts once Setup has downloaded the models
         }
         let text = self.text_model()?;
         let ocr = native_ocr().map_err(err)?;

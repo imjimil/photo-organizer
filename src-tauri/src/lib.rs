@@ -41,6 +41,9 @@ pub fn run() {
             commands::cancel_index,
             commands::reveal,
             commands::copy_file,
+            commands::model_status,
+            commands::download_models,
+            commands::cancel_download,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Opal");

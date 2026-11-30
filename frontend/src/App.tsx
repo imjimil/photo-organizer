@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { api, revealLabel, type Album, type Card, type IndexStatus, type Overview, type SearchResult, type Source, type View } from './api'
+import { api, revealLabel, type Album, type Card, type DownloadEvent, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Source, type View } from './api'
 import { Grid } from './components/Grid'
 import { Icon } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
@@ -8,6 +8,7 @@ import { Sidebar } from './components/Sidebar'
 import { Toolbar } from './components/Toolbar'
 import { Viewer } from './components/Viewer'
 import { Welcome } from './components/Welcome'
+import { Setup } from './components/Setup'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc } from './lib/dates'
 import { remember } from './lib/recent'
@@ -62,6 +63,12 @@ export default function App() {
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [models, setModels] = useState<ModelStatus | null>(null)
+  const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
+    progress: null,
+    running: false,
+    error: null,
+  })
   const searchRef = useRef<HTMLInputElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const loading = useRef(false)
@@ -102,11 +109,27 @@ export default function App() {
     // Both only set state after awaiting the backend.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     refreshMeta().then(() => api.startIndex())
-    return api.onIndexStatus((s) => {
+    api.modelStatus().then(setModels)
+    const offDownload = api.onModelDownload((e) => {
+      if (!e.finished) return setDownload({ progress: e, running: true, error: null })
+      const failed = e.error && e.error !== 'cancelled' ? e.error : null
+      setDownload((d) => ({ ...d, running: false, error: failed }))
+      api.modelStatus().then(setModels)
+    })
+    const offStatus = api.onIndexStatus((s) => {
       setStatus(s)
       if (!s.running) refreshMeta()
     })
+    return () => {
+      offDownload()
+      offStatus()
+    }
   }, [refreshMeta])
+
+  const startDownload = useCallback(() => {
+    setDownload((d) => ({ ...d, running: true, error: null }))
+    api.downloadModels().catch((err) => setDownload((d) => ({ ...d, running: false, error: String(err) })))
+  }, [])
 
   useEffect(() => {
     load(view, true, 0)
@@ -485,7 +508,16 @@ export default function App() {
         )}
 
         <div ref={scroller} className="scroller" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
-          {noSources ? (
+          {models && !models.ready ? (
+            <Setup
+              missingBytes={models.missingBytes}
+              progress={download.progress}
+              downloading={download.running}
+              error={download.error}
+              onDownload={startDownload}
+              onCancel={() => void api.cancelDownload()}
+            />
+          ) : noSources ? (
             <Welcome dropping={dropping} onAdd={addFolder} />
           ) : searching && searchError ? (
             <div className="nothing">

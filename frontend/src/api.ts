@@ -74,6 +74,20 @@ export interface Overview {
   failed: number
 }
 
+export interface ModelStatus {
+  ready: boolean
+  missingBytes: number
+  dir: string
+}
+
+export interface DownloadEvent {
+  file: string
+  done: number
+  total: number
+  error: string | null
+  finished: boolean
+}
+
 export interface Api {
   page(view: View, offset: number, limit: number): Promise<Card[]>
   search(query: string, limit: number): Promise<SearchResult>
@@ -92,6 +106,10 @@ export interface Api {
   startIndex(): Promise<void>
   cancelIndex(): Promise<void>
   reveal(path: string): Promise<void>
+  modelStatus(): Promise<ModelStatus>
+  downloadModels(): Promise<void>
+  cancelDownload(): Promise<void>
+  onModelDownload(cb: (e: DownloadEvent) => void): () => void
   pickFolder(): Promise<string | null>
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
@@ -116,6 +134,13 @@ const tauri: Api = {
   startIndex: () => invoke('start_index'),
   cancelIndex: () => invoke('cancel_index'),
   reveal: (path) => invoke('reveal', { path }),
+  modelStatus: () => invoke('model_status'),
+  downloadModels: () => invoke('download_models'),
+  cancelDownload: () => invoke('cancel_download'),
+  onModelDownload(cb) {
+    const off = listen<DownloadEvent>('model-download', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
   async pickFolder() {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const picked = await open({ directory: true, title: 'Choose a folder of quotes' })

@@ -313,3 +313,27 @@ pub fn reveal(path: String) -> Res<()> {
 pub fn copy_file(from: String, to: String) -> Res<()> {
     std::fs::copy(from, to).map(|_| ()).map_err(s)
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelStatus {
+    ready: bool,
+    missing_bytes: u64,
+    dir: String,
+}
+
+#[tauri::command]
+pub fn model_status(engine: Eng<'_>) -> ModelStatus {
+    let missing_bytes = engine.missing_model_bytes();
+    ModelStatus { ready: missing_bytes == 0, missing_bytes, dir: engine.models_dir().to_string_lossy().into_owned() }
+}
+
+#[tauri::command]
+pub fn download_models(app: AppHandle, engine: Eng<'_>) {
+    engine.download_models(app);
+}
+
+#[tauri::command]
+pub fn cancel_download(engine: Eng<'_>) {
+    engine.cancel_download();
+}

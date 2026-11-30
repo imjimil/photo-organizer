@@ -1,4 +1,9 @@
-//! Model configuration (`eval/models.toml` format) and loaders.
+//! Model configuration (`eval/models.toml` format), loaders, and the pinned download manifest.
+
+pub mod download;
+mod manifest;
+
+pub use manifest::TIER1;
 
 use std::path::Path;
 
