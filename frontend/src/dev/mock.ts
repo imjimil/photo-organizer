@@ -111,7 +111,7 @@ export const mock: Api = {
     await wait(40)
     let list = rows
     if (sort?.kind === 'oldest') list = [...rows].reverse()
-    if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => ((a.id * 2654435761 + sort.seed) % 4294967296) - ((b.id * 2654435761 + sort.seed) % 4294967296))
+    if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
     if (view.kind === 'favorites') list = rows.filter((r) => favs.has(r.id))
     if (view.kind === 'album') list = rows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
     if (view.kind === 'recent') list = rows.slice(0, 60)

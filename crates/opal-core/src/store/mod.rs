@@ -359,8 +359,13 @@ impl Store {
             Sort::Newest => format!("{key} DESC, i.id DESC"),
             Sort::Oldest => format!("{key} ASC, i.id ASC"),
             Sort::RecentlyAdded => "i.added_at DESC, i.id DESC".to_string(),
-            // A fixed permutation of ids per seed: stable across pages, different per seed.
-            Sort::Shuffle(seed) => format!("(((i.id + {seed}) * 2654435761) % 4294967296), i.id"),
+            // A fixed pseudo-random order per seed: stable across pages, different per seed (the seed is a
+            // multiplier mod the prime 2^31-1, so each seed is a different permutation). Both factors stay below
+            // 2^31, so products stay below i64::MAX (SQLite would otherwise switch to REAL and lose the order).
+            Sort::Shuffle(seed) => {
+                let mult = 1 + seed % 2_147_483_645;
+                format!("((((i.id % 2147483647) * 1103515245 % 2147483647 + 1) * {mult}) % 2147483647), i.id")
+            }
         };
         let src = match view {
             View::Folder(id) => id.0.clone(),

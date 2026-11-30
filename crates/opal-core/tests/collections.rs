@@ -94,3 +94,16 @@ fn shuffle_is_stable_per_seed_and_differs_across_seeds() {
     assert_ne!(a, c);
     assert_ne!(a, names(s.page_sorted(&View::All, Sort::Newest, 0, 30).unwrap()));
 }
+
+#[test]
+fn shuffle_works_for_large_seeds() {
+    use opal_core::store::Sort;
+    let (s, src) = store_with_source(Path::new("/lib"));
+    dated(&s, &src, 30);
+    let by_id: Vec<String> = (0..30).map(|i| format!("{i:02}.png")).collect();
+    for seed in [3_500_000_000u32, 4_000_000_000, u32::MAX] {
+        let got = names(s.page_sorted(&View::All, Sort::Shuffle(seed), 0, 30).unwrap());
+        assert_eq!(got.len(), 30);
+        assert_ne!(got, by_id, "seed {seed} must still shuffle");
+    }
+}
