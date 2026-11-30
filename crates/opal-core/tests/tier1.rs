@@ -163,3 +163,17 @@ fn text_search_is_ready_before_image_embedding() {
         .unwrap();
     assert_eq!(*order.lock().unwrap(), vec![Stage::Ocr, Stage::TextEmbed, Stage::ImageEmbed]);
 }
+
+#[test]
+fn file_gone_mid_index_stays_pending_not_failed() {
+    let (_d, store, mut ocr, paths) = library();
+    let bytes = std::fs::read(&paths[1]).unwrap();
+    std::fs::remove_file(&paths[1]).unwrap(); // drive unplugged after scan
+    ocr.0.insert(paths[1].clone(), None);
+    let s = run(&store, &ocr, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!(s.failed, 0, "{:?}", store.failures().unwrap());
+    std::fs::write(&paths[1], bytes).unwrap(); // replugged
+    ocr.0.remove(&paths[1]);
+    let s = run(&store, &ocr, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!((s.ocr, s.image_embedded, s.failed), (1, 1, 0));
+}

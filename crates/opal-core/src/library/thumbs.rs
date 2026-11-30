@@ -27,11 +27,14 @@ pub(crate) fn write_thumbnail(img: &DynamicImage, out: &Path, max_edge: u32) -> 
         img.clone()
     };
     std::fs::create_dir_all(out.parent().expect("thumbnail path has a parent"))?;
-    let tmp = out.with_extension("tmp");
+    // Unique temp name: concurrent writers of the same thumbnail must not truncate each other's file.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = out.with_extension(format!("{}.{n}.tmp", std::process::id()));
     let file = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
     JpegEncoder::new_with_quality(file, 85)
         .encode_image(&thumb.to_rgb8())
         .map_err(|e| Error::Image(e.to_string()))?;
-    std::fs::rename(&tmp, out)?;
+    std::fs::rename(&tmp, out).or_else(|e| if out.exists() { Ok(()) } else { Err(e) })?;
     Ok(())
 }

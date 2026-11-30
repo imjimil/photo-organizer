@@ -135,3 +135,14 @@ fn latency_under_budget() {
     println!("p95 {:.1} ms", times[47]);
     assert!(times[47] < 150.0);
 }
+
+#[test]
+fn filters_do_not_starve_when_matches_rank_low() {
+    let mut files: Vec<(String, Option<&str>)> = (0..250).map(|i| (format!("main/m{i}.png"), Some("hope"))).collect();
+    for i in 0..3 {
+        files.push((format!("rare/r{i}.png"), Some("hope among many other unrelated words here today")));
+    }
+    let refs: Vec<(&str, Option<&str>)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let lib = Lib::new(&refs);
+    assert_eq!(lib.search("hope in:rare").len(), 3);
+}

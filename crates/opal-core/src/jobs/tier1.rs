@@ -86,6 +86,7 @@ impl Tier1<'_> {
                         self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
                         ok += 1;
                     }
+                    Err(_) if !w.abs_path.exists() => {} // drive unplugged / file moved: stays pending for the next run
                     Err(e) => {
                         self.store.mark_failed(Stage::Ocr, &w.content_hash, &e.to_string())?;
                         bad += 1;
@@ -118,6 +119,7 @@ impl Tier1<'_> {
                         self.store.mark_done(Stage::ImageEmbed, &w.content_hash, self.image.model_id())?;
                         ok += 1;
                     }
+                    Err(_) if !w.abs_path.exists() => {}
                     Err(e) => {
                         self.store.mark_failed(Stage::ImageEmbed, &w.content_hash, &e.to_string())?;
                         bad += 1;

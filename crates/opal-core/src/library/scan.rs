@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -7,11 +7,13 @@ use walkdir::WalkDir;
 
 use super::thumbs::{thumbnail_path, write_thumbnail};
 use super::CancelToken;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::store::{ImageFile, Source, Store};
 use crate::types::{ContentHash, Stage};
 
-pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+/// Decodable formats plus common ones we can't decode yet (HEIC, TIFF, AVIF): those are listed so they
+/// surface as failures with a reason instead of silently never appearing.
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "tif", "tiff", "avif"];
 const THUMB_EDGE: u32 = 512;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,6 +23,8 @@ pub struct ScanReport {
     pub moved_or_copied: usize,
     pub missing: usize,
     pub failed: usize,
+    /// Files that could not even be read (permissions, vanished mid-scan): `(rel_path, reason)`.
+    pub errors: Vec<(String, String)>,
 }
 
 struct Entry {
@@ -28,12 +32,6 @@ struct Entry {
     abs: PathBuf,
     size: u64,
     mtime: i64,
-}
-
-struct Hashed {
-    entry: Entry,
-    hash: ContentHash,
-    dims: std::result::Result<(u32, u32), String>,
 }
 
 fn is_hidden(e: &walkdir::DirEntry) -> bool {
@@ -61,19 +59,15 @@ fn list(root: &Path) -> Vec<Entry> {
         .collect()
 }
 
-/// Hashes the file, then decodes it once to validate it and write its thumbnail (skipped when cached).
-fn hash_and_validate(entry: Entry, thumbs: &Path) -> Result<Hashed> {
-    let hash = ContentHash::from_file(&entry.abs)?;
-    let decode = || -> std::result::Result<(u32, u32), String> {
-        if thumbnail_path(thumbs, &hash).exists() {
-            return image::image_dimensions(&entry.abs).map_err(|e| e.to_string());
-        }
-        let img = image::open(&entry.abs).map_err(|e| e.to_string())?;
-        write_thumbnail(&img, &thumbnail_path(thumbs, &hash), THUMB_EDGE).map_err(|e| e.to_string())?;
-        Ok((img.width(), img.height()))
-    };
-    let dims = decode();
-    Ok(Hashed { entry, hash, dims })
+/// Decodes once to validate the image and write its thumbnail (dimensions only when the thumbnail is cached).
+fn validate(abs: &Path, hash: &ContentHash, thumbs: &Path) -> std::result::Result<(u32, u32), String> {
+    let out = thumbnail_path(thumbs, hash);
+    if out.exists() {
+        return image::image_dimensions(abs).map_err(|e| e.to_string());
+    }
+    let img = image::open(abs).map_err(|e| e.to_string())?;
+    write_thumbnail(&img, &out, THUMB_EDGE).map_err(|e| e.to_string())?;
+    Ok((img.width(), img.height()))
 }
 
 /// Incrementally syncs one source into the store. A missing root marks the source offline and changes nothing else.
@@ -93,37 +87,62 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
             _ => todo.push(e),
         }
     }
-    let hashed: Vec<Result<Hashed>> = todo
+    // Hash everything, then decode once per distinct content: identical copies share one decode/thumbnail.
+    let hashed: Vec<(Entry, Result<ContentHash>)> = todo
         .into_par_iter()
         .map(|e| {
-            cancel.check()?;
-            hash_and_validate(e, thumbs)
+            let h = if cancel.is_cancelled() { Err(Error::Cancelled) } else { ContentHash::from_file(&e.abs) };
+            (e, h)
         })
         .collect();
-    for h in hashed {
-        let h = h?;
-        if store.hash_known(&h.hash)? {
+    cancel.check()?;
+    let mut first: HashMap<&ContentHash, &Path> = HashMap::new();
+    for (e, h) in &hashed {
+        if let Ok(h) = h {
+            first.entry(h).or_insert(&e.abs);
+        }
+    }
+    let dims: HashMap<&ContentHash, std::result::Result<(u32, u32), String>> =
+        first.into_par_iter().map(|(h, abs)| (h, validate(abs, h, thumbs))).collect();
+    cancel.check()?;
+    for (e, h) in &hashed {
+        let h = match h {
+            Ok(h) => h,
+            Err(err) => {
+                // Unreadable (permissions, vanished mid-scan): keep any previous row, report, move on.
+                report.failed += 1;
+                report.errors.push((e.rel.clone(), err.to_string()));
+                continue;
+            }
+        };
+        if store.hash_known(h)? {
             report.moved_or_copied += 1;
         } else {
             report.added += 1;
         }
-        let (width, height) = h.dims.as_ref().map(|&(w, h)| (Some(w), Some(h))).unwrap_or((None, None));
+        let d = &dims[h];
+        let (width, height) = d.as_ref().map(|&(w, h)| (Some(w), Some(h))).unwrap_or((None, None));
         store.upsert_image(&ImageFile {
             source_id: source.id.clone(),
-            rel_path: h.entry.rel.clone(),
-            content_hash: h.hash.clone(),
-            size: h.entry.size,
-            mtime: h.entry.mtime,
+            rel_path: e.rel.clone(),
+            content_hash: h.clone(),
+            size: e.size,
+            mtime: e.mtime,
             width,
             height,
         })?;
-        if let Err(e) = &h.dims {
+        if let Err(err) = d {
             report.failed += 1;
-            let reason = format!("unreadable image {}: {e}", h.entry.rel);
+            let reason = format!("unreadable image {}: {err}", e.rel);
             for stage in [Stage::Ocr, Stage::ImageEmbed] {
-                store.mark_failed(stage, &h.hash, &reason)?;
+                store.mark_failed(stage, h, &reason)?;
             }
         }
+    }
+    if !source.path.is_dir() {
+        // Unplugged mid-scan: unseen files are not missing, the drive is.
+        store.set_source_online(&source.id, false)?;
+        return Ok(report);
     }
     cancel.check()?;
     report.missing = store.mark_missing(&source.id, &seen)?;

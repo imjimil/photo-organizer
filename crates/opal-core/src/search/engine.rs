@@ -9,6 +9,9 @@ use crate::store::{FtsQuery, Store};
 use crate::types::{ContentHash, ImageId, VecKind};
 
 const DEPTH: usize = 100;
+/// Filters/offline sources are applied after retrieval, so depth grows 4x per pass until enough hits survive.
+/// 4096 is sqlite-vec's KNN ceiling.
+const MAX_DEPTH: usize = 4096;
 const EXACT_DEPTH: usize = 1000;
 const RRF_K: f32 = 60.0;
 
@@ -42,8 +45,8 @@ fn hashes<T>(list: Vec<(ContentHash, T)>) -> Vec<ContentHash> {
 
 impl SearchEngine<'_> {
     /// A model that has not indexed anything yet contributes nothing instead of failing the search.
-    fn knn(&self, kind: VecKind, model_id: &str, q: &[f32]) -> Result<Vec<ContentHash>> {
-        match self.store.knn(kind, model_id, q, DEPTH) {
+    fn knn(&self, kind: VecKind, model_id: &str, q: &[f32], k: usize) -> Result<Vec<ContentHash>> {
+        match self.store.knn(kind, model_id, q, k) {
             Ok(v) => Ok(hashes(v)),
             Err(Error::NotFound(_)) => Ok(vec![]),
             Err(e) => Err(e),
@@ -54,19 +57,38 @@ impl SearchEngine<'_> {
         if plan.mode == SearchMode::FilterOnly {
             return self.filter_only(plan, limit);
         }
+        let vectors = if plan.meaning_text.is_empty() {
+            None
+        } else {
+            Some((self.text.embed_query(&plan.meaning_text)?, self.image.embed_text(&plan.meaning_text)?))
+        };
+        let mut depth = DEPTH;
+        loop {
+            let (hits, exhausted) = self.retrieve(plan, vectors.as_ref(), depth)?;
+            if hits.len() >= limit || exhausted || depth >= MAX_DEPTH {
+                return Ok(hits.into_iter().take(limit).collect());
+            }
+            depth = (depth * 4).min(MAX_DEPTH);
+        }
+    }
+
+    /// One retrieval pass at `depth`; `exhausted` means no list was cut off, so a deeper pass finds nothing new.
+    fn retrieve(&self, plan: &SearchPlan, vectors: Option<&(Vec<f32>, Vec<f32>)>, depth: usize) -> Result<(Vec<Hit>, bool)> {
+        let exact_depth = EXACT_DEPTH.max(depth);
         let exact = if plan.exact_phrases.is_empty() && plan.include_words.is_empty() {
             vec![]
         } else {
             let q = FtsQuery { phrases: plan.exact_phrases.clone(), words: plan.include_words.clone(), any_word: false };
-            hashes(self.store.fts(&q, EXACT_DEPTH)?)
+            hashes(self.store.fts(&q, exact_depth)?)
         };
         let (mut fts, mut text_vec, mut image_vec) = (vec![], vec![], vec![]);
-        if !plan.meaning_text.is_empty() {
+        if let Some((tq, iq)) = vectors {
             let words = plan.meaning_text.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect();
-            fts = hashes(self.store.fts(&FtsQuery { words, any_word: true, ..Default::default() }, DEPTH)?);
-            text_vec = self.knn(VecKind::TextQuote, self.text.model_id(), &self.text.embed_query(&plan.meaning_text)?)?;
-            image_vec = self.knn(VecKind::Image, self.image.model_id(), &self.image.embed_text(&plan.meaning_text)?)?;
+            fts = hashes(self.store.fts(&FtsQuery { words, any_word: true, ..Default::default() }, depth)?);
+            text_vec = self.knn(VecKind::TextQuote, self.text.model_id(), tq, depth)?;
+            image_vec = self.knn(VecKind::Image, self.image.model_id(), iq, depth)?;
         }
+        let exhausted = exact.len() < exact_depth && [&fts, &text_vec, &image_vec].iter().all(|l| l.len() < depth);
         let w = self.weights;
         let fused = rrf(
             &[(w.w_fts, exact.clone()), (w.w_fts, fts.clone()), (w.w_text_vec, text_vec.clone()), (w.w_image_vec, image_vec.clone())],
@@ -85,8 +107,7 @@ impl SearchEngine<'_> {
             }
         }
         hits.sort_by_key(|h| !h.kinds.exact); // stable: exact matches first, fused order within
-        hits.truncate(limit);
-        Ok(hits)
+        Ok((hits, exhausted))
     }
 
     fn filter_only(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {

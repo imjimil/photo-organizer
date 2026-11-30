@@ -114,3 +114,38 @@ fn thumbnail_is_cached_and_bounded() {
     let t2 = ensure_thumbnail(&dir.path().join("thumbs"), &h, &img, 512).unwrap();
     assert_eq!((t2.clone(), std::fs::metadata(&t2).unwrap().modified().unwrap()), (t, modified));
 }
+
+#[cfg(unix)]
+#[test]
+fn unreadable_file_is_reported_and_scan_continues() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, store, src) = setup();
+    let locked = src.path.join("locked.png");
+    write_png(&locked, 8, 8, 9);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let r = scan(&store, &src);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!((r.added, r.failed), (3, 1));
+    assert!(r.errors.iter().any(|(rel, why)| rel == "locked.png" && !why.is_empty()));
+    assert!(store.list_sources().unwrap()[0].last_scan_at.is_some(), "scan completed");
+}
+
+#[test]
+fn identical_copies_in_one_scan_all_index() {
+    let (_d, store, src) = setup();
+    for i in 0..24 {
+        write_png(&src.path.join(format!("d{i}/same.png")), 64, 64, 200);
+    }
+    let r = scan(&store, &src);
+    assert_eq!(r.failed, 0, "{:?}", store.failures().unwrap());
+    assert!(store.failures().unwrap().is_empty());
+}
+
+#[test]
+fn heic_is_marked_failed_not_ignored() {
+    let (_d, store, src) = setup();
+    std::fs::write(src.path.join("IMG_0001.HEIC"), b"not really heic").unwrap();
+    let r = scan(&store, &src);
+    assert_eq!(r.failed, 1);
+    assert!(store.failures().unwrap().iter().any(|f| f.stage == Stage::Ocr));
+}

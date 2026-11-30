@@ -37,3 +37,11 @@ fn regression_exit_code() {
     assert!(regressed(0.67, 0.70));
     assert!(!regressed(0.69, 0.70));
 }
+
+#[test]
+fn copies_collapse_to_one_best_labelled_entry() {
+    use opal_core::eval::collapse_copies;
+    let g: HashMap<String, u8> = [("b".to_string(), 2u8)].into();
+    let hits = vec![vec!["a".to_string(), "b".to_string()], vec!["b".to_string(), "a".to_string()], vec!["c".to_string()]];
+    assert_eq!(collapse_copies(hits, &g), vec!["b", "c"]);
+}

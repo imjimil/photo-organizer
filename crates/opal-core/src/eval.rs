@@ -92,6 +92,20 @@ pub fn load_labels(eval_dir: &Path) -> Result<HashMap<String, HashMap<String, u8
     Ok(out)
 }
 
+/// Each hit is the set of identical copies of one file. Labels name one path, so a hit counts as its
+/// best-labelled copy, and later hits for the same content are dropped (no double credit).
+pub fn collapse_copies(hits: Vec<Vec<String>>, g: &HashMap<String, u8>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    hits.into_iter()
+        .filter_map(|copies| {
+            let mut key = copies.clone();
+            key.sort();
+            let best = copies.into_iter().max_by_key(|p| g.get(p).copied().unwrap_or(0))?;
+            seen.insert(key).then_some(best)
+        })
+        .collect()
+}
+
 pub fn run_eval(engine: &SearchEngine, queries: &[EvalQuery], labels: &HashMap<String, HashMap<String, u8>>) -> Result<EvalReport> {
     let empty = HashMap::new();
     let mut per_query = Vec::new();
@@ -100,13 +114,12 @@ pub fn run_eval(engine: &SearchEngine, queries: &[EvalQuery], labels: &HashMap<S
         let hits = engine.search(&parse(&q.text), 50)?;
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         let g = labels.get(&q.id).unwrap_or(&empty);
-        // One hit stands for every identical copy of a file; credit it with its best-labelled path.
-        let mut ranked = Vec::with_capacity(hits.len());
+        let mut groups = Vec::with_capacity(hits.len());
         for h in hits {
-            let copies = engine.store.images_for_hash(&h.content_hash)?;
-            let best = copies.into_iter().map(|r| r.file.rel_path).max_by_key(|p| g.get(p).copied().unwrap_or(0));
-            ranked.push(best.unwrap_or(h.rel_path));
+            let copies: Vec<String> = engine.store.images_for_hash(&h.content_hash)?.into_iter().map(|r| r.file.rel_path).collect();
+            groups.push(if copies.is_empty() { vec![h.rel_path] } else { copies });
         }
+        let ranked = collapse_copies(groups, g);
         per_query.push(QueryScore { id: q.id.clone(), kind: q.kind.clone(), ndcg10: ndcg_at(10, &ranked, g), recall20: recall_at(20, &ranked, g), mrr: mrr(&ranked, g), ms });
     }
     let mean = |f: fn(&QueryScore) -> f64| per_query.iter().map(f).sum::<f64>() / per_query.len().max(1) as f64;
