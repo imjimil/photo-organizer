@@ -405,6 +405,18 @@ impl Store {
         Ok(())
     }
 
+    /// The model that last completed `stage` for `h`, if any.
+    pub fn stage_model(&self, stage: Stage, h: &ContentHash) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT model_id FROM stage_status WHERE content_hash = ? AND stage = ? AND status = 'done'",
+                params![h.0, stage.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn mark_done(&self, stage: Stage, h: &ContentHash, model_id: &str) -> Result<()> {
         self.set_stage(stage, h, model_id, "done", None)
     }

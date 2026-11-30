@@ -196,13 +196,16 @@ fn tier1_waits_while_gated() {
 /// Reads like `FakeOcr` but reports a fallback engine, as Apple Vision does when its accurate model fails.
 struct Degraded<'a>(&'a FakeOcr);
 impl Ocr for Degraded<'_> {
+    fn degraded(&self) -> bool {
+        true
+    }
     /// Same primary id as `Counting`, so only the recorded fallback engine can make the second run redo work.
     fn engine_id(&self) -> &str {
         "counting"
     }
     fn recognize(&self, p: &Path) -> Result<OcrText> {
         let mut t = self.0.recognize(p)?;
-        t.engine = Some("fake-fast");
+        t.engine = Some("counting-fast");
         Ok(t)
     }
 }
@@ -215,4 +218,30 @@ fn fallback_ocr_is_redone_when_primary_engine_works_again() {
     let counting = Counting(&ocr, AtomicUsize::new(0));
     run(&store, &counting, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
     assert_eq!(counting.1.load(Ordering::SeqCst), 10);
+}
+
+/// Counts calls but, like Vision after its accurate model failed, reports itself degraded.
+struct DegradedCounting<'a>(&'a FakeOcr, AtomicUsize);
+impl Ocr for DegradedCounting<'_> {
+    fn engine_id(&self) -> &str {
+        "counting"
+    }
+    fn degraded(&self) -> bool {
+        true
+    }
+    fn recognize(&self, p: &Path) -> Result<OcrText> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        let mut t = self.0.recognize(p)?;
+        t.engine = Some("counting-fast");
+        Ok(t)
+    }
+}
+
+#[test]
+fn degraded_ocr_does_not_redo_fallback_text() {
+    let (_d, store, ocr, _) = library();
+    run(&store, &DegradedCounting(&ocr, AtomicUsize::new(0)), &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    let again = DegradedCounting(&ocr, AtomicUsize::new(0));
+    run(&store, &again, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
+    assert_eq!(again.1.load(Ordering::SeqCst), 0);
 }

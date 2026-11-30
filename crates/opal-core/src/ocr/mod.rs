@@ -26,6 +26,11 @@ pub struct OcrText {
 pub trait Ocr: Send + Sync {
     fn engine_id(&self) -> &str;
     fn recognize(&self, path: &Path) -> Result<OcrText>;
+    /// True once the primary engine has failed in this process and results come from a fallback
+    /// (recorded as `<engine_id>-fast`). Indexing then keeps existing fallback text instead of redoing it.
+    fn degraded(&self) -> bool {
+        false
+    }
 }
 
 pub fn native_ocr() -> Result<Box<dyn Ocr>> {

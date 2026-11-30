@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::rc::autoreleasepool;
 use objc2::AllocAnyThread;
@@ -18,21 +19,33 @@ impl Ocr for VisionOcr {
     }
 
     /// Accurate model first; if Vision fails to run it (seen on macOS 27.2 as an `e5rt` error 13 while the
-    /// fast model still works), fall back to the fast model and mark the text for a later redo.
+    /// fast model still works), fall back to the fast model and mark the text for a later redo. After the first
+    /// such fallback this process goes straight to the fast model.
     fn recognize(&self, path: &Path) -> Result<OcrText> {
         require_file(path)?;
+        let fast = |t: OcrText| OcrText { engine: Some(FAST_ENGINE), ..t };
+        if self.degraded() {
+            return recognize(path, VNRequestTextRecognitionLevel::Fast).map(fast);
+        }
         match recognize(path, VNRequestTextRecognitionLevel::Accurate) {
             Ok(t) => Ok(t),
-            Err(accurate) => recognize(path, VNRequestTextRecognitionLevel::Fast)
-                .map(|t| OcrText {
-                    engine: Some(FAST_ENGINE),
-                    ..t
-                })
-                .map_err(|_| accurate),
+            Err(accurate) => match recognize(path, VNRequestTextRecognitionLevel::Fast) {
+                Ok(t) => {
+                    ACCURATE_BROKEN.store(true, Ordering::Relaxed);
+                    Ok(fast(t))
+                }
+                Err(_) => Err(accurate), // the image itself is unreadable
+            },
         }
+    }
+
+    fn degraded(&self) -> bool {
+        ACCURATE_BROKEN.load(Ordering::Relaxed)
     }
 }
 
+/// Set once the accurate model failed and the fast one worked in this process.
+static ACCURATE_BROKEN: AtomicBool = AtomicBool::new(false);
 const FAST_ENGINE: &str = "apple-vision-fast";
 
 fn recognize(path: &Path, level: VNRequestTextRecognitionLevel) -> Result<OcrText> {

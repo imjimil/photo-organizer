@@ -95,9 +95,24 @@ impl Tier1<'_> {
         let mut meter = self.meter(Stage::Ocr, self.ocr.engine_id(), on_progress)?;
         for chunk in self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?.chunks(OCR_CHUNK) {
             self.wait(cancel, &meter)?;
+            // With a degraded engine, text already read by its fallback is kept rather than read again.
+            let fallback = format!("{}-fast", self.ocr.engine_id());
+            let size = chunk.len();
+            let chunk: Vec<&WorkItem> = if self.ocr.degraded() {
+                let mut keep = Vec::new();
+                for w in chunk {
+                    if self.store.stage_model(Stage::Ocr, &w.content_hash)?.as_deref() != Some(fallback.as_str()) {
+                        keep.push(w);
+                    }
+                }
+                keep
+            } else {
+                chunk.iter().collect()
+            };
+            let skipped = size - chunk.len();
             let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| self.ocr.recognize(&w.abs_path)).collect());
             let (mut ok, mut bad) = (0, 0);
-            for (w, r) in chunk.iter().zip(results) {
+            for (w, r) in chunk.into_iter().zip(results) {
                 match r {
                     Ok(t) => {
                         let engine = t.engine.unwrap_or(self.ocr.engine_id());
@@ -114,7 +129,7 @@ impl Tier1<'_> {
             }
             stats.ocr += ok;
             stats.failed += bad;
-            meter.tick(ok, bad);
+            meter.tick(ok + skipped, bad);
         }
 
         let mut meter = self.meter(Stage::TextEmbed, self.text.model_id(), on_progress)?;
