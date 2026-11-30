@@ -161,15 +161,30 @@ impl Store {
 
     // ---- sources ----
 
+    /// Adds a folder. The same path again returns the existing source. A folder that is the same as, inside,
+    /// or contains an existing source (including through symlinks) is refused: overlapping sources would list
+    /// one file twice, and "duplicates" of it could then trash the only copy.
     pub fn add_source(&self, name: &str, path: &Path) -> Result<SourceId> {
+        let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let new = canonical(path);
+        for s in self.list_sources()? {
+            if s.path == path {
+                return Ok(s.id);
+            }
+            let old = canonical(&s.path);
+            let why = if old == new {
+                "is already in Opal"
+            } else if new.starts_with(&old) {
+                "is inside a folder Opal already includes"
+            } else if old.starts_with(&new) {
+                "contains a folder Opal already includes"
+            } else {
+                continue;
+            };
+            return Err(Error::InvalidInput(format!("{} {why} (“{}”).", path.display(), s.name)));
+        }
         let path = path.to_string_lossy();
         let conn = self.conn();
-        if let Some(id) = conn
-            .query_row("SELECT id FROM sources WHERE path = ?", [&path], |r| r.get::<_, String>(0))
-            .optional()?
-        {
-            return Ok(SourceId(id));
-        }
         let id = ContentHash::from_bytes(format!("{path}:{}", now()).as_bytes()).0[..16].to_string();
         conn.execute(
             "INSERT INTO sources (id, name, path, created_at) VALUES (?, ?, ?, ?)",

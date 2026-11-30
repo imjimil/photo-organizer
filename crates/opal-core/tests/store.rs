@@ -166,3 +166,25 @@ fn has_pending_reports_any_stage_with_work() {
     s.mark_done(Stage::ImageEmbed, &h, "img").unwrap();
     assert!(!s.has_pending(&stages).unwrap());
 }
+
+#[test]
+fn add_source_rejects_nested_and_aliased_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (pics, quotes, other) = (root.join("Pictures"), root.join("Pictures/Quotes"), root.join("Other"));
+    for d in [&quotes, &other] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let s = Store::open_in_memory().unwrap();
+    let id = s.add_source("Pictures", &pics).unwrap();
+    assert_eq!(s.add_source("Pictures", &pics).unwrap(), id, "same folder again is the same source");
+    assert!(s.add_source("Quotes", &quotes).is_err(), "inside an existing source");
+    assert!(s.add_source("Root", &root).is_err(), "contains an existing source");
+    #[cfg(unix)]
+    {
+        let link = root.join("link-to-pictures");
+        std::os::unix::fs::symlink(&pics, &link).unwrap();
+        assert!(s.add_source("Link", &link).is_err(), "same folder through a symlink");
+    }
+    assert!(s.add_source("Other", &other).is_ok());
+}

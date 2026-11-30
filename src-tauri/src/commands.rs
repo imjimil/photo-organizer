@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use opal_core::library::dupes::{duplicate_groups, trash_plan, NEAR_DUP};
+use opal_core::library::dupes::{duplicate_groups, files_to_trash, trash_plan, NEAR_DUP};
 use opal_core::library::thumbnail_path;
 use opal_core::search::{parse, similar as similar_to, SearchEngine};
 use opal_core::store::{ImageRow, LibraryStats, Sort, View};
@@ -407,31 +407,21 @@ pub async fn duplicates(engine: Eng<'_>) -> Res<Vec<DupGroupDto>> {
     .await
 }
 
-/// Moves files to the system Trash. Each inner list must come from one duplicate group and must leave at
-/// least one of that group's files in place; otherwise nothing is moved.
+/// Moves files to the system Trash. Each inner list is the files to drop from one duplicate group; the request
+/// is re-checked against freshly computed groups (one copy of each quote always stays, never the same file twice).
 #[tauri::command]
 pub async fn trash_duplicates(app: AppHandle, engine: Eng<'_>, groups: Vec<Vec<i64>>) -> Res<usize> {
     let e = engine.inner().clone();
     let moved = blocking(move || {
         let current = duplicate_groups(&e.store, &e.config().image_model_id(), NEAR_DUP).map_err(s)?;
-        let mut paths = Vec::new();
-        for ids in &groups {
-            let ids: HashSet<i64> = ids.iter().copied().collect();
-            let group = current
-                .iter()
-                .find(|g| g.members.iter().any(|m| ids.contains(&m.id.0)))
-                .ok_or("These duplicates changed. Review them again.")?;
-            if !ids.iter().all(|id| group.members.iter().any(|m| m.id.0 == *id)) {
-                return Err("These duplicates changed. Review them again.".into());
-            }
-            if group.members.iter().all(|m| ids.contains(&m.id.0)) {
-                return Err("At least one copy of each quote must stay.".into());
-            }
-            paths.extend(group.members.iter().filter(|m| ids.contains(&m.id.0)).map(|m| m.abs_path.clone()));
-        }
-        let n = paths.len();
-        trash::delete_all(&paths).map_err(s)?;
-        Ok(n)
+        let paths = files_to_trash(&current, &groups)?;
+        let mut trash = trash::TrashContext::default();
+        // Finder automation (the crate's default) needs an Apple Events permission prompt and entitlement.
+        #[cfg(target_os = "macos")]
+        trash::macos::TrashContextExtMacos::set_delete_method(&mut trash, trash::macos::DeleteMethod::NsFileManager);
+        trash.delete_all(&paths).map_err(s)?;
+        tracing::info!(files = paths.len(), "moved duplicates to the Trash");
+        Ok(paths.len())
     })
     .await?;
     engine.start_index(app); // the scan notices the files are gone

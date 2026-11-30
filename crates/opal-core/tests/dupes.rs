@@ -75,3 +75,41 @@ fn textless_near_dupes_need_tighter_match() {
     image(&s, &src, "mood2", 100, "", [0.97, 0.24, 0.0]); // cos ≈ 0.97: same vibe, different photo
     assert!(duplicate_groups(&s, M, NEAR_DUP).unwrap().is_empty());
 }
+
+fn row(id: i64, path: &std::path::Path) -> opal_core::store::ImageRow {
+    opal_core::store::ImageRow {
+        id: opal_core::types::ImageId(id),
+        file: ImageFile { source_id: SourceId("s".into()), rel_path: format!("{id}"), content_hash: ContentHash::from_bytes(b"x"), size: 1, mtime: 1, width: None, height: None },
+        abs_path: path.to_path_buf(),
+        thumb: None,
+        favorite: false,
+    }
+}
+
+#[test]
+fn trash_check_refuses_the_same_file_seen_twice() {
+    use opal_core::library::dupes::{files_to_trash, DupGroup};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("q.png");
+    std::fs::write(&file, b"x").unwrap();
+    let alias = dir.path().join("alias.png");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&file, &alias).unwrap();
+    let groups = [DupGroup { members: vec![row(1, &file), row(2, &alias)] }];
+    assert!(files_to_trash(&groups, &[vec![2]]).is_err(), "trashing the alias would remove the only copy");
+}
+
+#[test]
+fn trash_check_counts_a_group_across_lists() {
+    use opal_core::library::dupes::{files_to_trash, DupGroup};
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b, c) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("c"));
+    for p in [&a, &b, &c] {
+        std::fs::write(p, p.to_string_lossy().as_bytes()).unwrap();
+    }
+    let groups = [DupGroup { members: vec![row(1, &a), row(2, &b), row(3, &c)] }];
+    assert!(files_to_trash(&groups, &[vec![1], vec![2, 3]]).is_err());
+    let ok = files_to_trash(&groups, &[vec![1], vec![2]]).unwrap();
+    assert_eq!(ok, vec![a, b]);
+    assert!(files_to_trash(&groups, &[vec![9]]).is_err(), "unknown id");
+}

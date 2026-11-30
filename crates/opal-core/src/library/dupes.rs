@@ -1,8 +1,10 @@
 //! Duplicate detection: identical files (same content hash) and near-duplicates (resized, recompressed or
 //! lightly cropped copies), which must look alike *and* carry the same words.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
-use crate::error::{Error, Result};
+use crate::embed::cosine;
+use crate::error::Result;
 use crate::store::{ImageRow, Store};
 use crate::types::{ContentHash, ImageId, VecKind};
 
@@ -10,7 +12,6 @@ use crate::types::{ContentHash, ImageId, VecKind};
 pub const NEAR_DUP: f32 = 0.97;
 /// Images without words have nothing else to compare, so they must look almost identical.
 const NEAR_DUP_NO_TEXT: f32 = 0.985;
-const NEIGHBOURS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DupGroup {
@@ -40,33 +41,36 @@ fn union(parent: &mut HashMap<ContentHash, ContentHash>, a: &ContentHash, b: &Co
     }
 }
 
+/// Where a file really lives, so two rows for one file (overlapping or aliased sources) count once.
+fn real_path(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
 /// Groups of two or more visible files that are the same quote, largest groups first.
+///
+/// Near-duplicates must carry the same words, so only images with identical normalized text are compared
+/// (stored vectors, in memory); images without words are compared with each other at a stricter threshold.
 pub fn duplicate_groups(store: &Store, image_model: &str, threshold: f32) -> Result<Vec<DupGroup>> {
-    let rows = store.recent_images(usize::MAX)?;
     let mut files: BTreeMap<ContentHash, Vec<ImageRow>> = BTreeMap::new();
-    for r in rows {
-        files.entry(r.file.content_hash.clone()).or_default().push(r);
+    let mut seen_paths = HashSet::new();
+    for r in store.recent_images(usize::MAX)? {
+        if seen_paths.insert(real_path(&r.abs_path)) {
+            files.entry(r.file.content_hash.clone()).or_default().push(r);
+        }
     }
-    let mut parent: HashMap<ContentHash, ContentHash> = HashMap::new();
-    let mut text: HashMap<ContentHash, String> = HashMap::new();
-    for h in files.keys() {
-        text.insert(h.clone(), words(&store.ocr_text(h)?.unwrap_or_default()));
-    }
+    let mut by_text: HashMap<String, Vec<(ContentHash, Vec<f32>)>> = HashMap::new();
     for h in files.keys() {
         let Some(v) = store.vector(VecKind::Image, image_model, h)? else { continue };
-        let near = match store.knn(VecKind::Image, image_model, &v, NEIGHBOURS) {
-            Ok(n) => n,
-            Err(Error::NotFound(_)) => break,
-            Err(e) => return Err(e),
-        };
-        for (other, cos) in near {
-            if &other == h || !files.contains_key(&other) || cos < threshold {
-                continue;
-            }
-            let (a, b) = (&text[h], &text[&other]);
-            let same = if a.is_empty() && b.is_empty() { cos >= NEAR_DUP_NO_TEXT } else { a == b };
-            if same {
-                union(&mut parent, h, &other);
+        by_text.entry(words(&store.ocr_text(h)?.unwrap_or_default())).or_default().push((h.clone(), v));
+    }
+    let mut parent: HashMap<ContentHash, ContentHash> = HashMap::new();
+    for (text, bucket) in &by_text {
+        let min = if text.is_empty() { NEAR_DUP_NO_TEXT.max(threshold) } else { threshold };
+        for (i, (a, va)) in bucket.iter().enumerate() {
+            for (b, vb) in &bucket[i + 1..] {
+                if cosine(va, vb) >= min {
+                    union(&mut parent, a, b);
+                }
             }
         }
     }
@@ -78,6 +82,35 @@ pub fn duplicate_groups(store: &Store, image_model: &str, threshold: f32) -> Res
     }
     let mut out: Vec<DupGroup> = groups.into_values().filter(|m| m.len() >= 2).map(|members| DupGroup { members }).collect();
     out.sort_by_key(|g| std::cmp::Reverse(g.members.len()));
+    Ok(out)
+}
+
+/// Validates a "move to Trash" request against the current groups and returns the files to move.
+/// Each requested id must belong to a group; per group, across all lists, at least one file must stay, and no
+/// file to trash may be the same file on disk as one that stays.
+pub fn files_to_trash(groups: &[DupGroup], requested: &[Vec<i64>]) -> std::result::Result<Vec<PathBuf>, String> {
+    const CHANGED: &str = "These duplicates changed. Review them again.";
+    let ids: HashSet<i64> = requested.iter().flatten().copied().collect();
+    let mut found = HashSet::new();
+    let mut out = Vec::new();
+    for g in groups {
+        let (go, stay): (Vec<&ImageRow>, Vec<&ImageRow>) = g.members.iter().partition(|m| ids.contains(&m.id.0));
+        if go.is_empty() {
+            continue;
+        }
+        if stay.is_empty() {
+            return Err("At least one copy of each quote must stay.".into());
+        }
+        let kept: HashSet<PathBuf> = stay.iter().map(|m| real_path(&m.abs_path)).collect();
+        if go.iter().any(|m| kept.contains(&real_path(&m.abs_path))) {
+            return Err("That copy is the same file as the one being kept.".into());
+        }
+        found.extend(go.iter().map(|m| m.id.0));
+        out.extend(go.iter().map(|m| m.abs_path.clone()));
+    }
+    if found.len() != ids.len() {
+        return Err(CHANGED.into());
+    }
     Ok(out)
 }
 
