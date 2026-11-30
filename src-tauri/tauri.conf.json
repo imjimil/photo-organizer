@@ -16,17 +16,33 @@
         "title": "Opal",
         "width": 1280,
         "height": 840,
-        "minWidth": 900,
-        "minHeight": 600,
+        "minWidth": 760,
+        "minHeight": 520,
         "center": true,
-        "resizable": true,
-        "decorations": false,
-        "titleBarStyle": "Overlay"
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "transparent": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 22
+        },
+        "windowEffects": {
+          "effects": [
+            "sidebar",
+            "mica"
+          ],
+          "state": "followsWindowActiveState"
+        }
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000 ipc: http://ipc.localhost; img-src 'self' http://127.0.0.1:8000 http://localhost:8000 asset: blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
-    }
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,
@@ -38,8 +54,8 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "category": "Photography",
-    "shortDescription": "Private inspiration gallery",
+    "category": "Productivity",
+    "shortDescription": "Search your saved quotes",
     "longDescription": "Browse and search your saved quote and mood images locally."
   }
 }

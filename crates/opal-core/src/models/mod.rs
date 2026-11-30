@@ -63,7 +63,11 @@ pub struct ModelConfig {
 
 impl ModelConfig {
     pub fn load(path: &Path) -> Result<Self> {
-        toml::from_str(&std::fs::read_to_string(path)?).map_err(|e| Error::InvalidInput(format!("{}: {e}", path.display())))
+        Self::from_toml(&std::fs::read_to_string(path)?).map_err(|e| Error::InvalidInput(format!("{}: {e}", path.display())))
+    }
+
+    pub fn from_toml(text: &str) -> Result<Self> {
+        toml::from_str(text).map_err(|e| Error::InvalidInput(e.to_string()))
     }
 }
 
