@@ -32,7 +32,22 @@ let modelsReady = !new URLSearchParams(location.search).has('setup')
 const downloadListeners = new Set<(e: DownloadEvent) => void>()
 let downloadTimer: number | undefined
 
+let dupes: { ids: number[]; trash: number[] }[] = [
+  { ids: [rows[2]?.id, rows[30]?.id], trash: [rows[30]?.id] },
+  { ids: [rows[5]?.id, rows[50]?.id, rows[90]?.id], trash: [rows[50]?.id, rows[90]?.id] },
+  { ids: [rows[12]?.id, rows[13]?.id], trash: [rows[13]?.id] },
+].filter((g) => g.ids.every((id) => id !== undefined))
+
 export const mock: Api = {
+  async duplicates() {
+    await wait(120)
+    return dupes.map((g) => ({ cards: g.ids.map((id) => card(rows.find((r) => r.id === id)!)), trash: g.trash }))
+  },
+  async trashDuplicates(groups) {
+    const gone = new Set(groups.flat())
+    dupes = dupes.map((g) => ({ ids: g.ids.filter((id) => !gone.has(id)), trash: [] })).filter((g) => g.ids.length > 1)
+    return gone.size
+  },
   async similar(id, limit) {
     await wait(60)
     const i = rows.findIndex((r) => r.id === id)

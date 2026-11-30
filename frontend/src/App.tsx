@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { api, revealLabel, type Album, type Card, type DownloadEvent, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Source, type View } from './api'
+import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Source, type View } from './api'
 import { Grid } from './components/Grid'
 import { Icon } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
@@ -9,6 +9,7 @@ import { Toolbar } from './components/Toolbar'
 import { Viewer } from './components/Viewer'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
+import { Duplicates } from './components/Duplicates'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc } from './lib/dates'
 import { remember } from './lib/recent'
@@ -63,6 +64,7 @@ export default function App() {
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [dupes, setDupes] = useState<DupGroup[] | null>(null)
   const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
@@ -99,6 +101,13 @@ export default function App() {
 
   const load = useCallback(async (v: View, reset: boolean, offset: number) => {
     if (loading.current && !reset) return
+    if (v.kind === 'duplicates') {
+      const groups = await api.duplicates().catch(() => [])
+      setCards([])
+      setMore(false)
+      setDupes(groups)
+      return
+    }
     loading.current = true
     try {
       const page = await api.page(v, reset ? 0 : offset, PAGE)
@@ -136,6 +145,8 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    // `load` sets state only after awaiting the backend.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load(view, true, 0)
     scroller.current?.scrollTo({ top: 0 })
   }, [view, load])
@@ -145,7 +156,7 @@ export default function App() {
     if (!status.running) return
     const t = window.setInterval(() => {
       api.overview().then(setOverview)
-      if (!searching && !viewer) load(view, true, 0)
+      if (!searching && !viewer && view.kind !== 'duplicates') load(view, true, 0)
     }, 10_000)
     return () => window.clearInterval(t)
   }, [status.running, searching, viewer, view, load])
@@ -221,6 +232,7 @@ export default function App() {
 
   const goTo = (v: View) => {
     setSimilarTo(null)
+    if (v.kind === 'duplicates') setDupes(null)
     setQuery('')
     setSelection(new Set())
     setFilter('all')
@@ -357,6 +369,16 @@ export default function App() {
     [toast],
   )
 
+  const trashDuplicates = async (groups: number[][]) => {
+    try {
+      const n = await api.trashDuplicates(groups)
+      toast(n === 1 ? 'Moved 1 file to the Trash' : `Moved ${n} files to the Trash`)
+      setDupes(await api.duplicates())
+    } catch (e) {
+      toast(String(e))
+    }
+  }
+
   const tileMenu = (index: number, e: MouseEvent) => {
     const c = shown[index]
     const ids = selection.has(c.id) ? [...selection] : [c.id]
@@ -416,9 +438,11 @@ export default function App() {
         ? 'Favorites'
         : view.kind === 'recent'
           ? 'Recently Added'
-          : view.kind === 'album'
-            ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
-            : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
+          : view.kind === 'duplicates'
+            ? 'Duplicates'
+            : view.kind === 'album'
+              ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
+              : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'quote' : 'quotes'}`
   const title = similarTo ? 'Similar' : searching ? 'Results' : viewName
   const subtitle = similarTo
@@ -427,7 +451,11 @@ export default function App() {
     ? result
       ? `${count(result.cards.length)} for “${query.trim()}”`
       : 'Searching…'
-    : view.kind === 'all' && overview
+    : view.kind === 'duplicates'
+      ? dupes
+        ? `${dupes.length.toLocaleString()} ${dupes.length === 1 ? 'group' : 'groups'}`
+        : 'Checking…'
+      : view.kind === 'all' && overview
       ? count(overview.images)
       : count(cards.length, more)
   const noSources = sources !== null && sources.length === 0
@@ -550,6 +578,19 @@ export default function App() {
             />
           ) : noSources ? (
             <Welcome dropping={dropping} onAdd={addFolder} />
+          ) : view.kind === 'duplicates' && !searching && !similarTo ? (
+            dupes === null ? (
+              <div className="nothing">
+                <p>Looking for duplicates…</p>
+              </div>
+            ) : dupes.length === 0 ? (
+              <div className="nothing">
+                <h2>No duplicates</h2>
+                <p>Every quote in your library appears once.{status.running && ' Quotes still being indexed are checked when they finish.'}</p>
+              </div>
+            ) : (
+              <Duplicates key={dupes.map((g) => g.cards.map((c) => c.id).join()).join()} groups={dupes} onTrash={trashDuplicates} />
+            )
           ) : similarTo && similarTo.cards.length === 0 ? (
             <div className="nothing">
               <h2>No similar quotes yet</h2>

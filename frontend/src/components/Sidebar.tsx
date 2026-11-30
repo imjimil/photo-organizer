@@ -49,6 +49,7 @@ export function Sidebar(p: Props) {
           {row({ kind: 'all' }, 'photos', 'All Quotes', o?.images)}
           {row({ kind: 'favorites' }, 'heart', 'Favorites')}
           {row({ kind: 'recent' }, 'clock', 'Recently Added')}
+          {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
         </div>
 
         <div className="side-section">

@@ -24,6 +24,7 @@ export type View =
   | { kind: 'recent' }
   | { kind: 'album'; id: number }
   | { kind: 'folder'; id: string }
+  | { kind: 'duplicates' }
 
 export interface SearchResult {
   cards: Card[]
@@ -38,6 +39,12 @@ export interface Detail {
   size: number
   copies: string[]
   albums: number[]
+}
+
+export interface DupGroup {
+  cards: Card[]
+  /** Ids suggested for the Trash; the rest are kept. */
+  trash: number[]
 }
 
 export interface Album {
@@ -93,6 +100,8 @@ export interface Api {
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
   similar(id: number, limit: number): Promise<Card[]>
+  duplicates(): Promise<DupGroup[]>
+  trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
   albums(): Promise<Album[]>
   createAlbum(name: string): Promise<number>
@@ -122,6 +131,8 @@ const tauri: Api = {
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
   similar: (id, limit) => invoke('similar', { id, limit }),
+  duplicates: () => invoke('duplicates'),
+  trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
   albums: () => invoke('albums'),
   createAlbum: (name) => invoke('create_album', { name }),

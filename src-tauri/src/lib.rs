@@ -44,6 +44,8 @@ pub fn run() {
             commands::reveal,
             commands::copy_file,
             commands::model_status,
+            commands::duplicates,
+            commands::trash_duplicates,
             commands::download_models,
             commands::cancel_download,
         ])
