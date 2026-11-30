@@ -21,7 +21,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::library,
+            commands::page,
+            commands::set_favorite,
+            commands::albums,
+            commands::create_album,
+            commands::rename_album,
+            commands::delete_album,
+            commands::add_to_album,
+            commands::remove_from_album,
             commands::search,
             commands::image_detail,
             commands::sources,

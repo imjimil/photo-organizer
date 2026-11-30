@@ -9,8 +9,8 @@ fn favorite_is_per_content_and_idempotent() {
     let a = seed(&s, &src, "a.png", b"a");
     seed(&s, &src, "copy/a.png", b"a");
     seed(&s, &src, "b.png", b"b");
-    s.set_favorite(&[a.clone()], true).unwrap();
-    s.set_favorite(&[a.clone()], true).unwrap();
+    s.set_favorite(std::slice::from_ref(&a), true).unwrap();
+    s.set_favorite(std::slice::from_ref(&a), true).unwrap();
     let favs = s.page(&View::Favorites, 0, 10).unwrap();
     assert_eq!(favs.len(), 1);
     assert!(favs[0].favorite);
@@ -25,7 +25,7 @@ fn album_lifecycle() {
     let a = seed(&s, &src, "a.png", b"a");
     let id = s.create_album("Grief").unwrap();
     s.add_to_album(id, &[a.clone(), a.clone()]).unwrap();
-    s.add_to_album(id, &[a.clone()]).unwrap();
+    s.add_to_album(id, std::slice::from_ref(&a)).unwrap();
     let albums = s.albums().unwrap();
     assert_eq!((albums[0].name.as_str(), albums[0].count, albums[0].cover.clone()), ("Grief", 1, Some(a.clone())));
     assert_eq!(s.albums_for(&a).unwrap(), vec![id]);

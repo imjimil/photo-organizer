@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use opal_core::library::thumbnail_path;
 use opal_core::search::{parse, SearchEngine};
-use opal_core::store::{ImageRow, LibraryStats};
-use opal_core::types::{ImageId, SourceId};
-use serde::Serialize;
+use opal_core::store::{ImageRow, LibraryStats, View};
+use opal_core::types::{ContentHash, ImageId, SourceId};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::engine::{Engine, IndexStatus};
@@ -31,9 +31,11 @@ pub struct Card {
     path: String,
     name: String,
     folder: String,
+    /// Display size: the trimmed thumbnail when known, else the original.
     width: u32,
     height: u32,
     mtime: i64,
+    favorite: bool,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
 }
@@ -47,17 +49,106 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         path: r.abs_path.to_string_lossy().into_owned(),
         name,
         folder,
-        width: r.file.width.unwrap_or(4),
-        height: r.file.height.unwrap_or(5),
+        width: r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4),
+        height: r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5),
         mtime: r.file.mtime,
+        favorite: r.favorite,
         matched: vec![],
     }
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ViewArg {
+    All,
+    Favorites,
+    Recent,
+    Album { id: i64 },
+    Folder { id: String },
+}
+
+impl From<ViewArg> for View {
+    fn from(v: ViewArg) -> Self {
+        match v {
+            ViewArg::All => View::All,
+            ViewArg::Favorites => View::Favorites,
+            ViewArg::Recent => View::Recent,
+            ViewArg::Album { id } => View::Album(id),
+            ViewArg::Folder { id } => View::Folder(SourceId(id)),
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn library(engine: Eng<'_>, offset: usize, limit: usize) -> Res<Vec<Card>> {
+pub async fn page(engine: Eng<'_>, view: ViewArg, offset: usize, limit: usize) -> Res<Vec<Card>> {
     let e = engine.inner().clone();
-    blocking(move || Ok(e.store.library_page(offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
+    blocking(move || Ok(e.store.page(&view.into(), offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
+}
+
+fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
+    ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| r.file.content_hash).map_err(s)).collect()
+}
+
+#[tauri::command]
+pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
+    engine.store.set_favorite(&hashes(&engine, &ids)?, on).map_err(s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumDto {
+    id: i64,
+    name: String,
+    count: usize,
+    cover: Option<String>,
+}
+
+#[tauri::command]
+pub fn albums(engine: Eng<'_>) -> Res<Vec<AlbumDto>> {
+    Ok(engine
+        .store
+        .albums()
+        .map_err(s)?
+        .into_iter()
+        .map(|a| AlbumDto {
+            id: a.id,
+            name: a.name,
+            count: a.count,
+            cover: a.cover.map(|h| thumbnail_path(&engine.thumbs, &h).to_string_lossy().into_owned()),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn create_album(engine: Eng<'_>, name: String) -> Res<i64> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.create_album(name).map_err(s)
+}
+
+#[tauri::command]
+pub fn rename_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
+    if name.trim().is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.rename_album(id, &name).map_err(s)
+}
+
+#[tauri::command]
+pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
+    engine.store.delete_album(id).map_err(s)
+}
+
+#[tauri::command]
+pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.add_to_album(album, &hashes(&engine, &ids)?).map_err(s)
+}
+
+#[tauri::command]
+pub fn remove_from_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.remove_from_album(album, &hashes(&engine, &ids)?).map_err(s)
 }
 
 #[derive(Serialize)]
@@ -107,6 +198,7 @@ pub struct Detail {
     source: String,
     size: u64,
     copies: Vec<String>,
+    albums: Vec<i64>,
 }
 
 #[tauri::command]
@@ -118,12 +210,14 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
         let copies = e.store.images_for_hash(&row.file.content_hash).map_err(s)?;
         let source = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id == row.file.source_id).map(|x| x.name).unwrap_or_default();
         let size = row.file.size;
+        let albums = e.store.albums_for(&row.file.content_hash).map_err(s)?;
         Ok(Detail {
             copies: copies.into_iter().filter(|c| c.id != row.id).map(|c| c.abs_path.to_string_lossy().into_owned()).collect(),
             card: card(&e, row),
             text,
             source,
             size,
+            albums,
         })
     })
     .await

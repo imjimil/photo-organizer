@@ -58,7 +58,7 @@ impl Engine {
             .unwrap_or_else(|| data_dir.join("models"));
         Ok(Self {
             store: Arc::new(store),
-            thumbs: cache_dir.join("thumbs"),
+            thumbs: cache_dir.join("thumbs-v2"),
             models_dir,
             models: Mutex::new(None),
             job: Mutex::new(None),
