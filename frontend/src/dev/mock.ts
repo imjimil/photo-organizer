@@ -3,7 +3,9 @@
 import type { Album, Api, Card, IndexStatus } from '../api'
 
 type Row = Omit<Card, 'matched'> & { text: string }
-const rows: Row[] = (await import('./mock-data.json')).default as Row[]
+// Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
+const data = import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
+const rows: Row[] = data['./mock-data.json'] ? await data['./mock-data.json']() : []
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
 let albums: (Album & { ids: number[] })[] = [

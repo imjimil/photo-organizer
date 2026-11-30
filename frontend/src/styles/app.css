@@ -78,8 +78,12 @@ mark {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: var(--toolbar) 10px 10px;
+  padding: 14px 10px 10px;
   overflow: hidden;
+}
+
+.mac .sidebar {
+  padding-top: var(--toolbar);
 }
 
 .side-scroll {
@@ -1001,21 +1005,10 @@ mark {
 }
 
 .glyph {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 18px;
-  border-radius: 15px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(160deg, #ffd60a, #ff9f0a);
-  color: white;
-  box-shadow: 0 8px 22px rgb(255 159 10 / 0.35);
-}
-
-.glyph .icon {
-  width: 30px;
-  height: 30px;
-  stroke-width: 1.8;
+  display: block;
+  width: 96px;
+  height: 96px;
+  margin: -8px auto 10px;
 }
 
 .welcome h2 {

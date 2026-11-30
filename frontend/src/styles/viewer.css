@@ -27,7 +27,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 14px 0 88px;
+  padding: 0 14px;
   opacity: 0;
   transition: opacity var(--t-zoom) var(--ease-zoom);
 }
@@ -36,6 +36,10 @@
 .viewer.open .viewer-strip,
 .viewer.open .info {
   opacity: 1;
+}
+
+.mac .viewer-bar {
+  padding-left: 88px;
 }
 
 .viewer-bar .tb-btn {
