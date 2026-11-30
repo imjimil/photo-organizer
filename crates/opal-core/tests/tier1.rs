@@ -146,3 +146,20 @@ fn text_model_error_marks_items_failed_and_finishes() {
     assert_eq!((s.text_embedded, s.failed), (0, 5));
     assert_eq!(store.failures().unwrap().iter().filter(|f| f.stage == Stage::TextEmbed).count(), 5);
 }
+
+#[test]
+fn text_search_is_ready_before_image_embedding() {
+    let (_d, store, ocr, _) = library();
+    let image = FakeImageEmbedder { dim: 16 };
+    let text = FakeTextEmbedder { dim: 16 };
+    let order = std::sync::Mutex::new(Vec::<Stage>::new());
+    Tier1 { store: &store, ocr: &ocr, text: &text, image: &image }
+        .run(&CancelToken::new(), &|p| {
+            let mut o = order.lock().unwrap();
+            if o.last() != Some(&p.stage) {
+                o.push(p.stage);
+            }
+        })
+        .unwrap();
+    assert_eq!(*order.lock().unwrap(), vec![Stage::Ocr, Stage::TextEmbed, Stage::ImageEmbed]);
+}

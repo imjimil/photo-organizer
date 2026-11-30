@@ -17,8 +17,8 @@ fn environment() -> Result<&'static Environment> {
         .map_err(|e| Error::Model(e.clone()))
 }
 
-/// ONNX session using the platform accelerator (CoreML / DirectML) with CPU fallback.
-/// `OPAL_EP=cpu` forces CPU.
+/// ONNX session on CPU (memory-safe default). `OPAL_EP=accel` opts into CoreML / DirectML.
+/// Accelerators trade large RAM spikes for speed; enable only after measuring with `examples/load_model`.
 pub(crate) struct OnnxSession(Mutex<Session>);
 
 impl OnnxSession {
@@ -26,8 +26,13 @@ impl OnnxSession {
         if !path.is_file() {
             return Err(Error::Model(format!("model file missing: {}", path.display())));
         }
-        let mut builder = Session::builder(environment()?).map_err(model_err)?;
-        if std::env::var("OPAL_EP").as_deref() != Ok("cpu") {
+        // ort defaults to AutoDevicePolicy::MaxEfficiency, which silently routes to the NPU via CoreML and
+        // costs ~5x the model size in RAM (Gemma 1.2GB -> 6.6GB peak). Pin CPU; accelerators are opt-in below.
+        let mut builder = Session::builder(environment()?)
+            .map_err(model_err)?
+            .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(model_err)?;
+        if std::env::var("OPAL_EP").is_ok_and(|v| v == "accel") {
             #[cfg(target_os = "macos")]
             let ep = ort::ep::CoreML::default().build();
             #[cfg(windows)]

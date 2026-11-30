@@ -32,7 +32,7 @@ pub struct Tier1Stats {
     pub failed: usize,
 }
 
-/// Search-ready indexing: OCR, image vectors, text vectors. Each item is committed as soon as it finishes,
+/// Search-ready indexing: OCR, then text vectors (cheap, so word/meaning search is ready first), then image vectors. Each item is committed as soon as it finishes,
 /// so an interrupted run loses at most one chunk and a rerun picks up only what is pending.
 pub struct Tier1<'a> {
     pub store: &'a Store,
@@ -95,6 +95,15 @@ impl Tier1<'_> {
             meter.tick(ok, bad);
         }
 
+        let mut meter = self.meter(Stage::TextEmbed, self.text.model_id(), on_progress)?;
+        for chunk in self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
+            cancel.check()?;
+            let (ok, bad) = self.embed_text_chunk(chunk)?;
+            stats.text_embedded += ok;
+            stats.failed += bad;
+            meter.tick(chunk.len() - bad, bad);
+        }
+
         let mut meter = self.meter(Stage::ImageEmbed, self.image.model_id(), on_progress)?;
         for chunk in self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
             cancel.check()?;
@@ -116,15 +125,6 @@ impl Tier1<'_> {
             stats.image_embedded += ok;
             stats.failed += bad;
             meter.tick(ok, bad);
-        }
-
-        let mut meter = self.meter(Stage::TextEmbed, self.text.model_id(), on_progress)?;
-        for chunk in self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
-            cancel.check()?;
-            let (ok, bad) = self.embed_text_chunk(chunk)?;
-            stats.text_embedded += ok;
-            stats.failed += bad;
-            meter.tick(chunk.len() - bad, bad);
         }
         Ok(stats)
     }
