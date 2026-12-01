@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { api, type Card } from '../api'
 import { HEADER, layoutSections, tilesIn } from '../lib/layout'
+import { pop } from '../lib/pop'
 import { Icon } from './Icon'
 
 interface Props {
@@ -10,6 +11,8 @@ interface Props {
   /** Feature blocks: an occasional large tile (favorites first). */
   features: boolean
   animate: boolean
+  /** Holds the current layout while the sidebar slides; the grid re-flows once, animated, when it settles. */
+  frozen?: boolean
   selection: Set<number>
   hiddenId: number | null
   showWhy: boolean
@@ -22,6 +25,8 @@ interface Props {
   /** Drag selection: the full new selection. */
   onSelect: (ids: Set<number>) => void
   onContext: (index: number, e: MouseEvent) => void
+  /** First and last quote indices on screen (null when none), for "dates in view". */
+  onInView?: (range: [number, number] | null) => void
   onEnd?: () => void
 }
 
@@ -41,12 +46,21 @@ export function Grid(p: Props) {
   const [view, setView] = useState({ top: 0, height: 1000 })
   const [band, setBand] = useState<Rect | null>(null)
 
+  const latestWidth = useRef(0)
+  const frozen = useRef(false)
   useLayoutEffect(() => {
     const el = ref.current!
-    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)))
+    const ro = new ResizeObserver(([e]) => {
+      latestWidth.current = Math.floor(e.contentRect.width)
+      if (!frozen.current) setWidth(latestWidth.current)
+    })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+  useLayoutEffect(() => {
+    frozen.current = !!p.frozen
+    if (!p.frozen && latestWidth.current) setWidth(latestWidth.current)
+  }, [p.frozen])
 
   useEffect(() => {
     const sc = p.scroller.current
@@ -66,10 +80,32 @@ export function Grid(p: Props) {
     [p.cards, width, p.rowHeight, p.grouped, p.features],
   )
 
-  const { onEnd } = p
+  const { onEnd, onInView } = p
   useEffect(() => {
     if (onEnd && layout.height > 0 && view.top + view.height > layout.height - 2000) onEnd()
   }, [onEnd, view, layout.height])
+
+  const lastRange = useRef('')
+  useEffect(() => {
+    if (!onInView) return
+    // The grid starts below the floating toolbar (the scroller's top padding), and the toolbar covers that
+    // same band of the viewport: in grid coordinates the visible part is [scrollTop, scrollTop + height - pad].
+    const pad = ref.current?.offsetTop ?? 0
+    const top = view.top
+    const bottom = view.top + view.height - pad
+    let lo = Infinity
+    let hi = -1
+    for (const it of layout.items) {
+      if (it.kind !== 'tile' || it.top + it.height < top || it.top > bottom) continue
+      lo = Math.min(lo, it.index)
+      hi = Math.max(hi, it.index)
+    }
+    const range: [number, number] | null = hi < 0 ? null : [lo, hi]
+    const key = range ? range.join() : ''
+    if (key === lastRange.current) return
+    lastRange.current = key
+    onInView(range)
+  }, [onInView, view, layout.items])
 
   // ---------- drag selection ----------
   // Latest values for the native listeners below, which are attached once per scroller.
@@ -304,6 +340,7 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
         aria-label={selected ? 'Deselect' : 'Select'}
         onClick={(e) => {
           e.stopPropagation()
+          pop(e.currentTarget)
           onToggle(card.id)
         }}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -318,6 +355,7 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
           title={card.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
           onClick={(e) => {
             e.stopPropagation()
+            if (!card.favorite) pop(e.currentTarget)
             onFavorite(card)
           }}
           onDoubleClick={(e) => e.stopPropagation()}

@@ -17,7 +17,7 @@ const TIPS = [
   { insert: 'in:', label: 'in:folder', note: 'Only this folder' },
 ]
 
-/** Toolbar search (Google Photos): grows on focus, shows recent searches and query tips while empty. */
+/** Toolbar search: a glass capsule that widens while in use; shows recent searches and query tips while empty. */
 export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchField({ value, busy, onChange, onCommit }, ref) {
   const [focused, setFocused] = useState(false)
   const [active, setActive] = useState(-1)
@@ -36,7 +36,7 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
   }
 
   return (
-    <div className={focused ? 'search focused' : 'search'} role="search">
+    <div className={['search', focused && 'focused', value && 'filled'].filter(Boolean).join(' ')} role="search">
       <div className="search-box">
         <Icon name="search" />
         <input

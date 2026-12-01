@@ -12,6 +12,7 @@ export type MenuId =
   | 'view-recent'
   | 'view-duplicates'
   | 'shortcuts'
+  | 'sidebar'
 
 export interface Shortcut {
   /** Platform-neutral keys; `Mod` is ⌘ on macOS and Ctrl elsewhere. */
@@ -35,6 +36,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+A', label: 'Select All (or drag across quotes)' },
   { context: 'Library', keys: 'Space', label: 'Open the focused quote' },
   { context: 'Library', keys: 'Esc', label: 'Clear selection, or go back' },
+  { context: 'Library', keys: '⌃⌘S', label: 'Show or hide the sidebar', menu: 'sidebar' },
   { context: 'Library', keys: 'Mod+,', label: 'Settings', menu: 'settings' },
   { context: 'Library', keys: 'Mod+/', label: 'Keyboard Shortcuts', menu: 'shortcuts' },
   { context: 'Viewer', keys: '← →', label: 'Previous or next quote' },

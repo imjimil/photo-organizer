@@ -3,6 +3,7 @@ import { api, isMac, mod, revealLabel, type Album, type Card, type Detail } from
 import { dateOf, longDate } from '../lib/dates'
 import { reflow } from '../lib/reflow'
 import { highlight } from '../lib/text'
+import { pop } from '../lib/pop'
 import { Icon } from './Icon'
 import type { MenuEntry } from './Menu'
 
@@ -29,12 +30,17 @@ interface Props {
   toast: (msg: string) => void
 }
 
-const BAR = 52
-const PANEL = 368
+const BAR = 56
+/** Width the floating details card takes from the stage (card plus its margins). */
+const PANEL = 368 + 20
 const PAD = 20
 /** Similar images shown in the panel (two rows of three). */
 const SIMILAR = 6
 const MAX_ZOOM = 8
+/** Pinching a fitted photo below this scale and letting go closes it (Photos). */
+const PINCH_CLOSE = 0.86
+/** Horizontal two-finger travel that turns the page. */
+const SWIPE = 70
 /** Quote text taller than this is folded behind "Show more". */
 const FOLD = 360
 
@@ -56,9 +62,10 @@ const ZOOM_T = 'transform var(--t-zoom) var(--ease-zoom)'
 type Zoom = { s: number; x: number; y: number }
 const NONE: Zoom = { s: 1, x: 0, y: 0 }
 
-/** Keeps a zoomed photo covering the stage (or centred when smaller than it). */
-function clampZoom(z: Zoom, box: DOMRect, panel: boolean): Zoom {
-  const s = Math.max(1, Math.min(MAX_ZOOM, z.s))
+/** Keeps a zoomed photo covering the stage (or centred when smaller than it). `shrink` allows the pinch-to-close range. */
+function clampZoom(z: Zoom, box: DOMRect, panel: boolean, shrink = false): Zoom {
+  const s = Math.max(shrink ? 0.6 : 1, Math.min(MAX_ZOOM, z.s))
+  if (s < 1) return { s, x: (box.width * (1 - s)) / 2, y: (box.height * (1 - s)) / 2 }
   if (s === 1) return NONE
   const right = window.innerWidth - (panel ? PANEL : 0)
   const axis = (t: number, start: number, size: number, lo: number, hi: number) => {
@@ -89,6 +96,13 @@ export function Viewer(p: Props) {
   const detail = loaded?.card.id === card.id ? loaded : null
   const target = fit(card, p.infoOpen)
   const zoomed = zoom.s > 1
+  // Direction of the last page turn, for the slide-in.
+  const [lastIndex, setLastIndex] = useState(p.index)
+  const [turn, setTurn] = useState<'next' | 'prev' | null>(null)
+  if (lastIndex !== p.index) {
+    setTurn(p.index > lastIndex ? 'next' : 'prev')
+    setLastIndex(p.index)
+  }
 
   useLayoutEffect(() => {
     const el = img.current!
@@ -197,6 +211,10 @@ export function Viewer(p: Props) {
   }
 
   const { onIndex, onInfo, onFavorite, onCopyText, infoOpen, cards, index } = p
+  const closeRef = useRef(close)
+  useEffect(() => {
+    closeRef.current = close
+  })
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input') && e.key !== 'Escape') return
@@ -222,18 +240,52 @@ export function Viewer(p: Props) {
   })
 
   // Pinch / ⌘-scroll zooms everywhere; a plain mouse wheel zooms on Windows (Photos), and pans a zoomed photo on a Mac.
+  // A two-finger horizontal swipe turns the page; pinching a fitted photo smaller and letting go closes it.
   const stage = useRef<HTMLDivElement>(null)
+  const gesture = useRef({ swipe: 0, swiped: false, timer: 0 })
   useEffect(() => {
     const el = stage.current
     if (!el) return
+    const settle = () => {
+      const g = gesture.current
+      g.swipe = 0
+      g.swiped = false
+      setZoom((z) => {
+        if (z.s >= 1) return z
+        if (z.s < PINCH_CLOSE) window.setTimeout(() => closeRef.current(), 0)
+        setSmooth(true)
+        return z.s < PINCH_CLOSE ? z : NONE
+      })
+    }
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
+      const g = gesture.current
+      window.clearTimeout(g.timer)
+      g.timer = window.setTimeout(settle, 160)
       const pinch = e.ctrlKey || e.metaKey
+      const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.2
+      if (!pinch && sideways) {
+        setZoom((z) => {
+          if (z.s > 1) return clampZoom({ ...z, x: z.x - e.deltaX, y: z.y - e.deltaY }, fit(card, infoOpen), infoOpen)
+          if (!g.swiped) {
+            g.swipe += e.deltaX
+            if (Math.abs(g.swipe) > SWIPE) {
+              g.swiped = true // one page per gesture
+              const to = index + Math.sign(g.swipe)
+              if (to >= 0 && to < cards.length) window.setTimeout(() => onIndex(to), 0)
+            }
+          }
+          return z
+        })
+        setSmooth(false)
+        return
+      }
       if (pinch || !isMac) {
         const k = Math.exp(-e.deltaY * (pinch ? 0.01 : 0.0025))
         setZoom((z) => {
           const s = z.s * k
           const box = fit(card, infoOpen)
+          if (s < 1 && pinch) return clampZoom({ s, x: 0, y: 0 }, box, infoOpen, true)
           const qx = (e.clientX - box.x - z.x) / z.s
           const qy = (e.clientY - box.y - z.y) / z.s
           return clampZoom({ s, x: e.clientX - box.x - s * qx, y: e.clientY - box.y - s * qy }, box, infoOpen)
@@ -246,7 +298,7 @@ export function Viewer(p: Props) {
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [card, infoOpen])
+  }, [card, infoOpen, index, cards.length, onIndex])
 
   const panStart = (e: ReactPointerEvent<HTMLImageElement>) => {
     if (e.button !== 0 || !zoomed) return
@@ -283,29 +335,37 @@ export function Viewer(p: Props) {
 
   return (
     <div className={['viewer', open && 'open', p.infoOpen && 'with-details'].filter(Boolean).join(' ')} role="dialog" aria-modal="true" aria-label={card.name}>
-      <div className="viewer-bg" />
+      {/* Pinching the photo smaller lets the library show through: letting go goes back to it. */}
+      <div className="viewer-bg" style={zoom.s < 1 ? { opacity: Math.max(0.2, 0.2 + ((zoom.s - 0.6) / 0.4) * 0.8) } : undefined} />
       <header className="viewer-bar" data-tauri-drag-region>
-        <button className="tb-btn back" onClick={close} title="Back (Esc)">
-          <Icon name="left" />
-          <span>{p.backLabel}</span>
-        </button>
+        <div className="glass group labeled back">
+          <button onClick={close} title="Back (Esc)">
+            <Icon name="left" />
+            <span>{p.backLabel}</span>
+          </button>
+        </div>
         <div className="viewer-title" data-tauri-drag-region>
           <b>{date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</b>
           <span>
             {(p.index + 1).toLocaleString()} of {p.cards.length.toLocaleString()}
           </span>
         </div>
-        <div className="viewer-actions">
-          <button className="tb-btn" onClick={() => p.onFavorite(card)} aria-pressed={card.favorite} title={card.favorite ? 'Remove from Favorites (F)' : 'Add to Favorites (F)'} aria-label="Favorite">
+        <div className="viewer-actions glass group">
+          <button
+            onClick={(e) => {
+              if (!card.favorite) pop(e.currentTarget)
+              p.onFavorite(card)
+            }}
+            aria-pressed={card.favorite} title={card.favorite ? 'Remove from Favorites (F)' : 'Add to Favorites (F)'} aria-label="Favorite">
             <Icon name="heart" filled={card.favorite} className={card.favorite ? 'heart on' : 'heart'} />
           </button>
-          <button className="tb-btn" onClick={() => p.onCopyText([card.id])} disabled={detail ? !detail.text.trim() : false} title={`Copy text (${mod}C)`} aria-label="Copy text">
+          <button onClick={() => p.onCopyText([card.id])} disabled={detail ? !detail.text.trim() : false} title={`Copy text (${mod}C)`} aria-label="Copy text">
             <Icon name="copy" />
           </button>
-          <button className="tb-btn" onClick={() => p.onInfo(!p.infoOpen)} aria-pressed={p.infoOpen} title={`Details (${mod}I)`} aria-label="Details">
+          <button onClick={() => p.onInfo(!p.infoOpen)} aria-pressed={p.infoOpen} title={`Details (${mod}I)`} aria-label="Details">
             <Icon name="info" />
           </button>
-          <button className="tb-btn" onClick={more} aria-label="More" title="More">
+          <button onClick={more} aria-label="More" title="More">
             <Icon name="more" />
           </button>
         </div>
@@ -313,8 +373,9 @@ export function Viewer(p: Props) {
 
       <div className={zoomed ? 'viewer-stage zoomed' : 'viewer-stage'} ref={stage}>
         <img
+          key={card.id}
           ref={img}
-          className="viewer-img"
+          className={turn ? `viewer-img turn-${turn}` : 'viewer-img'}
           src={api.src(fullId === card.id ? card.path : card.thumb)}
           alt=""
           draggable={false}
@@ -329,7 +390,7 @@ export function Viewer(p: Props) {
             width: target.width,
             height: target.height,
             ...(phase === 'open' && {
-              transform: zoomed ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : 'none',
+              transform: zoom.s !== 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : 'none',
               transition:
                 [smooth && ZOOM_T, !zoomed && 'left var(--t-zoom) var(--ease-zoom), top var(--t-zoom) var(--ease-zoom), width var(--t-zoom) var(--ease-zoom), height var(--t-zoom) var(--ease-zoom)']
                   .filter(Boolean)
@@ -339,17 +400,17 @@ export function Viewer(p: Props) {
         />
         {fullId !== card.id && <img hidden src={api.src(card.path)} alt="" onLoad={() => setFullId(card.id)} />}
         {p.index > 0 && !zoomed && (
-          <button className="viewer-nav prev" onClick={() => p.onIndex(p.index - 1)} aria-label="Previous" title="Previous (←)">
+          <button className="viewer-nav glass circle prev" onClick={() => p.onIndex(p.index - 1)} aria-label="Previous" title="Previous (←)">
             <Icon name="left" />
           </button>
         )}
         {p.index < p.cards.length - 1 && !zoomed && (
-          <button className="viewer-nav next" onClick={() => p.onIndex(p.index + 1)} aria-label="Next" title="Next (→)">
+          <button className="viewer-nav glass circle next" onClick={() => p.onIndex(p.index + 1)} aria-label="Next" title="Next (→)">
             <Icon name="right" />
           </button>
         )}
         {zoomed && (
-          <button className="viewer-zoom-badge" onClick={() => zoomAt(1, ...center(), true)} title="Fit to window (0)">
+          <button className="viewer-zoom-badge glass" onClick={() => zoomAt(1, ...center(), true)} title="Fit to window (0)">
             {Math.round(zoom.s * 100)}%
           </button>
         )}

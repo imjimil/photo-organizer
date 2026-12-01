@@ -67,13 +67,25 @@ mark {
 }
 
 .app {
+  position: relative;
   display: grid;
-  grid-template-columns: var(--sidebar) 1fr;
+  grid-template-columns: var(--sidebar-w, 236px) minmax(0, 1fr);
   /* One row pinned to the window. An `auto` row grows to its content in Chromium (WebView2), which
      stretched the content and sidebar to the full grid height: nothing scrolled and the sidebar's
      progress bar was pushed off-screen. */
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
+  transition: grid-template-columns var(--t-smooth) var(--spring-smooth);
+}
+
+.app.side-closed {
+  grid-template-columns: 0px minmax(0, 1fr);
+}
+
+.app.resizing,
+.app.resizing * {
+  transition: none !important;
+  cursor: col-resize !important;
 }
 
 /* ---------------- sidebar ---------------- */
@@ -81,9 +93,20 @@ mark {
 .sidebar {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   padding: 14px 10px 10px;
   overflow: hidden;
+}
+
+/* Contents keep their width while the column animates shut, then fade, instead of squashing. */
+.sidebar > * {
+  min-width: calc(var(--sidebar-w, 236px) - 20px);
+  transition: opacity 180ms linear;
+}
+
+.side-closed .sidebar > * {
+  opacity: 0;
 }
 
 .mac .sidebar {
@@ -98,24 +121,24 @@ mark {
 }
 
 .side-section {
-  margin-bottom: 14px;
+  margin-bottom: 18px;
 }
 
 .side-title {
   display: flex;
   align-items: center;
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 .side-title button {
   margin-left: auto;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   display: grid;
   place-items: center;
   color: var(--label-2);
@@ -135,16 +158,21 @@ mark {
 .side-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 9px;
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
   text-align: left;
+  font-size: 13.5px;
   color: var(--label);
+  transition: background var(--t-fast);
 }
 
 .side-row .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.55;
   color: var(--accent);
 }
 
@@ -153,6 +181,11 @@ mark {
 }
 
 .side-row[aria-current='true'] {
+  background: var(--fill-2);
+  font-weight: 500;
+}
+
+.side-row:active {
   background: var(--fill-2);
 }
 
@@ -167,6 +200,7 @@ mark {
 .side-row .count {
   color: var(--label-2);
   font-size: 12px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -178,10 +212,10 @@ mark {
 .side-row input {
   flex: 1;
   min-width: 0;
-  height: 22px;
-  padding: 0 4px;
+  height: 24px;
+  padding: 0 5px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   outline: 2px solid var(--accent);
   background: var(--control);
   user-select: text;
@@ -189,14 +223,74 @@ mark {
 }
 
 .side-empty {
-  padding: 2px 8px 0 31px;
+  padding: 2px 10px 0 37px;
   color: var(--label-3);
   font-size: 12px;
 }
 
+/* The edge between sidebar and content: drag to resize, double-click to reset. */
+.side-handle {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--sidebar-w, 236px) - 4px);
+  width: 8px;
+  cursor: col-resize;
+  transition: left var(--t-smooth) var(--spring-smooth);
+}
+
+.side-closed .side-handle {
+  left: -4px;
+}
+
+/* One toggle that glides between the sidebar's top edge and the toolbar, like Photos. */
+.side-toggle {
+  position: absolute;
+  z-index: 7;
+  top: 10px;
+  left: calc(var(--sidebar-w, 236px) - 48px);
+  width: 34px;
+  height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--label-2);
+  transition:
+    left var(--t-smooth) var(--spring-smooth),
+    background var(--t-fast),
+    color var(--t-fast),
+    transform var(--t-snappy) var(--spring-snappy);
+}
+
+.side-toggle .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.side-toggle:hover {
+  background: var(--fill);
+  color: var(--label);
+}
+
+.side-toggle:active {
+  transform: scale(0.9);
+}
+
+.side-closed .side-toggle {
+  left: 14px;
+}
+
+.mac .side-closed .side-toggle {
+  left: 82px; /* clear of the traffic lights */
+}
+
 .status {
-  padding: 10px 8px 4px;
-  font-size: 11px;
+  margin: 6px 0 0;
+  padding: 10px 12px 11px;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 12px;
   color: var(--label-2);
   font-variant-numeric: tabular-nums;
 }
@@ -214,8 +308,8 @@ mark {
 }
 
 .status-bar {
-  height: 3px;
-  margin-top: 6px;
+  height: 4px;
+  margin-top: 8px;
   border-radius: 2px;
   background: var(--fill-2);
   overflow: hidden;
@@ -244,46 +338,182 @@ mark {
   border-left: 0.5px solid var(--sep);
 }
 
+.side-closed .content {
+  border-left-color: transparent;
+}
+
+/* The toolbar floats over the grid. Once content passes beneath it, a soft blurred fade (the scroll
+   edge) keeps the controls readable without a hard divider. */
+.topbar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+}
+
+.topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -22px;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--window) 88%, transparent) 0%, color-mix(in srgb, var(--window) 70%, transparent) 62%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.5);
+  backdrop-filter: blur(12px) saturate(1.5);
+  -webkit-mask-image: linear-gradient(to bottom, black 58%, transparent);
+  mask-image: linear-gradient(to bottom, black 58%, transparent);
+  opacity: 0;
+  transition: opacity 220ms linear;
+  pointer-events: none;
+}
+
+.topbar.scrolled::before {
+  opacity: 1;
+}
+
 .toolbar {
   position: relative;
-  z-index: 3;
   display: flex;
   align-items: center;
   gap: 10px;
   height: var(--toolbar);
-  padding: 0 14px 0 20px;
-  flex: none;
+  padding: 0 12px 0 22px;
+  transition: padding-left var(--t-smooth) var(--spring-smooth);
 }
 
-.toolbar.scrolled {
-  box-shadow: 0 0.5px 0 var(--sep);
+.side-closed .toolbar {
+  padding-left: 60px;
+}
+
+.mac .side-closed .toolbar {
+  padding-left: 128px;
 }
 
 .tb-title {
   min-width: 0;
   flex: 0 1 auto;
   margin-right: auto;
-  line-height: 1.15;
+  line-height: 1.2;
   pointer-events: none;
+  animation: title-in var(--t-snappy) var(--spring-snappy);
 }
 
 .tb-title h1 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.012em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .tb-title p {
-  margin: 0;
-  font-size: 11px;
+  margin: 1px 0 0;
+  font-size: 12px;
   color: var(--label-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+@keyframes title-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+.tb-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  animation: controls-in var(--t-snappy) var(--spring-snappy);
+}
+
+@keyframes controls-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* ---------------- glass ---------------- */
+/* Translucent capsules lit from above: a highlight on the top edge, a hairline around, a soft lift. */
+
+.glass {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  color: var(--label);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.9);
+  backdrop-filter: blur(20px) saturate(1.9);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-hi),
+    0 0 0 0.5px var(--glass-edge),
+    var(--glass-shadow);
+}
+
+.glass .icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
+}
+
+.glass.group {
+  height: 36px;
+  padding: 2px;
+  gap: 1px;
+}
+
+.glass.group > button,
+.glass.circle {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition:
+    background var(--t-fast),
+    transform var(--t-snappy) var(--spring-snappy),
+    opacity var(--t-fast);
+}
+
+.glass.circle {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  flex: none;
+}
+
+.glass.group > button:hover,
+.glass.circle:hover {
+  background: var(--glass-press);
+}
+
+.glass.group > button:active,
+.glass.circle:active {
+  transform: scale(0.9);
+}
+
+.glass.group > button:disabled {
+  opacity: 0.32;
+  pointer-events: none;
+}
+
+.glass.group.labeled > button {
+  padding: 0 12px 0 10px;
+  font-weight: 500;
+}
+
+.glass .icon.heart.on,
+.tb-btn .icon.heart.on {
+  color: #ff375f;
+}
+
+/* Plain toolbar buttons (sheets, menus). */
 .tb-group {
   display: flex;
   align-items: center;
@@ -314,32 +544,9 @@ mark {
   color: var(--label);
 }
 
-.tb-btn.text {
-  color: var(--label);
-}
-
 .tb-btn:disabled {
   opacity: 0.4;
   pointer-events: none;
-}
-
-.tb-btn .icon.heart.on {
-  color: #ff375f;
-}
-
-.tb-selection {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-  animation: fade-in var(--t) var(--ease);
-}
-
-.tb-selection strong {
-  font-size: 15px;
-  font-weight: 600;
-  margin-right: auto;
 }
 
 @keyframes fade-in {
@@ -348,65 +555,49 @@ mark {
   }
 }
 
-/* zoom slider */
-.zoom {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--label-2);
-}
-
-.zoom input {
-  width: 84px;
-  height: 18px;
-  margin: 0;
-  -webkit-appearance: none;
-  appearance: none;
-  background: none;
-}
-
-.zoom input::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--fill-2);
-}
-
-.zoom input::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
-  border-radius: 50%;
-  background: var(--control);
-  box-shadow: 0 0.5px 2px rgb(0 0 0 / 0.35), 0 0 0 0.5px rgb(0 0 0 / 0.15);
-}
-
-/* search field */
+/* search field: a glass capsule that widens while you type */
 .search {
   position: relative;
-  width: 280px;
-  transition: width 260ms var(--ease);
+  width: 236px;
+  transition: width var(--t-smooth) var(--spring-smooth);
 }
 
-.search.focused {
-  width: min(440px, 42vw);
+.search.focused,
+.search.filled {
+  width: min(400px, 34vw);
 }
 
 .search-box {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 8px;
-  background: var(--field);
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
   color: var(--label-2);
-  transition: box-shadow var(--t-fast);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.9);
+  backdrop-filter: blur(20px) saturate(1.9);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-hi),
+    0 0 0 0.5px var(--glass-edge),
+    var(--glass-shadow);
+  transition:
+    box-shadow var(--t-fast),
+    background var(--t-fast);
+}
+
+.search-box > .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .search.focused .search-box {
-  box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 45%, transparent);
-  background: var(--control);
+  background: var(--glass-strong);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-hi),
+    0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent),
+    var(--glass-shadow);
 }
 
 .search-box input {
@@ -417,17 +608,18 @@ mark {
   outline: 0;
   background: none;
   color: var(--label);
+  font-size: 13.5px;
   user-select: text;
   -webkit-user-select: text;
 }
 
 .search-box input::placeholder {
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 .search-box .spinner {
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   border: 1.5px solid var(--fill-2);
   border-top-color: var(--label-2);
@@ -435,13 +627,14 @@ mark {
 }
 
 .search-box .clear {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: var(--label-3);
   color: var(--window);
+  animation: pop-in var(--t-snappy) var(--spring-snappy);
 }
 
 .search-box .clear .icon {
@@ -469,7 +662,7 @@ mark {
   backdrop-filter: blur(30px) saturate(1.8);
   box-shadow: var(--shadow-pop);
   transform-origin: top center;
-  animation: pop-in var(--t) var(--ease);
+  animation: pop-in var(--t-snappy) var(--spring-snappy);
 }
 
 @keyframes pop-in {
@@ -526,27 +719,48 @@ mark {
   color: rgb(255 255 255 / 0.8);
 }
 
-/* filter row under toolbar during search */
+/* filter row under the toolbar during search */
 .filters {
+  position: relative;
   display: flex;
   gap: 6px;
-  padding: 0 20px 10px;
-  flex: none;
+  padding: 0 22px 10px;
   overflow-x: auto;
+  animation: title-in var(--t-snappy) var(--spring-snappy);
+}
+
+.side-closed .filters {
+  padding-left: 60px;
+}
+
+.mac .side-closed .filters {
+  padding-left: 128px;
 }
 
 .chip {
-  height: 26px;
-  padding: 0 11px;
-  border-radius: 13px;
-  background: var(--fill);
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
   color: var(--label);
   white-space: nowrap;
-  transition: background var(--t-fast), color var(--t-fast);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(20px) saturate(1.9);
+  backdrop-filter: blur(20px) saturate(1.9);
+  box-shadow:
+    inset 0 0.5px 0 var(--glass-hi),
+    0 0 0 0.5px var(--glass-edge);
+  transition:
+    background var(--t-fast),
+    color var(--t-fast),
+    transform var(--t-snappy) var(--spring-snappy);
 }
 
 .chip:hover {
-  background: var(--fill-2);
+  background: var(--glass-strong);
+}
+
+.chip:active {
+  transform: scale(0.94);
 }
 
 .chip[aria-pressed='true'] {
@@ -647,10 +861,10 @@ mark {
   border-radius: 4px;
   background: var(--tile-bg);
   transition:
-    top 260ms var(--ease),
-    left 260ms var(--ease),
-    width 260ms var(--ease),
-    height 260ms var(--ease);
+    top var(--t-smooth) var(--spring-smooth),
+    left var(--t-smooth) var(--spring-smooth),
+    width var(--t-smooth) var(--spring-smooth),
+    height var(--t-smooth) var(--spring-smooth);
 }
 
 .grid.no-anim .tile {
@@ -873,7 +1087,7 @@ mark {
   -webkit-backdrop-filter: blur(30px) saturate(1.8);
   backdrop-filter: blur(30px) saturate(1.8);
   box-shadow: var(--shadow-pop);
-  animation: pop-in var(--t-fast) var(--ease);
+  animation: pop-in var(--t-snappy) var(--spring-snappy);
 }
 
 .menu .pop-item {
@@ -953,13 +1167,13 @@ mark {
   border-radius: 12px;
   background: var(--window);
   box-shadow: var(--shadow-pop), 0 30px 80px rgb(0 0 0 / 0.25);
-  animation: sheet-in 260ms var(--ease);
+  animation: sheet-in var(--t-snappy) var(--spring-snappy);
 }
 
 @keyframes sheet-in {
   from {
     opacity: 0;
-    transform: translateY(-10px) scale(0.99);
+    transform: scale(0.96);
   }
 }
 
@@ -1475,7 +1689,7 @@ button.stat {
   border-radius: 12px;
   background: var(--window);
   box-shadow: var(--shadow-pop), 0 30px 80px rgb(0 0 0 / 0.25);
-  animation: sheet-in 260ms var(--ease);
+  animation: sheet-in var(--t-snappy) var(--spring-snappy);
 }
 
 .prefs-nav {
@@ -1778,4 +1992,30 @@ button.stat {
   .speeds {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------------- motion details ---------------- */
+
+/* The spring pop on a control the user just toggled (lib/pop.ts). */
+.pop .icon {
+  animation: pop-icon var(--t-bouncy) var(--spring-bouncy);
+}
+
+@keyframes pop-icon {
+  from {
+    transform: scale(0.5);
+  }
+}
+
+/* Buttons give a little under the pointer. */
+.btn,
+.chip,
+.pill,
+.side-row {
+  transition-property: background, color, box-shadow, transform, filter;
+}
+
+.btn:active {
+  transform: scale(0.96);
+  transition: transform var(--t-snappy) var(--spring-snappy);
 }

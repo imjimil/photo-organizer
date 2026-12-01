@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Icon } from './components/Icon'
@@ -14,7 +14,7 @@ import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import type { MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
-import { byDateDesc } from './lib/dates'
+import { byDateDesc, dateOf } from './lib/dates'
 import { remember } from './lib/recent'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
@@ -37,6 +37,14 @@ const KEY_COMMANDS: Record<string, MenuId> = {
   '4': 'view-duplicates',
   '/': 'shortcuts',
 }
+/** Sidebar width bounds; dragging below SIDEBAR_SNAP collapses it (Finder, Photos). */
+const SIDEBAR_MIN = 190
+const SIDEBAR_MAX = 340
+const SIDEBAR_DEFAULT = 236
+const SIDEBAR_SNAP = 150
+const clampSide = (w: number) => Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(w)))
+const dayRange = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+
 const IDLE: IndexStatus = { running: false, phase: 'idle', done: 0, total: 0, error: null, paused: null }
 type Filter = 'all' | 'words' | 'visual'
 
@@ -86,6 +94,13 @@ export default function App() {
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
+  const [side, setSide] = useState(() => ({ open: stored('opal.sidebar.open', true), width: clampSide(stored('opal.sidebar.width', SIDEBAR_DEFAULT)) }))
+  const [resizing, setResizing] = useState(false)
+  const [sliding, setSliding] = useState(false)
+  /** Indices of the first and last quotes on screen, for the "dates in view" subtitle. */
+  const [inView, setInView] = useState<[number, number] | null>(null)
+  const topbar = useRef<HTMLDivElement>(null)
+  const [topH, setTopH] = useState(52)
   const [shortcuts, setShortcuts] = useState(false)
   const [attention, setAttention] = useState<Failure[] | null | false>(false)
   const [prefs, setPrefs] = useState<Settings | null>(null)
@@ -111,6 +126,57 @@ export default function App() {
     () => (similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards),
     [similarTo, searching, result, grouped, cards],
   )
+
+  const toggleSidebar = useCallback(() => {
+    setSide((s) => {
+      store('opal.sidebar.open', !s.open)
+      return { ...s, open: !s.open }
+    })
+    // The grid holds its layout while the sidebar slides, then re-flows once with its tiles animating.
+    setSliding(true)
+    const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t-smooth')) || 580
+    window.setTimeout(() => {
+      setSliding(false)
+      setAnimate(true)
+      window.setTimeout(() => setAnimate(false), ms + 50)
+    }, ms)
+  }, [])
+
+  /** Drag the sidebar's edge to resize it; drag far enough left and it tucks away. Double-click resets. */
+  const resizeSidebar = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    const x0 = e.clientX
+    const w0 = side.open ? side.width : 0
+    setResizing(true)
+    let last = side
+    const move = (ev: PointerEvent) => {
+      const w = w0 + ev.clientX - x0
+      last = w < SIDEBAR_SNAP ? { ...side, open: false } : { open: true, width: clampSide(w) }
+      setSide(last)
+    }
+    const up = () => {
+      setResizing(false)
+      store('opal.sidebar.open', last.open)
+      store('opal.sidebar.width', last.width)
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+
+  // The toolbar floats over the grid; the grid starts below it and scrolls underneath.
+  useLayoutEffect(() => {
+    const el = topbar.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setTopH(el.offsetHeight))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const toast = useCallback((msg: string) => {
     setToastMsg(msg)
@@ -271,7 +337,7 @@ export default function App() {
     setAnimate(true)
     setZoomState(next)
     store('opal.zoom', next)
-    window.setTimeout(() => setAnimate(false), 300)
+    window.setTimeout(() => setAnimate(false), 650) // outlast the tiles' spring (--t-smooth)
   }, [])
 
   const goTo = (v: View) => {
@@ -496,6 +562,9 @@ export default function App() {
       case 'shortcuts':
         setShortcuts(true)
         break
+      case 'sidebar':
+        toggleSidebar()
+        break
     }
   }
   const commandRef = useRef(command)
@@ -512,6 +581,7 @@ export default function App() {
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
       if (id) command(id)
       else if (cmd && e.key === 'k') command('find')
+      else if (e.metaKey && e.ctrlKey && e.key.toLowerCase() === 's') command('sidebar')
       else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
       else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
       else if (e.key === 'Escape' && similarTo && !typing) setSimilarTo(null)
@@ -543,6 +613,7 @@ export default function App() {
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'quote' : 'quotes'}`
   const title = similarTo ? 'Similar' : searching ? 'Results' : viewName
+  const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
     ? `${count(similarTo.cards.length)} alike in look or meaning`
     : searching
@@ -555,15 +626,21 @@ export default function App() {
         : dupes === null
           ? 'Checking…'
           : ''
-      : view.kind === 'all' && overview
-      ? count(overview.images)
-      : count(cards.length, more)
+      : shownRange
+        ? dayRange.formatRange(shownRange[0] < shownRange[1] ? shownRange[0] : shownRange[1], shownRange[0] < shownRange[1] ? shownRange[1] : shownRange[0])
+        : view.kind === 'all' && overview
+          ? count(overview.images)
+          : count(cards.length, more)
   const noSources = sources !== null && sources.length === 0
   const sel = [...selection]
   const allSelFav = sel.length > 0 && sel.every((id) => shown.find((c) => c.id === id)?.favorite)
 
   return (
-    <div className="app" onContextMenu={(e) => e.preventDefault()}>
+    <div
+      className={['app', !side.open && 'side-closed', resizing && 'resizing'].filter(Boolean).join(' ')}
+      style={{ '--sidebar-w': `${side.width}px` } as CSSProperties}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <Sidebar
         view={view}
         searching={searching}
@@ -600,12 +677,27 @@ export default function App() {
         onPause={() => void api.cancelIndex()}
         onResume={() => void api.startIndex()}
       />
+      <div
+        className="side-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        onPointerDown={resizeSidebar}
+        onDoubleClick={() => {
+          setSide({ open: true, width: SIDEBAR_DEFAULT })
+          store('opal.sidebar.width', SIDEBAR_DEFAULT)
+          store('opal.sidebar.open', true)
+        }}
+      />
+      <button className="side-toggle" onClick={toggleSidebar} aria-label={side.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={side.open} title={`${side.open ? 'Hide' : 'Show'} sidebar (⌃⌘S)`}>
+        <Icon name="sidebar" />
+      </button>
 
       <main className="content">
+        <div ref={topbar} className={scrolled ? 'topbar scrolled' : 'topbar'}>
         <Toolbar
           title={title}
           subtitle={subtitle}
-          scrolled={scrolled}
           query={query}
           busy={busy}
           searchRef={searchRef}
@@ -643,13 +735,12 @@ export default function App() {
           onClearSelection={() => setSelection(new Set())}
           onSettings={() => setSettings(true)}
           selectionActions={
-            <div className="tb-group">
-              <button className="tb-btn text" onClick={() => void setFavorite(sel, !allSelFav)}>
+            <div className="glass group labeled">
+              <button onClick={() => void setFavorite(sel, !allSelFav)}>
                 <Icon name="heart" filled={allSelFav} />
                 {allSelFav ? 'Unfavorite' : 'Favorite'}
               </button>
               <button
-                className="tb-btn text"
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect()
                   setMenu({ x: r.left, y: r.bottom + 6, entries: albumEntries(sel) })
@@ -659,12 +750,12 @@ export default function App() {
                 Add to Album
               </button>
               {view.kind === 'album' && !searching && (
-                <button className="tb-btn text" onClick={() => void removeFromAlbum(sel)}>
+                <button onClick={() => void removeFromAlbum(sel)}>
                   <Icon name="minus" />
                   Remove
                 </button>
               )}
-              <button className="tb-btn text" onClick={() => void doCopyText(sel)}>
+              <button onClick={() => void doCopyText(sel)}>
                 <Icon name="copy" />
                 Copy Text
               </button>
@@ -688,7 +779,9 @@ export default function App() {
           </div>
         )}
 
-        <div ref={scroller} className="scroller" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
+        </div>
+
+        <div ref={scroller} className="scroller" style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
           {models && !models.ready ? (
             <Setup
               missingBytes={models.missingBytes}
@@ -756,6 +849,7 @@ export default function App() {
               rowHeight={ZOOM_ROWS[zoom]}
               features={features && zoom > 0 && !searching && !similarTo}
               animate={animate}
+              frozen={sliding}
               selection={selection}
               hiddenId={viewer ? (shown[viewer.index]?.id ?? null) : null}
               showWhy={searching}
@@ -777,6 +871,7 @@ export default function App() {
               onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
               onSelect={setSelection}
               onContext={tileMenu}
+              onInView={setInView}
               onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length, sort) : undefined}
             />
           )}

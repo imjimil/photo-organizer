@@ -17,23 +17,44 @@
   --mark: rgb(255 214 10 / 0.45);
   --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.16), 0 0 0 0.5px rgb(0 0 0 / 0.14);
 
-  --viewer: #0b0b0c;
-  --viewer-panel: #161618;
-  --viewer-label: rgb(255 255 255 / 0.92);
-  --viewer-label-2: rgb(235 235 245 / 0.55);
-  --viewer-fill: rgb(255 255 255 / 0.08);
+  /* Viewer follows the appearance, like Photos. */
+  --viewer: #fbfbfd;
+  --viewer-panel: #f2f2f5;
+  --viewer-label: rgb(0 0 0 / 0.88);
+  --viewer-label-2: rgb(60 60 67 / 0.62);
+  --viewer-fill: rgb(0 0 0 / 0.05);
+  --viewer-sep: rgb(0 0 0 / 0.08);
+  --viewer-words: rgb(0 0 0 / 0.84);
+  --viewer-photo-shadow: 0 10px 40px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.06);
+
+  /* Glass controls: translucent, lit from above, floating a little above the content. */
+  --glass: rgb(255 255 255 / 0.64);
+  --glass-strong: rgb(255 255 255 / 0.8);
+  --glass-hi: rgb(255 255 255 / 0.95);
+  --glass-edge: rgb(0 0 0 / 0.07);
+  --glass-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 20px rgb(0 0 0 / 0.08);
+  --glass-press: rgb(0 0 0 / 0.06);
 
   --ui: system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   --words: ui-serif, 'New York', 'Iowan Old Style', 'Sitka Text', Georgia, serif;
 
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ease-zoom: cubic-bezier(0.32, 0.72, 0, 1);
   --t-fast: 120ms;
   --t: 160ms;
-  --t-zoom: 380ms;
+
+  /* Springs (Apple's duration + bounce model), sampled to linear(). Each runs for its own settle time. */
+  --spring-smooth: linear(0, 0.0248, 0.0848, 0.1639, 0.251, 0.3392, 0.424, 0.5028, 0.5742, 0.6379, 0.6938, 0.7424, 0.7842, 0.8199, 0.8502, 0.8758, 0.8973, 0.9153, 0.9303, 0.9428, 0.9531, 0.9616, 0.9686, 0.9744, 0.9791, 0.983, 0.9862, 0.9888, 0.9909, 0.9926, 0.994, 0.9952, 0.9961, 0.9969, 0.9975, 0.998, 1);
+  --t-smooth: 580ms;
+  --spring-snappy: linear(0, 0.0242, 0.085, 0.168, 0.2623, 0.36, 0.4556, 0.5455, 0.6273, 0.6999, 0.763, 0.8167, 0.8616, 0.8984, 0.9281, 0.9516, 0.9698, 0.9835, 0.9937, 1.0008, 1.0057, 1.0087, 1.0104, 1.011, 1.011, 1.0105, 1.0096, 1.0086, 1.0075, 1.0065, 1.0054, 1.0045, 1.0036, 1.0029, 1.0023, 1.0017, 1);
+  --t-snappy: 430ms;
+  --spring-bouncy: linear(0, 0.0303, 0.1066, 0.2105, 0.3275, 0.447, 0.5614, 0.6657, 0.7571, 0.8343, 0.8972, 0.9467, 0.9841, 1.0109, 1.0288, 1.0396, 1.0449, 1.0459, 1.044, 1.0402, 1.0353, 1.0298, 1.0244, 1.0192, 1.0145, 1.0104, 1.007, 1.0042, 1.0021, 1.0005, 0.9993, 0.9986, 0.9981, 0.9979, 0.9979, 0.998, 1);
+  --t-bouncy: 600ms;
+  /* The photo zoom: smooth spring, no overshoot (Photos). */
+  --ease-zoom: var(--spring-smooth);
+  --t-zoom: 580ms;
 
   --toolbar: 52px;
-  --sidebar: 220px;
+  --sidebar: 236px;
   color-scheme: light;
 }
 
@@ -59,6 +80,20 @@
     --tile-edge: rgb(255 255 255 / 0.06);
     --menu: rgb(40 40 42 / 0.86);
     --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.45), 0 0 0 0.5px rgb(255 255 255 / 0.14);
+    --viewer: #000000;
+    --viewer-panel: #1c1c1e;
+    --viewer-label: rgb(255 255 255 / 0.92);
+    --viewer-label-2: rgb(235 235 245 / 0.55);
+    --viewer-fill: rgb(255 255 255 / 0.08);
+    --viewer-sep: rgb(255 255 255 / 0.08);
+    --viewer-words: rgb(255 255 255 / 0.9);
+    --viewer-photo-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+    --glass: rgb(44 44 48 / 0.58);
+    --glass-strong: rgb(52 52 56 / 0.78);
+    --glass-hi: rgb(255 255 255 / 0.16);
+    --glass-edge: rgb(255 255 255 / 0.09);
+    --glass-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+    --glass-press: rgb(255 255 255 / 0.1);
     color-scheme: dark;
   }
 }
@@ -78,11 +113,30 @@
   --tile-edge: rgb(255 255 255 / 0.06);
   --menu: rgb(40 40 42 / 0.86);
   --shadow-pop: 0 10px 30px rgb(0 0 0 / 0.45), 0 0 0 0.5px rgb(255 255 255 / 0.14);
+  --viewer: #000000;
+  --viewer-panel: #1c1c1e;
+  --viewer-label: rgb(255 255 255 / 0.92);
+  --viewer-label-2: rgb(235 235 245 / 0.55);
+  --viewer-fill: rgb(255 255 255 / 0.08);
+  --viewer-sep: rgb(255 255 255 / 0.08);
+  --viewer-words: rgb(255 255 255 / 0.9);
+  --viewer-photo-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+  --glass: rgb(44 44 48 / 0.58);
+  --glass-strong: rgb(52 52 56 / 0.78);
+  --glass-hi: rgb(255 255 255 / 0.16);
+  --glass-edge: rgb(255 255 255 / 0.09);
+  --glass-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.35);
+  --glass-press: rgb(255 255 255 / 0.1);
   color-scheme: dark;
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --t-zoom: 140ms;
+    --ease-zoom: ease-out;
+    --spring-snappy: ease-out;
+    --spring-bouncy: ease-out;
+    --t-snappy: 120ms;
+    --t-bouncy: 120ms;
   }
 }
