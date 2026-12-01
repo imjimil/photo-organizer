@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, isMac, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Icon } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
 import { SettingsSheet, type SettingsPage, type Theme } from './components/SettingsSheet'
 import { Sidebar } from './components/Sidebar'
 import { Toolbar } from './components/Toolbar'
+import { TitleBar } from './components/TitleBar'
+import { WindowControls } from './components/WindowControls'
+import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
@@ -19,6 +22,7 @@ import { remember } from './lib/recent'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
 import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
+import { cssMs } from './lib/motion'
 
 const PAGE = 400
 
@@ -134,7 +138,7 @@ export default function App() {
     })
     // The grid holds its layout while the sidebar slides, then re-flows once with its tiles animating.
     setSliding(true)
-    const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t-smooth')) || 580
+    const ms = cssMs('--t-smooth', 580)
     window.setTimeout(() => {
       setSliding(false)
       setAnimate(true)
@@ -305,7 +309,20 @@ export default function App() {
     if (theme === 'system') document.documentElement.removeAttribute('data-theme')
     else document.documentElement.setAttribute('data-theme', theme)
     store('opal.theme', theme)
+    // The native material (Mica, the Mac sidebar) follows the app's choice, not just the system's.
+    api.window.setTheme(theme === 'system' ? null : theme).catch(() => {})
   }, [theme])
+
+  // Windows: the user's accent colour, and a painted background where Mica isn't available (Windows 10).
+  useEffect(() => {
+    if (isMac) return
+    api.windowLook().then((l) => {
+      const root = document.documentElement.style
+      if (l.accent) root.setProperty('--sys-accent', l.accent)
+      if (l.accentDark) root.setProperty('--sys-accent-dark', l.accentDark)
+      document.body.classList.toggle('no-mica', !l.mica)
+    }, () => document.body.classList.add('no-mica'))
+  }, [])
 
   // Drag a folder onto the window to add it.
   useEffect(
@@ -339,6 +356,12 @@ export default function App() {
     store('opal.zoom', next)
     window.setTimeout(() => setAnimate(false), 650) // outlast the tiles' spring (--t-smooth)
   }, [])
+
+  /** Typing a search leaves Similar. */
+  const onQuery = (q: string) => {
+    setSimilarTo(null)
+    setQuery(q)
+  }
 
   const goTo = (v: View) => {
     setSimilarTo(null)
@@ -581,7 +604,7 @@ export default function App() {
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
       if (id) command(id)
       else if (cmd && e.key === 'k') command('find')
-      else if (e.metaKey && e.ctrlKey && e.key.toLowerCase() === 's') command('sidebar')
+      else if (isMac ? e.metaKey && e.ctrlKey && e.key.toLowerCase() === 's' : e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'b') command('sidebar')
       else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
       else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
       else if (e.key === 'Escape' && similarTo && !typing) setSimilarTo(null)
@@ -637,11 +660,18 @@ export default function App() {
 
   return (
     <div
-      className={['app', !side.open && 'side-closed', resizing && 'resizing'].filter(Boolean).join(' ')}
+      className={['app', !side.open && 'side-closed', resizing && 'resizing', viewer && 'viewing'].filter(Boolean).join(' ')}
       style={{ '--sidebar-w': `${side.width}px` } as CSSProperties}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {!isMac && (
+        <TitleBar>
+          <SearchField ref={searchRef} value={query} busy={busy} onChange={onQuery} onCommit={remember} />
+        </TitleBar>
+      )}
       <Sidebar
+        compact={!isMac && !side.open}
+        onSettings={isMac ? undefined : () => setSettings(true)}
         view={view}
         searching={searching}
         overview={overview}
@@ -689,8 +719,14 @@ export default function App() {
           store('opal.sidebar.open', true)
         }}
       />
-      <button className="side-toggle" onClick={toggleSidebar} aria-label={side.open ? 'Hide sidebar' : 'Show sidebar'} aria-expanded={side.open} title={`${side.open ? 'Hide' : 'Show'} sidebar (⌃⌘S)`}>
-        <Icon name="sidebar" />
+      <button
+        className="side-toggle"
+        onClick={toggleSidebar}
+        aria-label={side.open ? 'Collapse navigation' : 'Expand navigation'}
+        aria-expanded={side.open}
+        title={isMac ? `${side.open ? 'Hide' : 'Show'} sidebar (⌃⌘S)` : `${side.open ? 'Collapse' : 'Expand'} navigation (Ctrl+B)`}
+      >
+        <Icon name={isMac ? 'sidebar' : 'menu'} />
       </button>
 
       <main className="content">
@@ -703,10 +739,7 @@ export default function App() {
           searchRef={searchRef}
           zoom={zoom}
           selected={selection.size}
-          onQuery={(q) => {
-            setSimilarTo(null)
-            setQuery(q)
-          }}
+          onQuery={onQuery}
           onBack={similarTo ? () => setSimilarTo(null) : undefined}
           onViewOptions={
             searching || similarTo || view.kind === 'duplicates'
@@ -730,7 +763,9 @@ export default function App() {
                   })
                 }
           }
-          onCommit={(q) => remember(q)}
+          onCommit={remember}
+          search={isMac}
+          settings={isMac}
           onZoom={setZoom}
           onClearSelection={() => setSelection(new Set())}
           onSettings={() => setSettings(true)}
@@ -972,6 +1007,8 @@ export default function App() {
       )}
 
       {menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
+
+      {!isMac && <WindowControls />}
 
       <div className={toastMsg ? 'toast show' : 'toast'} role="status">
         {toastMsg}

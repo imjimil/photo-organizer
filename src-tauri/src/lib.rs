@@ -1,6 +1,7 @@
 mod commands;
 mod engine;
 mod logging;
+mod look;
 #[cfg(target_os = "macos")]
 mod menu;
 
@@ -23,6 +24,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        // Windows draws its own title bar controls; this keeps Snap Layouts on our maximize button.
+        .plugin(tauri_plugin_snap_layout::init().button_id("win-max").build())
         .on_menu_event(|app, event| {
             let _ = app.emit("menu", event.id().0.clone());
         })
@@ -74,6 +77,7 @@ pub fn run() {
             commands::settings,
             commands::set_setting,
             commands::system_info,
+            look::window_look,
             commands::download_models,
             commands::cancel_download,
         ])

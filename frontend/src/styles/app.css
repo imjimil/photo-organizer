@@ -1389,7 +1389,7 @@ mark {
 
 .toast {
   position: fixed;
-  left: calc(50% + var(--sidebar) / 2);
+  left: calc(50% + var(--sidebar-w, 236px) / 2);
   bottom: 24px;
   z-index: 70;
   padding: 7px 14px;
@@ -1405,6 +1405,10 @@ mark {
     opacity var(--t) var(--ease),
     transform var(--t) var(--ease);
   pointer-events: none;
+}
+
+.side-closed .toast {
+  left: 50%;
 }
 
 .toast.show {

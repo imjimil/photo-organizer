@@ -1,6 +1,8 @@
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
+// Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
 import type { Album, Api, Card, DownloadEvent, IndexStatus, Settings } from '../api'
+import { isMac } from '../lib/platform'
 
 type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
@@ -68,6 +70,17 @@ export const mock: Api = {
   async setSetting(key, value) {
     settings[key] = value
   },
+  async windowLook() {
+    return { mica: true, accent: '#005fb8', accentDark: '#60cdff' }
+  },
+  window: {
+    minimize: async () => {},
+    toggleMaximize: async () => {},
+    close: async () => {},
+    isMaximized: async () => false,
+    onResized: () => () => {},
+    setTheme: async () => {},
+  },
   async systemInfo() {
     await wait(60)
     return {
@@ -77,8 +90,8 @@ export const mock: Api = {
         { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 4_579_703_184, ready: true },
       ],
       modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',
-      ocr: navigator.userAgent.includes('Mac') ? 'Apple Vision' : 'Windows OCR',
-      accelerator: navigator.userAgent.includes('Mac') ? 'Core ML' : 'DirectML',
+      ocr: isMac ? 'Apple Vision' : 'Windows OCR',
+      accelerator: isMac ? 'Core ML' : 'DirectML',
       cores: 10,
       memoryBytes: 16 * 2 ** 30,
     }

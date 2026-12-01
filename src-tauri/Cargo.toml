@@ -24,10 +24,16 @@ tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tauri-plugin-window-state = "2.5.0"
 tauri-plugin-single-instance = "2.5.5"
+# Native Windows 11 Snap Layouts on our own maximize button (frameless window). Audited 1.0.9; no-op elsewhere.
+tauri-plugin-snap-layout = "=1.0.9"
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["UI_ViewManagement"] }
+windows-version = "0.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"

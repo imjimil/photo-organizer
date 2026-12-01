@@ -6,6 +6,7 @@ import { highlight } from '../lib/text'
 import { pop } from '../lib/pop'
 import { Icon } from './Icon'
 import type { MenuEntry } from './Menu'
+import { cssMs } from '../lib/motion'
 
 interface Props {
   cards: Card[]
@@ -114,7 +115,7 @@ export function Viewer(p: Props) {
       el.style.transform = 'none'
       setOpen(true)
     })
-    const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t-zoom')) || 380
+    const ms = cssMs('--t-zoom', 580)
     const done = window.setTimeout(() => setPhase('open'), ms + 20)
     return () => {
       cancelAnimationFrame(raf)
@@ -163,7 +164,7 @@ export function Viewer(p: Props) {
     if (phase === 'closing') return
     setOpen(false)
     setPhase('closing')
-    const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--t-zoom')) || 380
+    const ms = cssMs('--t-zoom', 580)
     setTimeout(onClosed, ms)
   }, [phase, onClosed])
 

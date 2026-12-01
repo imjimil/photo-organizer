@@ -1,3 +1,4 @@
+import { isMac } from '../api'
 import { keyLabel, SHORTCUTS } from '../lib/shortcuts'
 import { Sheet } from './Sheet'
 
@@ -14,7 +15,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
               <div key={s.keys}>
                 <dt>{s.label}</dt>
                 <dd>
-                  <kbd>{keyLabel(s.keys)}</kbd>
+                  <kbd>{isMac && s.macKeys ? s.macKeys : keyLabel(s.keys)}</kbd>
                 </dd>
               </div>
             ))}

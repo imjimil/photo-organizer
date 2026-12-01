@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { isMac } from './lib/platform'
 
 export type Matched = 'words' | 'meaning' | 'look'
 
@@ -136,6 +137,26 @@ export interface SystemInfo {
   memoryBytes: number
 }
 
+export interface WindowLook {
+  /** Windows 11 draws Mica behind the window; otherwise the page paints its own background. */
+  mica: boolean
+  /** The user's accent colour (Windows), for light and dark surfaces. */
+  accent: string | null
+  accentDark: string | null
+}
+
+/** The native window, for our own title bar controls on Windows. */
+export interface NativeWindow {
+  minimize(): Promise<void>
+  toggleMaximize(): Promise<void>
+  close(): Promise<void>
+  isMaximized(): Promise<boolean>
+  /** Calls back on every resize (maximize, restore, snap); returns an unsubscribe function. */
+  onResized(cb: () => void): () => void
+  /** Native material (Mica, sidebar) follows the app's theme; null follows the system. */
+  setTheme(theme: 'light' | 'dark' | null): Promise<void>
+}
+
 export interface Api {
   page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
   search(query: string, limit: number): Promise<SearchResult>
@@ -148,6 +169,8 @@ export interface Api {
   settings(): Promise<Settings>
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
   systemInfo(): Promise<SystemInfo>
+  windowLook(): Promise<WindowLook>
+  window: NativeWindow
   trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
   albums(): Promise<Album[]>
@@ -187,6 +210,18 @@ const tauri: Api = {
   settings: () => invoke('settings'),
   setSetting: (key, value) => invoke('set_setting', { key, value: String(value) }),
   systemInfo: () => invoke('system_info'),
+  windowLook: () => invoke('window_look'),
+  window: {
+    minimize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().minimize(),
+    toggleMaximize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().toggleMaximize(),
+    close: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
+    isMaximized: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().isMaximized(),
+    onResized(cb) {
+      const off = import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onResized(() => cb()))
+      return () => void off.then((f) => f())
+    },
+    setTheme: async (theme) => (await import('@tauri-apps/api/window')).getCurrentWindow().setTheme(theme),
+  },
   trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
   albums: () => invoke('albums'),
@@ -241,6 +276,6 @@ const inTauri = '__TAURI_INTERNALS__' in window
 /** Outside Tauri (browser design review) a dev-only mock stands in. */
 export const api: Api = inTauri || !import.meta.env.DEV ? tauri : (await import('./dev/mock')).mock
 
-export const isMac = navigator.userAgent.includes('Mac')
+export { isMac }
 export const revealLabel = isMac ? 'Show in Finder' : 'Show in Explorer'
 export const mod = isMac ? '⌘' : 'Ctrl+'

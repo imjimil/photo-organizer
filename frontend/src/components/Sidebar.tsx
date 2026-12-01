@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import type { Album, IndexStatus, Overview, Source, View } from '../api'
+import { isMac, type Album, type IndexStatus, type Overview, type Source, type View } from '../api'
 import { Icon, type IconName } from './Icon'
 
 interface Props {
@@ -17,6 +17,10 @@ interface Props {
   onAddFolder: () => void
   onPause: () => void
   onResume: () => void
+  /** Windows: Settings sits at the foot of the navigation pane. */
+  onSettings?: () => void
+  /** Windows: the collapsed pane is a rail of icons. */
+  compact?: boolean
 }
 
 const PHASE: Record<IndexStatus['phase'], string> = {
@@ -32,7 +36,7 @@ const n = (x: number) => x.toLocaleString()
 
 export function Sidebar(p: Props) {
   const row = (v: View, icon: IconName, label: string, count?: number) => (
-    <button className="side-row" aria-current={!p.searching && same(p.view, v)} onClick={() => p.onView(v)}>
+    <button className="side-row" aria-current={!p.searching && same(p.view, v)} onClick={() => p.onView(v)} title={p.compact ? label : undefined}>
       <Icon name={icon} />
       <span className="label">{label}</span>
       {count !== undefined && count > 0 && <span className="count">{n(count)}</span>}
@@ -42,7 +46,7 @@ export function Sidebar(p: Props) {
   const pending = o ? o.images > 0 && (o.read < o.images || o.understood < o.read || o.seen < o.images) : false
 
   return (
-    <nav className="sidebar" aria-label="Sidebar" data-tauri-drag-region>
+    <nav className={p.compact ? 'sidebar compact' : 'sidebar'} aria-label="Sidebar" {...(isMac && { 'data-tauri-drag-region': '' })}>
       <div className="side-scroll">
         <div className="side-section">
           <div className="side-title">Library</div>
@@ -102,7 +106,15 @@ export function Sidebar(p: Props) {
         </div>
       </div>
 
-      {p.status.running ? (
+      {p.onSettings && (
+        <div className="side-foot">
+          <button className="side-row" onClick={p.onSettings} title={p.compact ? 'Settings' : undefined}>
+            <Icon name="gear" />
+            <span className="label">Settings</span>
+          </button>
+        </div>
+      )}
+      {p.compact ? null : p.status.running ? (
         <div className="status" aria-live="polite">
           <div className="status-row">
             <span>
