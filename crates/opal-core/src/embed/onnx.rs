@@ -17,8 +17,9 @@ fn environment() -> Result<&'static Environment> {
         .map_err(|e| Error::Model(e.clone()))
 }
 
-/// ONNX session on CPU (memory-safe default). `OPAL_EP=accel` opts into CoreML / DirectML.
-/// Accelerators trade large RAM spikes for speed; enable only after measuring with `examples/load_model`.
+/// ONNX session. CPU by default (memory-safe); Settings → Use graphics card opts into Core ML / DirectML, and the
+/// indexing speed caps its threads. Both are read at load time ([`crate::runtime`]).
+/// Accelerators trade large RAM spikes for speed; measure with `examples/load_model` before changing defaults.
 pub(crate) struct OnnxSession(Mutex<Session>);
 
 impl OnnxSession {
@@ -31,15 +32,29 @@ impl OnnxSession {
         let mut builder = Session::builder(environment()?)
             .map_err(model_err)?
             .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
+            .map_err(model_err)?
+            .with_intra_threads(crate::runtime::model_threads())
             .map_err(model_err)?;
-        if std::env::var("OPAL_EP").is_ok_and(|v| v == "accel") {
+        if crate::runtime::accelerate() {
             #[cfg(target_os = "macos")]
-            let ep = ort::ep::CoreML::default().build();
-            #[cfg(windows)]
-            let ep = ort::ep::DirectML::default().build();
-            #[cfg(any(target_os = "macos", windows))]
             {
-                builder = builder.with_execution_providers([ep]).map_err(model_err)?;
+                let mut ep = ort::ep::CoreML::default();
+                if let Some(dir) = crate::runtime::cache_dir() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    ep = ep.with_model_cache_dir(dir.display());
+                }
+                builder = builder.with_execution_providers([ep.build()]).map_err(model_err)?;
+            }
+            #[cfg(windows)]
+            {
+                // DirectML runs one operator at a time and manages its own memory: both options must be off.
+                builder = builder
+                    .with_memory_pattern(false)
+                    .map_err(model_err)?
+                    .with_parallel_execution(false)
+                    .map_err(model_err)?
+                    .with_execution_providers([ort::ep::DirectML::default().build()])
+                    .map_err(model_err)?;
             }
         }
         let session = builder.commit_from_file(path).map_err(model_err)?;

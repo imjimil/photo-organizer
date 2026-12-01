@@ -13,7 +13,6 @@ const OCR_CHUNK: usize = 8;
 const EMBED_CHUNK: usize = 32;
 /// Smaller SigLIP batches bound activation memory; 8 measured the same 1.8 img/s as 32 on CPU.
 const IMAGE_CHUNK: usize = 8;
-const OCR_THREADS: usize = 4;
 /// Texts shorter than this (non-space chars) are not worth a text vector.
 const MIN_TEXT_CHARS: usize = 3;
 /// How often a paused run re-checks its gate (and cancellation).
@@ -90,7 +89,7 @@ impl Tier1<'_> {
         self.store.ensure_vec_table(VecKind::Image, self.image.model_id(), self.image.dim())?;
         self.store.ensure_vec_table(VecKind::TextQuote, self.text.model_id(), self.text.dim())?;
         let mut stats = Tier1Stats::default();
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(OCR_THREADS).build().map_err(|e| Error::Ocr(e.to_string()))?;
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(crate::runtime::ocr_threads()).build().map_err(|e| Error::Ocr(e.to_string()))?;
 
         let mut meter = self.meter(Stage::Ocr, self.ocr.engine_id(), on_progress)?;
         for chunk in self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?.chunks(OCR_CHUNK) {

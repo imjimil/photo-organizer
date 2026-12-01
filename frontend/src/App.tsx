@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Sort, type Source, type View } from './api'
+import { api, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Icon } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
-import { SettingsSheet, type Theme } from './components/SettingsSheet'
+import { SettingsSheet, type SettingsPage, type Theme } from './components/SettingsSheet'
 import { Sidebar } from './components/Sidebar'
 import { Toolbar } from './components/Toolbar'
 import { Viewer } from './components/Viewer'
@@ -71,7 +71,9 @@ export default function App() {
   const [zoom, setZoomState] = useState(() => clampZoom(stored('opal.zoom', DEFAULT_ZOOM)))
   const [animate, setAnimate] = useState(false)
   const [viewer, setViewer] = useState<{ index: number; origin: DOMRect } | null>(null)
-  const [infoOpen, setInfoOpen] = useState(() => stored('opal.info', true))
+  // The viewer opens on the photo alone; the details panel is one click (or ⌘I) away and remembered.
+  const [infoOpen, setInfoOpen] = useState(() => stored('opal.details', false))
+  const [features, setFeatures] = useState(() => stored('opal.features', true))
   const [albums, setAlbums] = useState<Album[]>([])
   const [sources, setSources] = useState<Source[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -79,13 +81,15 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
   const [renaming, setRenaming] = useState<number | 'new' | null>(null)
   const [settings, setSettings] = useState(false)
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('library')
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
   const [shortcuts, setShortcuts] = useState(false)
   const [attention, setAttention] = useState<Failure[] | null | false>(false)
-  const [indexOnBattery, setIndexOnBattery] = useState<boolean | null>(null)
+  const [prefs, setPrefs] = useState<Settings | null>(null)
+  const [system, setSystem] = useState<SystemInfo | null>(null)
   const [sort, setSort] = useState<Sort>({ kind: 'newest' })
   /** Groups, null while computing, or an error message. */
   const [dupes, setDupes] = useState<DupGroup[] | string | null>(null)
@@ -224,7 +228,10 @@ export default function App() {
   }, [sent])
 
   useEffect(() => {
-    if (settings) api.settings().then((x) => setIndexOnBattery(x.indexOnBattery), () => {})
+    if (!settings) return
+    api.settings().then(setPrefs, () => {})
+    api.systemInfo().then(setSystem, () => {})
+    api.overview().then(setOverview, () => {})
   }, [settings])
 
   // Theme
@@ -470,7 +477,7 @@ export default function App() {
         break
       case 'info':
         setInfoOpen((o) => {
-          store('opal.info', !o)
+          store('opal.details', !o)
           return !o
         })
         break
@@ -747,6 +754,7 @@ export default function App() {
               cards={shown}
               grouped={grouped}
               rowHeight={ZOOM_ROWS[zoom]}
+              features={features && zoom > 0 && !searching && !similarTo}
               animate={animate}
               selection={selection}
               hiddenId={viewer ? (shown[viewer.index]?.id ?? null) : null}
@@ -766,6 +774,8 @@ export default function App() {
                   return next
                 })
               }
+              onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
+              onSelect={setSelection}
               onContext={tileMenu}
               onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length, sort) : undefined}
             />
@@ -784,7 +794,7 @@ export default function App() {
           infoOpen={infoOpen}
           onInfo={(o) => {
             setInfoOpen(o)
-            store('opal.info', o)
+            store('opal.details', o)
           }}
           onIndex={(index) => setViewer((v) => v && { ...v, index })}
           onClosed={() => setViewer(null)}
@@ -801,10 +811,26 @@ export default function App() {
 
       {settings && attention === false && (
         <SettingsSheet
+          page={settingsPage}
+          onPage={setSettingsPage}
           overview={overview}
           sources={sources ?? []}
           theme={theme}
           onTheme={setTheme}
+          features={features}
+          onFeatures={(on) => {
+            setFeatures(on)
+            store('opal.features', on)
+          }}
+          settings={prefs}
+          onSetting={(key, value) => {
+            setPrefs((x) => x && { ...x, [key]: value })
+            api.setSetting(key, value).catch((e) => {
+              toast(String(e))
+              api.settings().then(setPrefs, () => {})
+            })
+          }}
+          system={system}
           onAddFolder={addFolder}
           onRemoveFolder={(s) => void removeFolder(s)}
           onRescan={() => {
@@ -812,14 +838,15 @@ export default function App() {
             toast('Rescanning folders')
           }}
           onPause={() => void api.cancelIndex()}
+          onResume={() => void api.startIndex()}
+          onReveal={(path) => api.reveal(path).catch((err) => toast(String(err)))}
+          onShortcuts={() => {
+            setSettings(false)
+            setShortcuts(true)
+          }}
           onAttention={() => {
             setAttention(null)
             api.failures().then(setAttention, (e) => toast(String(e)))
-          }}
-          indexOnBattery={indexOnBattery}
-          onIndexOnBattery={(on) => {
-            setIndexOnBattery(on)
-            api.setSetting('indexOnBattery', on).catch((e) => toast(String(e)))
           }}
           onCopyDiagnostics={() =>
             api

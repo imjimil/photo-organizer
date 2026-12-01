@@ -495,6 +495,7 @@ pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
     let log_dir = app.path().app_log_dir().map_err(s)?;
     let text = format!(
         "Opal {version}\nOS: {os} {arch}\nMemory: {avail} free of {total}\nModels: {models} ({ready})\n\
+         Compute: GPU {gpu}, speed {speed}, {cores} cores\n\
          Library: {images} images, {read} text read, {understood} understood, {seen} analyzed, {failed} need attention\n\
          Index: {status:?}\n\n--- recent log ---\n{log}\n",
         version = app.package_info().version,
@@ -502,6 +503,9 @@ pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
         arch = std::env::consts::ARCH,
         avail = gb(opal_core::sys::available_memory()),
         total = gb(opal_core::sys::total_memory()),
+        gpu = if opal_core::runtime::accelerate() { opal_core::runtime::accelerator().unwrap_or("on") } else { "off" },
+        speed = opal_core::runtime::speed().as_str(),
+        cores = opal_core::runtime::cores(),
         models = engine.models_dir().display(),
         ready = if engine.missing_model_bytes() == 0 { "ready" } else { "missing" },
         images = st.images,
@@ -520,19 +524,112 @@ pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
 #[serde(rename_all = "camelCase")]
 pub struct SettingsDto {
     index_on_battery: bool,
+    use_gpu: bool,
+    /// "gentle" | "balanced" | "full"
+    index_speed: &'static str,
 }
 
 #[tauri::command]
 pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
-    let on = engine.store.setting(crate::engine::SETTING_INDEX_ON_BATTERY).map_err(s)?;
-    Ok(SettingsDto { index_on_battery: on.as_deref() == Some("1") })
+    let get = |k: &str| engine.store.setting(k).map_err(s);
+    Ok(SettingsDto {
+        index_on_battery: get(crate::engine::SETTING_INDEX_ON_BATTERY)?.as_deref() == Some("1"),
+        use_gpu: get(crate::engine::SETTING_USE_GPU)?.as_deref() == Some("1"),
+        index_speed: opal_core::runtime::speed().as_str(),
+    })
+}
+
+/// `value` is "true"/"false" for switches, or the option's name.
+#[tauri::command]
+pub fn set_setting(engine: Eng<'_>, key: String, value: String) -> Res<()> {
+    let flag = || match value.as_str() {
+        "true" => Ok("1"),
+        "false" => Ok("0"),
+        v => Err(format!("{key} expects true or false, not {v}")),
+    };
+    match key.as_str() {
+        "indexOnBattery" => engine.store.set_setting(crate::engine::SETTING_INDEX_ON_BATTERY, flag()?).map_err(s),
+        "useGpu" => {
+            engine.store.set_setting(crate::engine::SETTING_USE_GPU, flag()?).map_err(s)?;
+            engine.apply_compute_settings();
+            engine.reload_models();
+            Ok(())
+        }
+        "indexSpeed" => {
+            let speed = opal_core::runtime::Speed::parse(&value).ok_or_else(|| format!("unknown speed {value}"))?;
+            engine.store.set_setting(crate::engine::SETTING_INDEX_SPEED, speed.as_str()).map_err(s)?;
+            engine.apply_compute_settings();
+            engine.reload_models();
+            Ok(())
+        }
+        _ => Err(format!("unknown setting {key}")),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    /// Short name of the job ("Meaning").
+    title: &'static str,
+    /// What the model does for the user.
+    role: &'static str,
+    name: String,
+    repo: String,
+    bytes: u64,
+    ready: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    version: String,
+    models: Vec<ModelInfo>,
+    models_dir: String,
+    /// Built-in text recognition this platform provides.
+    ocr: &'static str,
+    /// "Core ML" / "DirectML"; null where no accelerator is built in.
+    accelerator: Option<&'static str>,
+    cores: usize,
+    memory_bytes: u64,
+}
+
+fn model_name(repo: &str) -> String {
+    let r = repo.to_ascii_lowercase();
+    if r.contains("embeddinggemma") {
+        "EmbeddingGemma 300M".into()
+    } else if r.contains("siglip2-so400m") {
+        "SigLIP 2 So400m".into()
+    } else {
+        repo.rsplit('/').next().unwrap_or(repo).into()
+    }
 }
 
 #[tauri::command]
-pub fn set_setting(engine: Eng<'_>, key: String, on: bool) -> Res<()> {
-    let key = match key.as_str() {
-        "indexOnBattery" => crate::engine::SETTING_INDEX_ON_BATTERY,
-        _ => return Err(format!("unknown setting {key}")),
+pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
+    let cfg = engine.config();
+    let dir = engine.models_dir();
+    let missing = opal_core::models::download::missing(dir, opal_core::models::TIER1);
+    let model = |title: &'static str, role: &'static str, repo: &str| {
+        let files = opal_core::models::TIER1.iter().filter(|f| f.repo == repo);
+        ModelInfo {
+            title,
+            role,
+            name: model_name(repo),
+            repo: repo.to_string(),
+            bytes: files.map(|f| f.size).sum(),
+            ready: !missing.iter().any(|f| f.repo == repo),
+        }
     };
-    engine.store.set_setting(key, if on { "1" } else { "0" }).map_err(s)
+    SystemInfo {
+        version: app.package_info().version.to_string(),
+        models: vec![
+            model("Meaning", "Finds quotes by what they say", &cfg.text_embedder.hf_repo),
+            model("Visual search", "Finds images by what they show", &cfg.image_embedder.hf_repo),
+        ],
+        models_dir: dir.display().to_string(),
+        ocr: if cfg!(target_os = "macos") { "Apple Vision" } else { "Windows OCR" },
+        accelerator: opal_core::runtime::accelerator(),
+        cores: opal_core::runtime::cores(),
+        memory_bytes: opal_core::sys::total_memory(),
+    }
 }

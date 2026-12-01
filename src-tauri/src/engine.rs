@@ -25,6 +25,10 @@ const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
 /// Indexing waits while less than this is free, so the Mac never swap-thrashes.
 const MIN_FREE_MEMORY: u64 = 1536 * 1024 * 1024;
 pub const SETTING_INDEX_ON_BATTERY: &str = "index_on_battery";
+/// "1": models may run on the GPU / Neural Engine (Core ML on macOS, DirectML on Windows).
+pub const SETTING_USE_GPU: &str = "use_gpu";
+/// "gentle" | "balanced" | "full": how much of the machine indexing may use.
+pub const SETTING_INDEX_SPEED: &str = "index_speed";
 
 /// What search needs: the text embedder and the image model's text tower (~4 GB). Indexing shares `text`.
 pub struct SearchModels {
@@ -126,7 +130,8 @@ impl Engine {
         std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
         let store = Store::open(&data_dir.join("opal.db")).map_err(|e| e.to_string())?;
         let models_dir = resolve_models_dir(&data_dir);
-        Ok(Self {
+        opal_core::runtime::set_cache_dir(cache_dir.join("compiled-models"));
+        let engine = Self {
             store: Arc::new(store),
             thumbs: cache_dir.join("thumbs-v2"),
             models_dir,
@@ -139,7 +144,27 @@ impl Engine {
             rerun: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             status: Arc::new(Mutex::new(IndexStatus { phase: "idle", ..Default::default() })),
-        })
+        };
+        engine.apply_compute_settings();
+        Ok(engine)
+    }
+
+    /// Hands Settings' GPU and speed choices to the runtime; models loaded from now on use them.
+    pub fn apply_compute_settings(&self) {
+        let get = |k: &str| self.store.setting(k).ok().flatten();
+        opal_core::runtime::set_accelerate(get(SETTING_USE_GPU).as_deref() == Some("1"));
+        let speed = get(SETTING_INDEX_SPEED).as_deref().and_then(opal_core::runtime::Speed::parse);
+        opal_core::runtime::set_speed(speed.unwrap_or(opal_core::runtime::Speed::Balanced));
+    }
+
+    /// After a compute setting changes: frees loaded models so the next search reloads them with the new
+    /// options. A running index keeps its models; the change applies to its next run.
+    pub fn reload_models(&self) {
+        if self.job.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
+            return;
+        }
+        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
     pub fn config(&self) -> &ModelConfig {
@@ -320,6 +345,7 @@ impl Engine {
         let me = self.clone();
         std::thread::spawn(move || {
             lower_thread_priority();
+            opal_core::runtime::background(true);
             let set = |s: IndexStatus| {
                 *me.status.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
                 let _ = app.emit("index-status", s);
@@ -346,6 +372,7 @@ impl Engine {
                 _ => None,
             };
             set(IndexStatus { running: false, phase: "idle", error, ..Default::default() });
+            opal_core::runtime::background(false);
             me.unload_idle();
         });
     }
@@ -358,7 +385,7 @@ impl Engine {
         let sources = self.store.list_sources().map_err(err)?;
         for (i, s) in sources.iter().filter(|s| s.enabled).enumerate() {
             set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), ..Default::default() });
-            scan_source(&self.store, s, &self.thumbs, cancel).map_err(err)?;
+            opal_core::runtime::install(|| scan_source(&self.store, s, &self.thumbs, cancel)).map_err(err)?;
         }
         if self.missing_model_bytes() > 0 {
             return Ok(()); // browsing works after the scan; Tier 1 starts once Setup has downloaded the models

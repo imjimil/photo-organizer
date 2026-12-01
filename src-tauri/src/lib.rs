@@ -73,6 +73,7 @@ pub fn run() {
             commands::diagnostics,
             commands::settings,
             commands::set_setting,
+            commands::system_info,
             commands::download_models,
             commands::cancel_download,
         ])

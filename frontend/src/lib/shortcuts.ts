@@ -32,7 +32,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+4', label: 'Duplicates', menu: 'view-duplicates' },
   { context: 'Library', keys: 'Mod+=', label: 'Larger Thumbnails', menu: 'zoom-in' },
   { context: 'Library', keys: 'Mod+-', label: 'Smaller Thumbnails', menu: 'zoom-out' },
-  { context: 'Library', keys: 'Mod+A', label: 'Select All' },
+  { context: 'Library', keys: 'Mod+A', label: 'Select All (or drag across quotes)' },
   { context: 'Library', keys: 'Space', label: 'Open the focused quote' },
   { context: 'Library', keys: 'Esc', label: 'Clear selection, or go back' },
   { context: 'Library', keys: 'Mod+,', label: 'Settings', menu: 'settings' },
@@ -40,8 +40,10 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Viewer', keys: '← →', label: 'Previous or next quote' },
   { context: 'Viewer', keys: 'Mod+C', label: 'Copy Text' },
   { context: 'Viewer', keys: 'F', label: 'Favorite' },
-  { context: 'Viewer', keys: 'Mod+I', label: 'Show Info', menu: 'info' },
-  { context: 'Viewer', keys: 'Esc', label: 'Close' },
+  { context: 'Viewer', keys: 'Mod+I', label: 'Show Details', menu: 'info' },
+  { context: 'Viewer', keys: '+ −', label: 'Zoom in or out (or pinch, or double-click)' },
+  { context: 'Viewer', keys: '0', label: 'Fit to window' },
+  { context: 'Viewer', keys: 'Esc', label: 'Zoom out, or close' },
 ]
 
 /** Display form: `Mod+F` → `⌘F` on macOS, `Ctrl+F` elsewhere. */

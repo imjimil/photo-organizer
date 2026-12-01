@@ -1,6 +1,6 @@
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
-import type { Album, Api, Card, DownloadEvent, IndexStatus } from '../api'
+import type { Album, Api, Card, DownloadEvent, IndexStatus, Settings } from '../api'
 
 type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
@@ -46,7 +46,7 @@ let failed = rows.slice(100, 103).map((r, i) => ({
   stage: (['reading', 'looking', 'looking'] as const)[i],
   reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
 }))
-const settings = { indexOnBattery: false }
+const settings: Settings = { indexOnBattery: false, useGpu: false, indexSpeed: 'balanced' }
 
 export const mock: Api = {
   onMenu() {
@@ -65,8 +65,23 @@ export const mock: Api = {
   async settings() {
     return { ...settings }
   },
-  async setSetting(key, on) {
-    settings[key] = on
+  async setSetting(key, value) {
+    settings[key] = value
+  },
+  async systemInfo() {
+    await wait(60)
+    return {
+      version: '0.1.0',
+      models: [
+        { title: 'Meaning', role: 'Finds quotes by what they say', name: 'EmbeddingGemma 300M', repo: 'onnx-community/embeddinggemma-300m-ONNX', bytes: 1_255_324_332, ready: true },
+        { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 4_579_703_184, ready: true },
+      ],
+      modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',
+      ocr: navigator.userAgent.includes('Mac') ? 'Apple Vision' : 'Windows OCR',
+      accelerator: navigator.userAgent.includes('Mac') ? 'Core ML' : 'DirectML',
+      cores: 10,
+      memoryBytes: 16 * 2 ** 30,
+    }
   },
   async duplicates() {
     await wait(120)

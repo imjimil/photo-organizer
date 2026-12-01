@@ -106,8 +106,34 @@ export interface Failure {
   reason: string
 }
 
+export type IndexSpeed = 'gentle' | 'balanced' | 'full'
+
 export interface Settings {
   indexOnBattery: boolean
+  useGpu: boolean
+  indexSpeed: IndexSpeed
+}
+
+export interface ModelInfo {
+  /** Short name of the job ("Meaning"). */
+  title: string
+  /** What the model does, in the user's terms. */
+  role: string
+  name: string
+  repo: string
+  bytes: number
+  ready: boolean
+}
+
+export interface SystemInfo {
+  version: string
+  models: ModelInfo[]
+  modelsDir: string
+  ocr: string
+  /** "Core ML" / "DirectML", or null where none is built in. */
+  accelerator: string | null
+  cores: number
+  memoryBytes: number
 }
 
 export interface Api {
@@ -120,7 +146,8 @@ export interface Api {
   retryFailed(ids?: number[]): Promise<void>
   diagnostics(): Promise<string>
   settings(): Promise<Settings>
-  setSetting(key: keyof Settings, on: boolean): Promise<void>
+  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
+  systemInfo(): Promise<SystemInfo>
   trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
   albums(): Promise<Album[]>
@@ -158,7 +185,8 @@ const tauri: Api = {
   retryFailed: (ids) => invoke('retry_failed', { ids }),
   diagnostics: () => invoke('diagnostics'),
   settings: () => invoke('settings'),
-  setSetting: (key, on) => invoke('set_setting', { key, on }),
+  setSetting: (key, value) => invoke('set_setting', { key, value: String(value) }),
+  systemInfo: () => invoke('system_info'),
   trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
   albums: () => invoke('albums'),
