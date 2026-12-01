@@ -1,0 +1,56 @@
+/** Native menu commands (macOS menu bar) the app reacts to; see `src-tauri/src/menu.rs`. */
+export type MenuId =
+  | 'find'
+  | 'add-folder'
+  | 'rescan'
+  | 'settings'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'info'
+  | 'view-all'
+  | 'view-favorites'
+  | 'view-recent'
+  | 'view-duplicates'
+  | 'shortcuts'
+  | 'sidebar'
+
+export interface Shortcut {
+  /** Platform-neutral keys; `Mod` is ⌘ on macOS and Ctrl elsewhere. */
+  keys: string
+  /** Different keys on macOS, where the platform has its own convention. */
+  macKeys?: string
+  label: string
+  context: 'Library' | 'Viewer'
+  menu?: MenuId
+}
+
+/** Every keyboard shortcut, in the order the Keyboard Shortcuts sheet lists them. */
+export const SHORTCUTS: Shortcut[] = [
+  { context: 'Library', keys: 'Mod+F', label: 'Search', menu: 'find' },
+  { context: 'Library', keys: 'Mod+O', label: 'Add Folder…', menu: 'add-folder' },
+  { context: 'Library', keys: 'Mod+R', label: 'Rescan Folders', menu: 'rescan' },
+  { context: 'Library', keys: 'Mod+1', label: 'All Quotes', menu: 'view-all' },
+  { context: 'Library', keys: 'Mod+2', label: 'Favorites', menu: 'view-favorites' },
+  { context: 'Library', keys: 'Mod+3', label: 'Recently Added', menu: 'view-recent' },
+  { context: 'Library', keys: 'Mod+4', label: 'Duplicates', menu: 'view-duplicates' },
+  { context: 'Library', keys: 'Mod+=', label: 'Larger Thumbnails', menu: 'zoom-in' },
+  { context: 'Library', keys: 'Mod+-', label: 'Smaller Thumbnails', menu: 'zoom-out' },
+  { context: 'Library', keys: 'Mod+A', label: 'Select All (or drag across quotes)' },
+  { context: 'Library', keys: 'Space', label: 'Open the focused quote' },
+  { context: 'Library', keys: 'Esc', label: 'Clear selection, or go back' },
+  { context: 'Library', keys: 'Mod+B', macKeys: '⌃⌘S', label: 'Show or hide the sidebar', menu: 'sidebar' },
+  { context: 'Library', keys: 'Mod+,', label: 'Settings', menu: 'settings' },
+  { context: 'Library', keys: 'Mod+/', label: 'Keyboard Shortcuts', menu: 'shortcuts' },
+  { context: 'Viewer', keys: '← →', label: 'Previous or next quote' },
+  { context: 'Viewer', keys: 'Mod+C', label: 'Copy Text' },
+  { context: 'Viewer', keys: 'F', label: 'Favorite' },
+  { context: 'Viewer', keys: 'Mod+I', label: 'Show Details', menu: 'info' },
+  { context: 'Viewer', keys: '+ −', label: 'Zoom in or out (or pinch, or double-click)' },
+  { context: 'Viewer', keys: '0', label: 'Fit to window' },
+  { context: 'Viewer', keys: 'Esc', label: 'Zoom out, or close' },
+]
+
+/** Display form: `Mod+F` → `⌘F` on macOS, `Ctrl+F` elsewhere. */
+export function keyLabel(keys: string, mac = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')): string {
+  return mac ? keys.replace('Mod+', '⌘').replace('=', '+') : keys.replace('Mod+', 'Ctrl+').replace('Ctrl+=', 'Ctrl++')
+}

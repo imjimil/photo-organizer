@@ -1,0 +1,225 @@
+// Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
+// mock-data.json is generated locally from a real index (gitignored).
+// Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
+import type { Album, Api, Card, DownloadEvent, IndexStatus, Settings } from '../api'
+import { isMac } from '../lib/platform'
+
+type Row = Omit<Card, 'matched'> & { text: string }
+// Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
+const data = import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
+const rows: Row[] = data['./mock-data.json'] ? await data['./mock-data.json']() : []
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
+let albums: (Album & { ids: number[] })[] = [
+  { id: 1, name: 'Grief', count: 0, cover: null, ids: rows.slice(10, 22).map((r) => r.id) },
+  { id: 2, name: 'Courage', count: 0, cover: null, ids: rows.slice(40, 48).map((r) => r.id) },
+  { id: 3, name: 'Love letters', count: 0, cover: null, ids: rows.slice(60, 75).map((r) => r.id) },
+]
+const card = (r: Row, matched: Card['matched'] = []): Card => {
+  const { text, ...c } = r
+  void text
+  return { ...c, favorite: favs.has(r.id), matched }
+}
+
+let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }
+const listeners = new Set<(s: IndexStatus) => void>()
+setInterval(() => {
+  status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 3 }
+  listeners.forEach((l) => l(status))
+}, 1500)
+
+// `?setup=1` previews the first-run model download.
+const MODEL_BYTES = 6_369_027_516
+let modelsReady = !new URLSearchParams(location.search).has('setup')
+const downloadListeners = new Set<(e: DownloadEvent) => void>()
+let downloadTimer: number | undefined
+
+let dupes: { ids: number[]; trash: number[] }[] = [
+  { ids: [rows[2]?.id, rows[30]?.id], trash: [rows[30]?.id] },
+  { ids: [rows[5]?.id, rows[50]?.id, rows[90]?.id], trash: [rows[50]?.id, rows[90]?.id] },
+  { ids: [rows[12]?.id, rows[13]?.id], trash: [rows[13]?.id] },
+].filter((g) => g.ids.every((id) => id !== undefined))
+
+let failed = rows.slice(100, 103).map((r, i) => ({
+  id: r.id,
+  name: r.name,
+  path: r.path,
+  thumb: r.thumb,
+  stage: (['reading', 'looking', 'looking'] as const)[i],
+  reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
+}))
+const settings: Settings = { indexOnBattery: false, useGpu: false, indexSpeed: 'balanced' }
+
+export const mock: Api = {
+  onMenu() {
+    return () => {}
+  },
+  async failures() {
+    await wait(80)
+    return failed
+  },
+  async retryFailed(ids) {
+    failed = ids ? failed.filter((f) => !ids.includes(f.id)) : []
+  },
+  async diagnostics() {
+    return 'Opal 0.1.0 (mock)'
+  },
+  async settings() {
+    return { ...settings }
+  },
+  async setSetting(key, value) {
+    settings[key] = value
+  },
+  async windowLook() {
+    return { mica: true, accent: '#005fb8', accentDark: '#60cdff' }
+  },
+  window: {
+    minimize: async () => {},
+    toggleMaximize: async () => {},
+    close: async () => {},
+    isMaximized: async () => false,
+    onResized: () => () => {},
+    setTheme: async () => {},
+  },
+  async systemInfo() {
+    await wait(60)
+    return {
+      version: '0.1.0',
+      models: [
+        { title: 'Meaning', role: 'Finds quotes by what they say', name: 'EmbeddingGemma 300M', repo: 'onnx-community/embeddinggemma-300m-ONNX', bytes: 1_255_324_332, ready: true },
+        { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 4_579_703_184, ready: true },
+      ],
+      modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',
+      ocr: isMac ? 'Apple Vision' : 'Windows OCR',
+      accelerator: isMac ? 'Core ML' : 'DirectML',
+      cores: 10,
+      memoryBytes: 16 * 2 ** 30,
+    }
+  },
+  async duplicates() {
+    await wait(120)
+    return dupes.map((g) => ({ cards: g.ids.map((id) => card(rows.find((r) => r.id === id)!)), trash: g.trash }))
+  },
+  async trashDuplicates(groups) {
+    const gone = new Set(groups.flat())
+    dupes = dupes.map((g) => ({ ids: g.ids.filter((id) => !gone.has(id)), trash: [] })).filter((g) => g.ids.length > 1)
+    return gone.size
+  },
+  async similar(id, limit) {
+    await wait(60)
+    const i = rows.findIndex((r) => r.id === id)
+    return rows.filter((_, j) => j !== i && (j * 7 + i) % 5 === 0).slice(0, limit).map((r) => card(r))
+  },
+  async modelStatus() {
+    return { ready: modelsReady, missingBytes: modelsReady ? 0 : MODEL_BYTES, dir: '~/Library/Application Support/com.opal.gallery/models' }
+  },
+  async downloadModels() {
+    let done = 0
+    downloadTimer = window.setInterval(() => {
+      done = Math.min(MODEL_BYTES, done + 180_000_000)
+      const finished = done >= MODEL_BYTES
+      downloadListeners.forEach((l) => l({ file: 'onnx/text_model.onnx_data', done, total: MODEL_BYTES, error: null, finished: false }))
+      if (finished) {
+        window.clearInterval(downloadTimer)
+        modelsReady = true
+        downloadListeners.forEach((l) => l({ file: '', done: 0, total: 0, error: null, finished: true }))
+      }
+    }, 300)
+  },
+  async cancelDownload() {
+    window.clearInterval(downloadTimer)
+    downloadListeners.forEach((l) => l({ file: '', done: 0, total: 0, error: 'cancelled', finished: true }))
+  },
+  onModelDownload(cb) {
+    downloadListeners.add(cb)
+    return () => downloadListeners.delete(cb)
+  },
+
+  async page(view, offset, limit, sort) {
+    await wait(40)
+    let list = rows
+    if (sort?.kind === 'oldest') list = [...rows].reverse()
+    if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
+    if (view.kind === 'favorites') list = rows.filter((r) => favs.has(r.id))
+    if (view.kind === 'album') list = rows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
+    if (view.kind === 'recent') list = rows.slice(0, 60)
+    return list.slice(offset, offset + limit).map((r) => card(r))
+  },
+  async search(query, limit) {
+    await wait(220)
+    const exact = [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1])
+    const words = query
+      .replace(/"[^"]*"/g, ' ')
+      .replace(/\b\w+:\S*/g, ' ')
+      .toLowerCase()
+      .split(/\W+/)
+      .filter((w) => w.length > 2)
+    const scored = rows
+      .map((r) => {
+        const t = r.text.toLowerCase()
+        const hit = exact.length > 0 && exact.every((p) => t.includes(p.toLowerCase()))
+        const n = words.filter((w) => t.includes(w)).length
+        return { r, s: (hit ? 10 : 0) + n, hit, n }
+      })
+      .filter((x) => x.s > 0 && (!query.includes('has:text') || x.r.text.trim()))
+      .sort((a, b) => b.s - a.s)
+    return {
+      cards: scored.slice(0, limit).map(({ r, hit, n }, i) => card(r, [...(hit || n > 1 ? (['words'] as const) : []), 'meaning', ...(i % 3 ? [] : (['look'] as const))])),
+      exact,
+      elapsedMs: 84,
+    }
+  },
+  async imageDetail(id) {
+    const r = rows.find((x) => x.id === id)!
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id) }
+  },
+  async setFavorite(ids, on) {
+    ids.forEach((id) => (on ? favs.add(id) : favs.delete(id)))
+  },
+  async albums() {
+    return albums.map((a) => {
+      const first = rows.find((r) => r.id === a.ids[0])
+      return { id: a.id, name: a.name, count: a.ids.length, cover: first?.thumb ?? null }
+    })
+  },
+  async createAlbum(name) {
+    const id = Math.max(0, ...albums.map((a) => a.id)) + 1
+    albums.push({ id, name, count: 0, cover: null, ids: [] })
+    return id
+  },
+  async renameAlbum(id, name) {
+    albums = albums.map((a) => (a.id === id ? { ...a, name } : a))
+  },
+  async deleteAlbum(id) {
+    albums = albums.filter((a) => a.id !== id)
+  },
+  async addToAlbum(album, ids) {
+    const a = albums.find((x) => x.id === album)!
+    a.ids = [...new Set([...ids, ...a.ids])]
+  },
+  async removeFromAlbum(album, ids) {
+    const a = albums.find((x) => x.id === album)!
+    a.ids = a.ids.filter((i) => !ids.includes(i))
+  },
+  async sources() {
+    return [
+      { id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1 },
+      { id: 's2', name: 'Instagram saves', path: '/Volumes/Archive/Instagram saves', online: false, lastScanAt: 1 },
+    ]
+  },
+  addSource: async () => {},
+  removeSource: async () => {},
+  async overview() {
+    return { status, images: rows.length, read: 244, understood: 241, seen: status.done, failed: failed.length }
+  },
+  startIndex: async () => {},
+  cancelIndex: async () => {},
+  reveal: async () => {},
+  pickFolder: async () => null,
+  onIndexStatus(cb) {
+    listeners.add(cb)
+    return () => listeners.delete(cb)
+  },
+  onDrop: () => () => {},
+  src: (path) => `/@fs${path}`,
+}

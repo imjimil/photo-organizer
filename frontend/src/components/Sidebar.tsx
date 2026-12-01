@@ -1,0 +1,165 @@
+import { useState, type MouseEvent } from 'react'
+import { isMac, type Album, type IndexStatus, type Overview, type Source, type View } from '../api'
+import { Icon, type IconName } from './Icon'
+
+interface Props {
+  view: View
+  searching: boolean
+  overview: Overview | null
+  status: IndexStatus
+  albums: Album[]
+  sources: Source[]
+  renaming: number | 'new' | null
+  onView: (v: View) => void
+  onRename: (id: number | 'new' | null, name?: string) => void
+  onAlbumMenu: (a: Album, e: MouseEvent) => void
+  onFolderMenu: (s: Source, e: MouseEvent) => void
+  onAddFolder: () => void
+  onPause: () => void
+  onResume: () => void
+  /** Windows: Settings sits at the foot of the navigation pane. */
+  onSettings?: () => void
+  /** Windows: the collapsed pane is a rail of icons. */
+  compact?: boolean
+}
+
+const PHASE: Record<IndexStatus['phase'], string> = {
+  idle: '',
+  scanning: 'Checking folders',
+  reading: 'Reading text',
+  understanding: 'Learning meaning',
+  looking: 'Analyzing images',
+}
+
+const same = (a: View, b: View) => a.kind === b.kind && ('id' in a ? a.id : null) === ('id' in b ? b.id : null)
+const n = (x: number) => x.toLocaleString()
+
+export function Sidebar(p: Props) {
+  const row = (v: View, icon: IconName, label: string, count?: number) => (
+    <button className="side-row" aria-current={!p.searching && same(p.view, v)} onClick={() => p.onView(v)} title={p.compact ? label : undefined}>
+      <Icon name={icon} />
+      <span className="label">{label}</span>
+      {count !== undefined && count > 0 && <span className="count">{n(count)}</span>}
+    </button>
+  )
+  const o = p.overview
+  const pending = o ? o.images > 0 && (o.read < o.images || o.understood < o.read || o.seen < o.images) : false
+
+  return (
+    <nav className={p.compact ? 'sidebar compact' : 'sidebar'} aria-label="Sidebar" {...(isMac && { 'data-tauri-drag-region': '' })}>
+      <div className="side-scroll">
+        <div className="side-section">
+          <div className="side-title">Library</div>
+          {row({ kind: 'all' }, 'photos', 'All Quotes', o?.images)}
+          {row({ kind: 'favorites' }, 'heart', 'Favorites')}
+          {row({ kind: 'recent' }, 'clock', 'Recently Added')}
+          {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
+        </div>
+
+        <div className="side-section">
+          <div className="side-title">
+            Albums
+            <button onClick={() => p.onRename('new')} aria-label="New album" title="New album">
+              <Icon name="plus" />
+            </button>
+          </div>
+          {p.albums.map((a) =>
+            p.renaming === a.id ? (
+              <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRename(a.id, name)} />
+            ) : (
+              <div
+                key={a.id}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  p.onAlbumMenu(a, e)
+                }}
+                onDoubleClick={() => p.onRename(a.id)}
+              >
+                {row({ kind: 'album', id: a.id }, 'album', a.name, a.count)}
+              </div>
+            ),
+          )}
+          {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
+          {!p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group quotes you return to</div>}
+        </div>
+
+        <div className="side-section">
+          <div className="side-title">
+            Folders
+            <button onClick={p.onAddFolder} aria-label="Add folder" title="Add folder">
+              <Icon name="plus" />
+            </button>
+          </div>
+          {p.sources.map((s) => (
+            <div
+              key={s.id}
+              className={s.online ? undefined : 'offline'}
+              title={s.online ? s.path : `${s.path} is not connected`}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                p.onFolderMenu(s, e)
+              }}
+            >
+              {row({ kind: 'folder', id: s.id }, 'folder', s.online ? s.name : `${s.name} (not connected)`)}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {p.onSettings && (
+        <div className="side-foot">
+          <button className="side-row" onClick={p.onSettings} title={p.compact ? 'Settings' : undefined}>
+            <Icon name="gear" />
+            <span className="label">Settings</span>
+          </button>
+        </div>
+      )}
+      {p.compact ? null : p.status.running ? (
+        <div className="status" aria-live="polite">
+          <div className="status-row">
+            <span>
+              {p.status.paused ?? PHASE[p.status.phase]}
+              {!p.status.paused && p.status.total > 0 && ` ${Math.floor((100 * p.status.done) / p.status.total)}%`}
+            </span>
+            <button onClick={p.onPause}>Pause</button>
+          </div>
+          <div className="status-bar">
+            <div style={{ transform: `scaleX(${p.status.total ? Math.max(0.02, p.status.done / p.status.total) : 0.02})` }} />
+          </div>
+        </div>
+      ) : p.status.error ? (
+        <div className="status" role="alert">
+          <span className="error">{p.status.error}</span>
+        </div>
+      ) : pending ? (
+        <div className="status">
+          <div className="status-row">
+            <span>Indexing paused</span>
+            <button onClick={p.onResume}>Resume</button>
+          </div>
+        </div>
+      ) : null}
+    </nav>
+  )
+}
+
+function NameRow({ initial, onDone }: { initial: string; onDone: (name?: string) => void }) {
+  const [v, setV] = useState(initial)
+  return (
+    <div className="side-row" aria-current="true">
+      <Icon name="album" />
+      <input
+        autoFocus
+        value={v}
+        placeholder="Album name"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => onDone(v.trim() || undefined)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onDone(v.trim() || undefined)
+          if (e.key === 'Escape') onDone(undefined)
+        }}
+      />
+    </div>
+  )
+}

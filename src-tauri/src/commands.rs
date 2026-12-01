@@ -1,0 +1,635 @@
+//! Tauri commands: the whole app surface the frontend talks to.
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use opal_core::library::dupes::{duplicate_groups, files_to_trash, trash_plan, NEAR_DUP};
+use opal_core::library::thumbnail_path;
+use opal_core::search::{parse, similar as similar_to, SearchEngine};
+use opal_core::store::{ImageRow, LibraryStats, Sort, View};
+use opal_core::types::{ContentHash, ImageId, SourceId};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+use crate::engine::{Engine, IndexStatus};
+
+type Res<T> = Result<T, String>;
+type Eng<'a> = State<'a, Arc<Engine>>;
+
+fn s(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(s)?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    id: i64,
+    thumb: String,
+    path: String,
+    name: String,
+    folder: String,
+    /// Display size: the trimmed thumbnail when known, else the original.
+    width: u32,
+    height: u32,
+    /// Original image size, for the viewer.
+    full_width: u32,
+    full_height: u32,
+    mtime: i64,
+    favorite: bool,
+    /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
+    matched: Vec<&'static str>,
+}
+
+fn card(e: &Engine, r: ImageRow) -> Card {
+    let (folder, name) = r.file.rel_path.rsplit_once('/').map(|(f, n)| (f.to_string(), n.to_string())).unwrap_or_default();
+    let name = if name.is_empty() { r.file.rel_path.clone() } else { name };
+    Card {
+        id: r.id.0,
+        thumb: thumbnail_path(&e.thumbs, &r.file.content_hash).to_string_lossy().into_owned(),
+        path: r.abs_path.to_string_lossy().into_owned(),
+        name,
+        folder,
+        width: r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4),
+        height: r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5),
+        full_width: r.file.width.unwrap_or(4),
+        full_height: r.file.height.unwrap_or(5),
+        mtime: r.file.mtime,
+        favorite: r.favorite,
+        matched: vec![],
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ViewArg {
+    All,
+    Favorites,
+    Recent,
+    Album { id: i64 },
+    Folder { id: String },
+}
+
+impl From<ViewArg> for View {
+    fn from(v: ViewArg) -> Self {
+        match v {
+            ViewArg::All => View::All,
+            ViewArg::Favorites => View::Favorites,
+            ViewArg::Recent => View::Recent,
+            ViewArg::Album { id } => View::Album(id),
+            ViewArg::Folder { id } => View::Folder(SourceId(id)),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SortArg {
+    #[default]
+    Newest,
+    Oldest,
+    Added,
+    Shuffle {
+        seed: u32,
+    },
+}
+
+impl From<SortArg> for Sort {
+    fn from(s: SortArg) -> Self {
+        match s {
+            SortArg::Newest => Sort::Newest,
+            SortArg::Oldest => Sort::Oldest,
+            SortArg::Added => Sort::RecentlyAdded,
+            SortArg::Shuffle { seed } => Sort::Shuffle(seed),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn page(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, offset: usize, limit: usize) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    let sort = sort.unwrap_or_default().into();
+    blocking(move || Ok(e.store.page_sorted(&view.into(), sort, offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
+}
+
+fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
+    ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| r.file.content_hash).map_err(s)).collect()
+}
+
+#[tauri::command]
+pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
+    engine.store.set_favorite(&hashes(&engine, &ids)?, on).map_err(s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumDto {
+    id: i64,
+    name: String,
+    count: usize,
+    cover: Option<String>,
+}
+
+#[tauri::command]
+pub fn albums(engine: Eng<'_>) -> Res<Vec<AlbumDto>> {
+    Ok(engine
+        .store
+        .albums()
+        .map_err(s)?
+        .into_iter()
+        .map(|a| AlbumDto {
+            id: a.id,
+            name: a.name,
+            count: a.count,
+            cover: a.cover.map(|h| thumbnail_path(&engine.thumbs, &h).to_string_lossy().into_owned()),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn create_album(engine: Eng<'_>, name: String) -> Res<i64> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.create_album(name).map_err(s)
+}
+
+#[tauri::command]
+pub fn rename_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
+    if name.trim().is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.rename_album(id, &name).map_err(s)
+}
+
+#[tauri::command]
+pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
+    engine.store.delete_album(id).map_err(s)
+}
+
+#[tauri::command]
+pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.add_to_album(album, &hashes(&engine, &ids)?).map_err(s)
+}
+
+#[tauri::command]
+pub fn remove_from_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.remove_from_album(album, &hashes(&engine, &ids)?).map_err(s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    cards: Vec<Card>,
+    /// Words the user pinned with quotes or `+`, for highlighting.
+    exact: Vec<String>,
+    elapsed_ms: u64,
+}
+
+#[tauri::command]
+pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchResult> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let start = std::time::Instant::now();
+        let plan = parse(&query);
+        let m = e.search_models()?;
+        let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), weights: m.weights };
+        let mut seen = HashSet::new();
+        let mut cards = Vec::new();
+        for h in se.search(&plan, limit * 2).map_err(s)? {
+            if cards.len() == limit || !seen.insert(h.content_hash.clone()) {
+                continue;
+            }
+            let Some(row) = e.store.image(h.image_id).map_err(s)? else { continue };
+            let mut c = card(&e, row);
+            let k = &h.kinds;
+            c.matched = [(k.exact || k.fts, "words"), (k.text_vec, "meaning"), (k.image_vec, "look")]
+                .into_iter()
+                .filter_map(|(on, l)| on.then_some(l))
+                .collect();
+            cards.push(c);
+        }
+        let mut exact = plan.exact_phrases.clone();
+        exact.extend(plan.include_words.iter().cloned());
+        Ok(SearchResult { cards, exact, elapsed_ms: start.elapsed().as_millis() as u64 })
+    })
+    .await
+}
+
+/// Images most like `id` by look and meaning, from stored vectors (no model load).
+#[tauri::command]
+pub async fn similar(engine: Eng<'_>, id: i64, limit: usize) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let cfg = e.config();
+        let hits = similar_to(&e.store, &cfg.text_model_id(), &cfg.image_model_id(), &row.file.content_hash, limit).map_err(s)?;
+        let mut cards = Vec::with_capacity(hits.len());
+        for (h, _) in hits {
+            if let Some(r) = e.store.images_for_hash(&h).map_err(s)?.into_iter().next() {
+                cards.push(card(&e, r));
+            }
+        }
+        Ok(cards)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detail {
+    card: Card,
+    text: String,
+    source: String,
+    size: u64,
+    copies: Vec<String>,
+    albums: Vec<i64>,
+}
+
+#[tauri::command]
+pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let text = e.store.ocr_text(&row.file.content_hash).map_err(s)?.unwrap_or_default();
+        let copies = e.store.images_for_hash(&row.file.content_hash).map_err(s)?;
+        let source = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id == row.file.source_id).map(|x| x.name).unwrap_or_default();
+        let size = row.file.size;
+        let albums = e.store.albums_for(&row.file.content_hash).map_err(s)?;
+        Ok(Detail {
+            copies: copies.into_iter().filter(|c| c.id != row.id).map(|c| c.abs_path.to_string_lossy().into_owned()).collect(),
+            card: card(&e, row),
+            text,
+            source,
+            size,
+            albums,
+        })
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceDto {
+    id: String,
+    name: String,
+    path: String,
+    online: bool,
+    last_scan_at: Option<i64>,
+}
+
+#[tauri::command]
+pub fn sources(engine: Eng<'_>) -> Res<Vec<SourceDto>> {
+    Ok(engine
+        .store
+        .list_sources()
+        .map_err(s)?
+        .into_iter()
+        .map(|x| SourceDto { id: x.id.0, name: x.name, path: x.path.to_string_lossy().into_owned(), online: x.online, last_scan_at: x.last_scan_at })
+        .collect())
+}
+
+#[tauri::command]
+pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
+    let p = Path::new(&path);
+    if !p.is_dir() {
+        return Err(format!("{path} is not a folder"));
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+    engine.store.add_source(&name, p).map_err(s)?;
+    app.asset_protocol_scope().allow_directory(p, true).map_err(s)?;
+    engine.start_index(app.clone());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_source(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
+    engine.stop_job();
+    engine.store.remove_source(&SourceId(id)).map_err(s)?;
+    engine.rewatch(app);
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    status: IndexStatus,
+    images: usize,
+    read: usize,
+    understood: usize,
+    seen: usize,
+    failed: usize,
+}
+
+#[tauri::command]
+pub fn overview(engine: Eng<'_>) -> Res<Overview> {
+    let LibraryStats { images, ocr_done, text_done, image_done, failed } = engine.store.stats().map_err(s)?;
+    let status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    Ok(Overview { status, images, read: ocr_done, understood: text_done, seen: image_done, failed })
+}
+
+#[tauri::command]
+pub fn start_index(app: AppHandle, engine: Eng<'_>) {
+    engine.start_index(app);
+}
+
+#[tauri::command]
+pub fn cancel_index(engine: Eng<'_>) {
+    engine.cancel_index();
+}
+
+#[tauri::command]
+pub fn reveal(path: String) -> Res<()> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err(format!("{path} no longer exists"));
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg("-R").arg(p).spawn().map_err(s)?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn().map_err(s)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn copy_file(from: String, to: String) -> Res<()> {
+    std::fs::copy(from, to).map(|_| ()).map_err(s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelStatus {
+    ready: bool,
+    missing_bytes: u64,
+    dir: String,
+}
+
+#[tauri::command]
+pub fn model_status(engine: Eng<'_>) -> ModelStatus {
+    let missing_bytes = engine.missing_model_bytes();
+    ModelStatus { ready: missing_bytes == 0, missing_bytes, dir: engine.models_dir().to_string_lossy().into_owned() }
+}
+
+#[tauri::command]
+pub fn download_models(app: AppHandle, engine: Eng<'_>) {
+    engine.download_models(app);
+}
+
+#[tauri::command]
+pub fn cancel_download(engine: Eng<'_>) {
+    engine.cancel_download();
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DupGroupDto {
+    cards: Vec<Card>,
+    /// Suggested files to move to the Trash; everything else in `cards` is kept.
+    trash: Vec<i64>,
+}
+
+#[tauri::command]
+pub async fn duplicates(engine: Eng<'_>) -> Res<Vec<DupGroupDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let groups = duplicate_groups(&e.store, &e.config().image_model_id(), NEAR_DUP).map_err(s)?;
+        let mut out = Vec::with_capacity(groups.len());
+        for g in groups {
+            let trash = trash_plan(&e.store, &g).map_err(s)?.into_iter().map(|id| id.0).collect();
+            out.push(DupGroupDto { cards: g.members.into_iter().map(|r| card(&e, r)).collect(), trash });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Moves files to the system Trash. Each inner list is the files to drop from one duplicate group; the request
+/// is re-checked against freshly computed groups (one copy of each quote always stays, never the same file twice).
+#[tauri::command]
+pub async fn trash_duplicates(app: AppHandle, engine: Eng<'_>, groups: Vec<Vec<i64>>) -> Res<usize> {
+    let e = engine.inner().clone();
+    let moved = blocking(move || {
+        let current = duplicate_groups(&e.store, &e.config().image_model_id(), NEAR_DUP).map_err(s)?;
+        let paths = files_to_trash(&current, &groups)?;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // only macOS changes the delete method
+        let mut trash = trash::TrashContext::default();
+        // Finder automation (the crate's default) needs an Apple Events permission prompt and entitlement.
+        #[cfg(target_os = "macos")]
+        trash::macos::TrashContextExtMacos::set_delete_method(&mut trash, trash::macos::DeleteMethod::NsFileManager);
+        trash.delete_all(&paths).map_err(s)?;
+        tracing::info!(files = paths.len(), "moved duplicates to the Trash");
+        Ok(paths.len())
+    })
+    .await?;
+    engine.start_index(app); // the scan notices the files are gone
+    Ok(moved)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailureDto {
+    id: i64,
+    name: String,
+    path: String,
+    thumb: Option<String>,
+    /// "reading" | "understanding" | "looking", matching the indexing phases.
+    stage: &'static str,
+    reason: String,
+}
+
+/// Images that could not be indexed, with the reason. Files no longer in the library are left out.
+#[tauri::command]
+pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::new();
+        for f in e.store.failures().map_err(s)? {
+            let Some(row) = f.files.into_iter().next() else { continue };
+            let thumb = thumbnail_path(&e.thumbs, &f.content_hash);
+            out.push(FailureDto {
+                id: row.id.0,
+                name: row.file.rel_path.rsplit('/').next().unwrap_or(&row.file.rel_path).to_string(),
+                path: row.abs_path.to_string_lossy().into_owned(),
+                thumb: thumb.exists().then(|| thumb.to_string_lossy().into_owned()),
+                stage: match f.stage {
+                    opal_core::types::Stage::Ocr => "reading",
+                    opal_core::types::Stage::TextEmbed => "understanding",
+                    opal_core::types::Stage::ImageEmbed => "looking",
+                },
+                reason: f.reason,
+            });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Clears failures (all, or only `ids`) and starts indexing so they are tried again.
+#[tauri::command]
+pub fn retry_failed(app: AppHandle, engine: Eng<'_>, ids: Option<Vec<i64>>) -> Res<()> {
+    match ids {
+        None => {
+            engine.store.retry_failed().map_err(s)?;
+        }
+        Some(ids) => {
+            for id in ids {
+                if let Some(row) = engine.store.image(ImageId(id)).map_err(s)? {
+                    engine.store.retry_failed_hash(&row.file.content_hash).map_err(s)?;
+                }
+            }
+        }
+    }
+    engine.start_index(app);
+    Ok(())
+}
+
+/// Plain-text report for bug reports: versions, machine, index counts and recent log lines, home folder hidden.
+#[tauri::command]
+pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
+    let st = engine.store.stats().map_err(s)?;
+    let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
+    let log_dir = app.path().app_log_dir().map_err(s)?;
+    let text = format!(
+        "Opal {version}\nOS: {os} {arch}\nMemory: {avail} free of {total}\nModels: {models} ({ready})\n\
+         Compute: GPU {gpu}, speed {speed}, {cores} cores\n\
+         Library: {images} images, {read} text read, {understood} understood, {seen} analyzed, {failed} need attention\n\
+         Index: {status:?}\n\n--- recent log ---\n{log}\n",
+        version = app.package_info().version,
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        avail = gb(opal_core::sys::available_memory()),
+        total = gb(opal_core::sys::total_memory()),
+        gpu = if opal_core::runtime::accelerate() { opal_core::runtime::accelerator().unwrap_or("on") } else { "off" },
+        speed = opal_core::runtime::speed().as_str(),
+        cores = opal_core::runtime::cores(),
+        models = engine.models_dir().display(),
+        ready = if engine.missing_model_bytes() == 0 { "ready" } else { "missing" },
+        images = st.images,
+        read = st.ocr_done,
+        understood = st.text_done,
+        seen = st.image_done,
+        failed = st.failed,
+        status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+        log = crate::logging::tail(&log_dir, 200),
+    );
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    Ok(crate::logging::redact_home(&text, &home))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsDto {
+    index_on_battery: bool,
+    use_gpu: bool,
+    /// "gentle" | "balanced" | "full"
+    index_speed: &'static str,
+}
+
+#[tauri::command]
+pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
+    let get = |k: &str| engine.store.setting(k).map_err(s);
+    Ok(SettingsDto {
+        index_on_battery: get(crate::engine::SETTING_INDEX_ON_BATTERY)?.as_deref() == Some("1"),
+        use_gpu: get(crate::engine::SETTING_USE_GPU)?.as_deref() == Some("1"),
+        index_speed: opal_core::runtime::speed().as_str(),
+    })
+}
+
+/// `value` is "true"/"false" for switches, or the option's name.
+#[tauri::command]
+pub fn set_setting(engine: Eng<'_>, key: String, value: String) -> Res<()> {
+    let flag = || match value.as_str() {
+        "true" => Ok("1"),
+        "false" => Ok("0"),
+        v => Err(format!("{key} expects true or false, not {v}")),
+    };
+    match key.as_str() {
+        "indexOnBattery" => engine.store.set_setting(crate::engine::SETTING_INDEX_ON_BATTERY, flag()?).map_err(s),
+        "useGpu" => {
+            engine.store.set_setting(crate::engine::SETTING_USE_GPU, flag()?).map_err(s)?;
+            engine.apply_compute_settings();
+            engine.reload_models();
+            Ok(())
+        }
+        "indexSpeed" => {
+            let speed = opal_core::runtime::Speed::parse(&value).ok_or_else(|| format!("unknown speed {value}"))?;
+            engine.store.set_setting(crate::engine::SETTING_INDEX_SPEED, speed.as_str()).map_err(s)?;
+            engine.apply_compute_settings();
+            engine.reload_models();
+            Ok(())
+        }
+        _ => Err(format!("unknown setting {key}")),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    /// Short name of the job ("Meaning").
+    title: &'static str,
+    /// What the model does for the user.
+    role: &'static str,
+    name: String,
+    repo: String,
+    bytes: u64,
+    ready: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    version: String,
+    models: Vec<ModelInfo>,
+    models_dir: String,
+    /// Built-in text recognition this platform provides.
+    ocr: &'static str,
+    /// "Core ML" / "DirectML"; null where no accelerator is built in.
+    accelerator: Option<&'static str>,
+    cores: usize,
+    memory_bytes: u64,
+}
+
+fn model_name(repo: &str) -> String {
+    let r = repo.to_ascii_lowercase();
+    if r.contains("embeddinggemma") {
+        "EmbeddingGemma 300M".into()
+    } else if r.contains("siglip2-so400m") {
+        "SigLIP 2 So400m".into()
+    } else {
+        repo.rsplit('/').next().unwrap_or(repo).into()
+    }
+}
+
+#[tauri::command]
+pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
+    let cfg = engine.config();
+    let dir = engine.models_dir();
+    let missing = opal_core::models::download::missing(dir, opal_core::models::TIER1);
+    let model = |title: &'static str, role: &'static str, repo: &str| {
+        let files = opal_core::models::TIER1.iter().filter(|f| f.repo == repo);
+        ModelInfo {
+            title,
+            role,
+            name: model_name(repo),
+            repo: repo.to_string(),
+            bytes: files.map(|f| f.size).sum(),
+            ready: !missing.iter().any(|f| f.repo == repo),
+        }
+    };
+    SystemInfo {
+        version: app.package_info().version.to_string(),
+        models: vec![
+            model("Meaning", "Finds quotes by what they say", &cfg.text_embedder.hf_repo),
+            model("Visual search", "Finds images by what they show", &cfg.image_embedder.hf_repo),
+        ],
+        models_dir: dir.display().to_string(),
+        ocr: if cfg!(target_os = "macos") { "Apple Vision" } else { "Windows OCR" },
+        accelerator: opal_core::runtime::accelerator(),
+        cores: opal_core::runtime::cores(),
+        memory_bytes: opal_core::sys::total_memory(),
+    }
+}

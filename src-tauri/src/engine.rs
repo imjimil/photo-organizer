@@ -1,0 +1,424 @@
+//! App state around `opal-core`: one store, lazily loaded models, one background indexing job.
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use opal_core::embed::{ImageEmbedder, ImageTextEmbedder, TextEmbedder};
+use opal_core::error::Result as CoreResult;
+use opal_core::jobs::{Gate, Tier1};
+use opal_core::library::{scan_source, CancelToken, Watcher};
+use opal_core::models::download::{download, missing, HttpFetch};
+use opal_core::models::{TIER1, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig};
+use opal_core::ocr::native_ocr;
+use opal_core::store::Store;
+use opal_core::types::Stage;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+const MODELS_TOML: &str = include_str!("../../eval/models.toml");
+
+/// Quiet time after the last file change before a watched folder is rescanned.
+const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
+/// Search models free themselves after this long unused.
+const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
+/// Indexing waits while less than this is free, so the Mac never swap-thrashes.
+const MIN_FREE_MEMORY: u64 = 1536 * 1024 * 1024;
+pub const SETTING_INDEX_ON_BATTERY: &str = "index_on_battery";
+/// "1": models may run on the GPU / Neural Engine (Core ML on macOS, DirectML on Windows).
+pub const SETTING_USE_GPU: &str = "use_gpu";
+/// "gentle" | "balanced" | "full": how much of the machine indexing may use.
+pub const SETTING_INDEX_SPEED: &str = "index_speed";
+
+/// What search needs: the text embedder and the image model's text tower (~4 GB). Indexing shares `text`.
+pub struct SearchModels {
+    pub text: Arc<dyn TextEmbedder>,
+    pub image_text: Box<dyn ImageTextEmbedder>,
+    pub weights: FusionWeights,
+}
+
+/// The image tower (~1.7 GB file), loaded on the first image batch and freed when the job ends.
+struct LazyVision<'a> {
+    cfg: &'a ModelConfig,
+    dir: &'a Path,
+    id: String,
+    slot: Mutex<Option<Box<dyn ImageEmbedder>>>,
+}
+
+impl ImageEmbedder for LazyVision<'_> {
+    fn model_id(&self) -> &str {
+        &self.id
+    }
+    fn dim(&self) -> usize {
+        self.cfg.image_embedder.dim
+    }
+    fn embed_images(&self, paths: &[&Path]) -> Vec<CoreResult<Vec<f32>>> {
+        let mut slot = self.slot.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_none() {
+            match load_image_embedder(self.cfg, self.dir) {
+                Ok(m) => *slot = Some(m),
+                Err(e) => return paths.iter().map(|_| Err(opal_core::error::Error::Model(e.to_string()))).collect(),
+            }
+        }
+        slot.as_ref().map(|m| m.embed_images(paths)).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexStatus {
+    pub running: bool,
+    /// "scanning" | "reading" (OCR) | "understanding" (text) | "looking" (image) | "idle"
+    pub phase: &'static str,
+    pub done: usize,
+    pub total: usize,
+    pub error: Option<String>,
+    /// Why indexing is waiting ("Paused on battery"), if it is.
+    pub paused: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadEvent {
+    pub file: String,
+    pub done: u64,
+    pub total: u64,
+    pub error: Option<String>,
+    pub finished: bool,
+}
+
+/// `OPAL_MODELS_DIR`, else an already complete `~/opal-models` (developer machines), else `<app data>/models`.
+fn resolve_models_dir(data_dir: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("OPAL_MODELS_DIR") {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join("opal-models"));
+    match home {
+        Some(dir) if missing(&dir, TIER1).is_empty() => dir,
+        _ => data_dir.join("models"),
+    }
+}
+
+pub struct Engine {
+    pub store: Arc<Store>,
+    pub thumbs: PathBuf,
+    models_dir: PathBuf,
+    cfg: ModelConfig,
+    text: Mutex<Option<Arc<dyn TextEmbedder>>>,
+    search_models: Mutex<Option<(Arc<SearchModels>, Instant)>>,
+    job: Mutex<Option<CancelToken>>,
+    download: Mutex<Option<CancelToken>>,
+    /// The watcher and the roots it was armed with (rebuilt only when they change).
+    watcher: Mutex<Option<(Watcher, Vec<PathBuf>)>>,
+    /// A change arrived while indexing ran: index once more when it finishes.
+    rerun: AtomicBool,
+    /// Set by Pause; folder changes don't restart indexing until the user resumes or rescans.
+    paused: AtomicBool,
+    pub status: Arc<Mutex<IndexStatus>>,
+}
+
+fn phase(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Ocr => "reading",
+        Stage::TextEmbed => "understanding",
+        Stage::ImageEmbed => "looking",
+    }
+}
+
+impl Engine {
+    pub fn open(data_dir: PathBuf, cache_dir: PathBuf) -> Result<Self, String> {
+        std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+        let store = Store::open(&data_dir.join("opal.db")).map_err(|e| e.to_string())?;
+        let models_dir = resolve_models_dir(&data_dir);
+        opal_core::runtime::set_cache_dir(cache_dir.join("compiled-models"));
+        let engine = Self {
+            store: Arc::new(store),
+            thumbs: cache_dir.join("thumbs-v2"),
+            models_dir,
+            cfg: ModelConfig::from_toml(MODELS_TOML).map_err(|e| e.to_string())?,
+            text: Mutex::new(None),
+            search_models: Mutex::new(None),
+            job: Mutex::new(None),
+            download: Mutex::new(None),
+            watcher: Mutex::new(None),
+            rerun: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            status: Arc::new(Mutex::new(IndexStatus { phase: "idle", ..Default::default() })),
+        };
+        engine.apply_compute_settings();
+        Ok(engine)
+    }
+
+    /// Hands Settings' GPU and speed choices to the runtime; models loaded from now on use them.
+    pub fn apply_compute_settings(&self) {
+        let get = |k: &str| self.store.setting(k).ok().flatten();
+        opal_core::runtime::set_accelerate(get(SETTING_USE_GPU).as_deref() == Some("1"));
+        let speed = get(SETTING_INDEX_SPEED).as_deref().and_then(opal_core::runtime::Speed::parse);
+        opal_core::runtime::set_speed(speed.unwrap_or(opal_core::runtime::Speed::Balanced));
+    }
+
+    /// After a compute setting changes: frees loaded models so the next search reloads them with the new
+    /// options. A running index keeps its models; the change applies to its next run.
+    pub fn reload_models(&self) {
+        if self.job.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
+            return;
+        }
+        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    pub fn config(&self) -> &ModelConfig {
+        &self.cfg
+    }
+
+    pub fn models_dir(&self) -> &Path {
+        &self.models_dir
+    }
+
+    /// Bytes still to download; 0 means search and indexing can run.
+    pub fn missing_model_bytes(&self) -> u64 {
+        missing(&self.models_dir, TIER1).iter().map(|f| f.size).sum()
+    }
+
+    /// Downloads missing models in the background, emitting `model-download`; starts indexing when done.
+    /// No-op while a download is running.
+    pub fn download_models(self: &Arc<Self>, app: AppHandle) {
+        let cancel = {
+            let mut slot = self.download.lock().unwrap_or_else(|p| p.into_inner());
+            if slot.is_some() {
+                return;
+            }
+            let c = CancelToken::new();
+            *slot = Some(c.clone());
+            c
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let emit = |e: DownloadEvent| {
+                let _ = app.emit("model-download", e);
+            };
+            let result = download(&me.models_dir, TIER1, &HttpFetch::default(), &cancel, &|p| {
+                emit(DownloadEvent { file: p.file, done: p.done, total: p.total, error: None, finished: false })
+            });
+            *me.download.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            let error = match result {
+                Ok(()) => None,
+                Err(opal_core::error::Error::Cancelled) => Some("cancelled".to_string()),
+                Err(e) => Some(e.to_string()),
+            };
+            let ok = error.is_none();
+            emit(DownloadEvent { file: String::new(), done: 0, total: 0, error, finished: true });
+            if ok {
+                me.start_index(app.clone());
+            }
+        });
+    }
+
+    pub fn cancel_download(&self) {
+        if let Some(c) = self.download.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            c.cancel();
+        }
+    }
+
+    fn missing(&self, e: opal_core::error::Error) -> String {
+        format!("Search models not found in {}: {e}", self.models_dir.display())
+    }
+
+    /// The text embedder (~1.2 GB), shared by search and indexing.
+    fn text_model(&self) -> Result<Arc<dyn TextEmbedder>, String> {
+        let mut slot = self.text.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(t) = slot.as_ref() {
+            return Ok(t.clone());
+        }
+        let t: Arc<dyn TextEmbedder> = Arc::from(load_text_embedder(&self.cfg, &self.models_dir).map_err(|e| self.missing(e))?);
+        *slot = Some(t.clone());
+        Ok(t)
+    }
+
+    /// Loads the search models on first use (~1.5 s) and keeps them until [`IDLE_UNLOAD`] passes unused.
+    pub fn search_models(&self) -> Result<Arc<SearchModels>, String> {
+        let mut slot = self.search_models.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((m, used)) = slot.as_mut() {
+            *used = Instant::now();
+            return Ok(m.clone());
+        }
+        let m = Arc::new(SearchModels {
+            text: self.text_model()?,
+            image_text: load_image_text_embedder(&self.cfg, &self.models_dir).map_err(|e| self.missing(e))?,
+            weights: self.cfg.fusion,
+        });
+        *slot = Some((m.clone(), Instant::now()));
+        Ok(m)
+    }
+
+    /// Frees models nobody used for [`IDLE_UNLOAD`]. Called once a minute by the idle ticker.
+    fn unload_idle(&self) {
+        let idle = {
+            let mut slot = self.search_models.lock().unwrap_or_else(|p| p.into_inner());
+            let idle = slot.as_ref().is_some_and(|(_, used)| used.elapsed() >= IDLE_UNLOAD);
+            if idle {
+                *slot = None;
+            }
+            slot.is_none()
+        };
+        let indexing = self.job.lock().unwrap_or_else(|p| p.into_inner()).is_some();
+        if idle && !indexing {
+            *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+    }
+
+    pub fn start_idle_ticker(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(60));
+            match me.upgrade() {
+                Some(e) => e.unload_idle(),
+                None => return,
+            }
+        });
+    }
+
+    /// `Wait` on battery (unless allowed in Settings) or when free memory is low.
+    fn gate(&self) -> Gate {
+        let allow_battery = self.store.setting(SETTING_INDEX_ON_BATTERY).ok().flatten().as_deref() == Some("1");
+        if !allow_battery && opal_core::sys::on_battery() {
+            Gate::Wait("Paused on battery")
+        } else if opal_core::sys::available_memory() < MIN_FREE_MEMORY {
+            Gate::Wait("Waiting for free memory")
+        } else {
+            Gate::Go
+        }
+    }
+
+    /// Pause: stops the running job and keeps folder changes from restarting it.
+    pub fn cancel_index(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        self.stop_job();
+    }
+
+    /// Stops the running job without pausing (e.g. before removing a folder).
+    pub fn stop_job(&self) {
+        if let Some(c) = self.job.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            c.cancel();
+        }
+    }
+
+    /// Watches every enabled source; changes start an incremental index. Call after sources change.
+    pub fn rewatch(self: &Arc<Self>, app: AppHandle) {
+        // Roots that exist now: a drive that came back online must be re-armed, an unchanged set is left alone
+        // (re-creating the watcher restarts the OS event stream).
+        let roots: Vec<PathBuf> =
+            self.store.list_sources().map(|v| v.into_iter().filter(|s| s.enabled && s.path.is_dir()).map(|s| s.path).collect()).unwrap_or_default();
+        if self.watcher.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|(_, armed)| *armed == roots) {
+            return;
+        }
+        let me = Arc::downgrade(self);
+        let on_change = Box::new(move || {
+            if let Some(e) = me.upgrade() {
+                if !e.paused.load(Ordering::SeqCst) {
+                    e.start_index(app.clone());
+                }
+            }
+        });
+        let mut slot = self.watcher.lock().unwrap_or_else(|p| p.into_inner());
+        *slot = None; // stop the old watcher first
+        match Watcher::start(roots.clone(), WATCH_DEBOUNCE, on_change) {
+            Ok(w) => *slot = Some((w, roots)),
+            Err(e) => tracing::warn!("folder watching unavailable: {e}"),
+        }
+    }
+
+    /// Scans every source, then runs Tier 1. While a job is running, queues one more run. Emits `index-status`.
+    /// Any start (Resume, Rescan, a new folder…) ends a user pause; folder changes alone never call this while paused.
+    pub fn start_index(self: &Arc<Self>, app: AppHandle) {
+        self.paused.store(false, Ordering::SeqCst);
+        let cancel = {
+            let mut job = self.job.lock().unwrap_or_else(|p| p.into_inner());
+            if job.is_some() {
+                self.rerun.store(true, Ordering::SeqCst);
+                return;
+            }
+            let c = CancelToken::new();
+            *job = Some(c.clone());
+            c
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            lower_thread_priority();
+            opal_core::runtime::background(true);
+            let set = |s: IndexStatus| {
+                *me.status.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
+                let _ = app.emit("index-status", s);
+            };
+            let result = loop {
+                me.rerun.store(false, Ordering::SeqCst);
+                set(IndexStatus { running: true, phase: "scanning", ..Default::default() });
+                let r = me.run_index(&cancel, &set);
+                if r.is_err() || !me.rerun.load(Ordering::SeqCst) {
+                    break r;
+                }
+            };
+            *me.job.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            me.rewatch(app.clone()); // re-arms roots that came back online
+            // A change that landed between the last check and releasing the job must not be lost;
+            // a paused (cancelled) run is not restarted by queued changes.
+            let rerun = me.rerun.swap(false, Ordering::SeqCst);
+            if rerun && result.is_ok() {
+                me.start_index(app.clone());
+                return;
+            }
+            let error = match result {
+                Err(e) if e != "cancelled" => Some(e),
+                _ => None,
+            };
+            set(IndexStatus { running: false, phase: "idle", error, ..Default::default() });
+            opal_core::runtime::background(false);
+            me.unload_idle();
+        });
+    }
+
+    fn run_index(&self, cancel: &CancelToken, set: &dyn Fn(IndexStatus)) -> Result<(), String> {
+        let err = |e: opal_core::error::Error| match e {
+            opal_core::error::Error::Cancelled => "cancelled".to_string(),
+            e => e.to_string(),
+        };
+        let sources = self.store.list_sources().map_err(err)?;
+        for (i, s) in sources.iter().filter(|s| s.enabled).enumerate() {
+            set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), ..Default::default() });
+            opal_core::runtime::install(|| scan_source(&self.store, s, &self.thumbs, cancel)).map_err(err)?;
+        }
+        if self.missing_model_bytes() > 0 {
+            return Ok(()); // browsing works after the scan; Tier 1 starts once Setup has downloaded the models
+        }
+        let ocr = native_ocr().map_err(err)?;
+        let (text_id, image_id) = (self.cfg.text_model_id(), self.cfg.image_model_id());
+        let ocr_work = if ocr.degraded() {
+            // Text already read by the fallback model is kept until the accurate model works again (next launch).
+            self.store.has_pending_except(Stage::Ocr, ocr.engine_id(), &format!("{}-fast", ocr.engine_id())).map_err(err)?
+        } else {
+            self.store.has_pending(&[(Stage::Ocr, ocr.engine_id())]).map_err(err)?
+        };
+        let stages = [(Stage::TextEmbed, text_id.as_str()), (Stage::ImageEmbed, image_id.as_str())];
+        if !ocr_work && !self.store.has_pending(&stages).map_err(err)? {
+            return Ok(()); // nothing new: don't load ~1.2 GB of models just to find that out
+        }
+        let text = self.text_model()?;
+        let vision = LazyVision { cfg: &self.cfg, dir: &self.models_dir, id: self.cfg.image_model_id(), slot: Mutex::new(None) };
+        let gate = || self.gate();
+        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, gate: &gate };
+        tier1
+            .run(cancel, &|p| {
+                set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) })
+            })
+            .map_err(err)?;
+        Ok(()) // `vision` drops here, freeing the image tower
+    }
+}
+
+/// Indexing threads run at utility QoS so the UI and other apps stay responsive.
+fn lower_thread_priority() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+}

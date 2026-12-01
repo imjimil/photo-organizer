@@ -1,0 +1,86 @@
+//! Favorites and albums, keyed by content so they survive renames, moves and copies.
+use rusqlite::{params, OptionalExtension};
+
+use super::{now, Album, Store};
+use crate::error::Result;
+use crate::types::ContentHash;
+
+impl Store {
+    pub fn set_favorite(&self, hashes: &[ContentHash], on: bool) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            if on {
+                tx.execute("INSERT OR IGNORE INTO favorites (content_hash, added_at) VALUES (?, ?)", params![h.0, now()])?;
+            } else {
+                tx.execute("DELETE FROM favorites WHERE content_hash = ?", [&h.0])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn create_album(&self, name: &str) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute("INSERT INTO albums (name, created_at) VALUES (?, ?)", params![name.trim(), now()])?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn rename_album(&self, id: i64, name: &str) -> Result<()> {
+        self.conn().execute("UPDATE albums SET name = ? WHERE id = ?", params![name.trim(), id])?;
+        Ok(())
+    }
+
+    pub fn delete_album(&self, id: i64) -> Result<()> {
+        self.conn().execute("DELETE FROM albums WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// Albums by name, with the number of visible items and the most recently added item as cover.
+    pub fn albums(&self) -> Result<Vec<Album>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT a.id, a.name,
+                    (SELECT COUNT(*) FROM album_items x WHERE x.album_id = a.id
+                       AND EXISTS (SELECT 1 FROM images i JOIN sources s ON s.id = i.source_id
+                                   WHERE i.content_hash = x.content_hash AND i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1)),
+                    (SELECT content_hash FROM album_items x WHERE x.album_id = a.id ORDER BY added_at DESC LIMIT 1)
+             FROM albums a ORDER BY a.name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Album { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize, cover: r.get::<_, Option<String>>(3)?.map(ContentHash) })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_to_album(&self, id: i64, hashes: &[ContentHash]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute("INSERT OR IGNORE INTO album_items (album_id, content_hash, added_at) VALUES (?, ?, ?)", params![id, h.0, now()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_from_album(&self, id: i64, hashes: &[ContentHash]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute("DELETE FROM album_items WHERE album_id = ? AND content_hash = ?", params![id, h.0])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn albums_for(&self, h: &ContentHash) -> Result<Vec<i64>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT album_id FROM album_items WHERE content_hash = ? ORDER BY album_id")?;
+        let rows = stmt.query_map([&h.0], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn is_favorite(&self, h: &ContentHash) -> Result<bool> {
+        Ok(self.conn().query_row("SELECT 1 FROM favorites WHERE content_hash = ?", [&h.0], |_| Ok(())).optional()?.is_some())
+    }
+}

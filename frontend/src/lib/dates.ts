@@ -1,0 +1,31 @@
+/** When the quote was saved: a date in the file name (most screenshot/export names carry one), else the file time. */
+export function dateOf(c: { name: string; mtime: number }): Date {
+  const m = c.name.match(/(20\d{2}|19\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/)
+  if (m) {
+    const [y, mo, d] = [+m[1], +m[2], +m[3]]
+    const date = new Date(y, mo - 1, d)
+    if (mo >= 1 && mo <= 12 && date.getDate() === d) return date
+  }
+  return new Date(c.mtime * 1000)
+}
+
+export const dayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** "Today", "Yesterday", "Tue, Nov 18", or "Nov 18, 2024" outside the current year. */
+export function dayLabel(d: Date, now = new Date()): string {
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000)
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+export const longDate = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+
+/** Newest first by the date shown in day headers (stable for equal days). */
+export function byDateDesc<T extends { name: string; mtime: number }>(items: T[]): T[] {
+  return items
+    .map((c, i) => ({ c, i, t: dateOf(c).getTime() }))
+    .sort((a, b) => b.t - a.t || a.i - b.i)
+    .map((x) => x.c)
+}

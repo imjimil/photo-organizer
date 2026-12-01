@@ -1,813 +1,1018 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  createAlbum,
-  getAlbums,
-  getCollections,
-  getStats,
-  isDesktopShell,
-  reorderAlbums,
-  search,
-  thumbUrl,
-  type AlbumSummary,
-  type CollectionSummary,
-  type SearchPlanSummary,
-  type SearchResult,
-  type SourceSummary,
-} from './api/client'
-import { AlbumPicker } from './components/AlbumPicker'
-import { NewAlbumSheet } from './components/NewAlbumSheet'
-import { AlbumSheet } from './components/AlbumSheet'
-import { BottomNav } from './components/BottomNav'
-import { CollectionDetailHeader } from './components/CollectionDetailHeader'
-import { CollectionsView } from './components/CollectionsView'
-import { ContextHint } from './components/ContextHint'
-import { OnboardingView } from './components/OnboardingView'
-import { IndexProgressBanner } from './components/IndexProgressBanner'
-import { SourcesSettings } from './components/SourcesSettings'
-import { DiscoverView } from './components/DiscoverView'
-import { Lightbox } from './components/Lightbox'
-import { PhotoGrid } from './components/PhotoGrid'
-import { SearchView } from './components/SearchView'
-import { SelectionBar } from './components/SelectionBar'
-import { EdgeRail, type AppView } from './components/EdgeRail'
-import { LibraryToolbar } from './components/LibraryToolbar'
-import { MobileHeader } from './components/MobileHeader'
-import { Titlebar } from './components/Titlebar'
-import {
-  defaultCollectionScope,
-  type CollectionScope,
-} from './components/LibraryBar'
-import { useBrowseFeed } from './hooks/useBrowseFeed'
-import { useDebouncedValue } from './hooks/useDebouncedValue'
-import { useDismissibleHint } from './hooks/useDismissibleHint'
-import { useTheme } from './hooks/useTheme'
-import { useToast } from './hooks/useToast'
-import { useSearchHistory } from './hooks/useSearchHistory'
-import { useIndexJob } from './hooks/useIndexJob'
-import { useSources } from './hooks/useSources'
-import { formatSourcesLabel } from './utils/sourcesLabel'
-import { LibraryEmpty } from './components/LibraryEmpty'
-import {
-  apiSearchQuery,
-  chipsAreActive,
-  chipsFromPlan,
-  defaultChipState,
-  type SearchChipState,
-} from './search/plan'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { api, isMac, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
+import { Grid } from './components/Grid'
+import { Icon } from './components/Icon'
+import { Menu, type MenuEntry } from './components/Menu'
+import { SettingsSheet, type SettingsPage, type Theme } from './components/SettingsSheet'
+import { Sidebar } from './components/Sidebar'
+import { Toolbar } from './components/Toolbar'
+import { TitleBar } from './components/TitleBar'
+import { WindowControls } from './components/WindowControls'
+import { SearchField } from './components/SearchField'
+import { Viewer } from './components/Viewer'
+import { Welcome } from './components/Welcome'
+import { Setup } from './components/Setup'
+import { Duplicates } from './components/Duplicates'
+import { AttentionSheet } from './components/AttentionSheet'
+import { ShortcutsSheet } from './components/ShortcutsSheet'
+import type { MenuId } from './lib/shortcuts'
+import { copyImage, copyText } from './lib/clipboard'
+import { byDateDesc, dateOf } from './lib/dates'
+import { remember } from './lib/recent'
+import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
+import { termsOf } from './lib/text'
+import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
+import { cssMs } from './lib/motion'
 
-const ONBOARDING_SKIP_KEY = 'opal-onboarding-skipped'
+const PAGE = 400
+
+/** ⌘/Ctrl + key → command; the macOS menu shows the same accelerators. */
+const KEY_COMMANDS: Record<string, MenuId> = {
+  f: 'find',
+  o: 'add-folder',
+  r: 'rescan',
+  ',': 'settings',
+  '=': 'zoom-in',
+  '+': 'zoom-in',
+  '-': 'zoom-out',
+  '1': 'view-all',
+  '2': 'view-favorites',
+  '3': 'view-recent',
+  '4': 'view-duplicates',
+  '/': 'shortcuts',
+}
+/** Sidebar width bounds; dragging below SIDEBAR_SNAP collapses it (Finder, Photos). */
+const SIDEBAR_MIN = 190
+const SIDEBAR_MAX = 340
+const SIDEBAR_DEFAULT = 236
+const SIDEBAR_SNAP = 150
+const clampSide = (w: number) => Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(w)))
+const dayRange = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+
+const IDLE: IndexStatus = { running: false, phase: 'idle', done: 0, total: 0, error: null, paused: null }
+type Filter = 'all' | 'words' | 'visual'
+
+const stored = <T,>(key: string, fallback: T): T => {
+  try {
+    const v = localStorage.getItem(key)
+    return v === null ? fallback : (JSON.parse(v) as T)
+  } catch {
+    return fallback
+  }
+}
+const store = (key: string, v: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(v))
+  } catch {
+    /* per-device preference only */
+  }
+}
 
 export default function App() {
-  const desktop = isDesktopShell()
-  const { toast } = useToast()
-  const { mode: themeMode, cycle: cycleTheme } = useTheme()
-  const selectHint = useDismissibleHint('opal-hint-select')
-  const searchHint = useDismissibleHint('opal-hint-search')
-  const searchAbortRef = useRef<AbortController | null>(null)
-  const { items: searchHistory, record: recordSearchHistory, clear: clearSearchHistory } =
-    useSearchHistory()
-  const [view, setView] = useState<AppView>('search')
-  const [collectionScope, setCollectionScope] = useState<CollectionScope>(defaultCollectionScope)
+  const [view, setView] = useState<View>({ kind: 'all' })
+  const [cards, setCards] = useState<Card[]>([])
+  const [more, setMore] = useState(true)
   const [query, setQuery] = useState('')
-  const debouncedQuery = useDebouncedValue(query, 400)
-  const [chips, setChips] = useState<SearchChipState>(defaultChipState)
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([])
-  const [searchPlan, setSearchPlan] = useState<SearchPlanSummary | null>(null)
-  const [searching, setSearching] = useState(false)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [discoverIds, setDiscoverIds] = useState<string[]>([])
-  const [statsTotal, setStatsTotal] = useState(0)
-  const [collections, setCollections] = useState<CollectionSummary[]>([])
-  const [albums, setAlbums] = useState<AlbumSummary[]>([])
-  const [feedSort, setFeedSort] = useState<'date' | 'random'>('date')
-  const [managingAlbum, setManagingAlbum] = useState<AlbumSummary | null>(null)
-  const [newAlbumOpen, setNewAlbumOpen] = useState(false)
-  const [newAlbumName, setNewAlbumName] = useState('')
-  const [selectionMode, setSelectionMode] = useState(false)
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [bulkAlbumOpen, setBulkAlbumOpen] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [onboardingDone, setOnboardingDone] = useState(false)
-  const [onboardingSkipped, setOnboardingSkipped] = useState(
-    () => localStorage.getItem(ONBOARDING_SKIP_KEY) === '1',
+  const [filter, setFilter] = useState<Filter>('all')
+  const [folderFilter, setFolderFilter] = useState<string | null>(null)
+  const [result, setResult] = useState<SearchResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [selection, setSelection] = useState<Set<number>>(new Set())
+  const [anchor, setAnchor] = useState<number | null>(null)
+  const [zoom, setZoomState] = useState(() => clampZoom(stored('opal.zoom', DEFAULT_ZOOM)))
+  const [animate, setAnimate] = useState(false)
+  const [viewer, setViewer] = useState<{ index: number; origin: DOMRect } | null>(null)
+  // The viewer opens on the photo alone; the details panel is one click (or ⌘I) away and remembered.
+  const [infoOpen, setInfoOpen] = useState(() => stored('opal.details', false))
+  const [features, setFeatures] = useState(() => stored('opal.features', true))
+  const [albums, setAlbums] = useState<Album[]>([])
+  const [sources, setSources] = useState<Source[] | null>(null)
+  const [overview, setOverview] = useState<Overview | null>(null)
+  const [status, setStatus] = useState<IndexStatus>(IDLE)
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
+  const [renaming, setRenaming] = useState<number | 'new' | null>(null)
+  const [settings, setSettings] = useState(false)
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('library')
+  const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
+  const [dropping, setDropping] = useState(false)
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+  const [scrolled, setScrolled] = useState(false)
+  const [side, setSide] = useState(() => ({ open: stored('opal.sidebar.open', true), width: clampSide(stored('opal.sidebar.width', SIDEBAR_DEFAULT)) }))
+  const [resizing, setResizing] = useState(false)
+  const [sliding, setSliding] = useState(false)
+  /** Indices of the first and last quotes on screen, for the "dates in view" subtitle. */
+  const [inView, setInView] = useState<[number, number] | null>(null)
+  const topbar = useRef<HTMLDivElement>(null)
+  const [topH, setTopH] = useState(52)
+  const [shortcuts, setShortcuts] = useState(false)
+  const [attention, setAttention] = useState<Failure[] | null | false>(false)
+  const [prefs, setPrefs] = useState<Settings | null>(null)
+  const [system, setSystem] = useState<SystemInfo | null>(null)
+  const [sort, setSort] = useState<Sort>({ kind: 'newest' })
+  /** Groups, null while computing, or an error message. */
+  const [dupes, setDupes] = useState<DupGroup[] | string | null>(null)
+  const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
+  const [models, setModels] = useState<ModelStatus | null>(null)
+  const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
+    progress: null,
+    running: false,
+    error: null,
+  })
+  const searchRef = useRef<HTMLInputElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const loading = useRef(false)
+  const seq = useRef(0)
+
+  const searching = query.trim() !== ''
+  const grouped = !searching && !similarTo && sort.kind === 'newest' && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
+  const shown = useMemo(
+    () => (similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards),
+    [similarTo, searching, result, grouped, cards],
   )
 
-  const {
-    sources,
-    activeSources,
-    loading: sourcesLoading,
-    pickAndAdd,
-    remove: removeSource,
-    rescan,
-    refresh: refreshSources,
-    hasSources,
-  } = useSources()
-  const sourcesLabel = formatSourcesLabel(activeSources)
-  const openSources = useCallback(() => setSettingsOpen(true), [])
-  const { status: indexStatus, searchPartial } = useIndexJob()
-
-  const showOnboarding =
-    desktop &&
-    !sourcesLoading &&
-    !hasSources &&
-    !onboardingSkipped &&
-    !onboardingDone
-
-  const inCollectionDetail = collectionScope.kind !== 'grid'
-
-  const collectionBrowseOptions =
-    collectionScope.kind === 'album'
-      ? { album: collectionScope.id }
-      : collectionScope.kind === 'folder'
-        ? { folder: collectionScope.id }
-        : collectionScope.kind === 'source'
-          ? { source_id: collectionScope.id }
-          : {}
-
-  const {
-    items: libraryItems,
-    loading: libraryLoading,
-    error: libraryError,
-    hasMore: libraryHasMore,
-    loadMore: loadMoreLibrary,
-    total: libraryTotal,
-    reload: reloadLibrary,
-  } = useBrowseFeed(feedSort, {})
-
-  useEffect(() => {
-    if (indexStatus.browse_ready > 0) {
-      reloadLibrary()
-      getStats().then((s) => setStatsTotal(s.browse_ready)).catch(() => {})
-    }
-  }, [indexStatus.browse_ready, reloadLibrary])
-
-  const {
-    items: collectionItems,
-    loading: collectionLoading,
-    error: collectionError,
-    hasMore: collectionHasMore,
-    loadMore: loadMoreCollection,
-    total: collectionTotal,
-    reload: reloadCollection,
-  } = useBrowseFeed(feedSort, collectionBrowseOptions, view === 'collections' && inCollectionDetail)
-
-  const activeGridItems = view === 'collections' && inCollectionDetail ? collectionItems : libraryItems
-
-  const refreshAlbums = useCallback(() => {
-    getAlbums()
-      .then((r) => setAlbums(r.albums))
-      .catch(() => toast('Could not load albums', 'error'))
-  }, [toast])
-
-  const handleReorderAlbums = useCallback(async (albumIds: string[]) => {
-    try {
-      await reorderAlbums(albumIds)
-      refreshAlbums()
-    } catch {
-      toast('Could not save album order', 'error')
-      refreshAlbums()
-    }
-  }, [refreshAlbums, toast])
-
-  const exitSelection = useCallback(() => {
-    setSelectionMode(false)
-    setSelectedIds(new Set())
-    setBulkAlbumOpen(false)
+  const toggleSidebar = useCallback(() => {
+    setSide((s) => {
+      store('opal.sidebar.open', !s.open)
+      return { ...s, open: !s.open }
+    })
+    // The grid holds its layout while the sidebar slides, then re-flows once with its tiles animating.
+    setSliding(true)
+    const ms = cssMs('--t-smooth', 580)
+    window.setTimeout(() => {
+      setSliding(false)
+      setAnimate(true)
+      window.setTimeout(() => setAnimate(false), ms + 50)
+    }, ms)
   }, [])
 
-  useEffect(() => {
-    getStats()
-      .then((s) => setStatsTotal(s.browse_ready))
-      .catch(() => toast('Could not reach the API. Start it with npm run dev:api', 'error'))
-    getCollections()
-      .then((r) => setCollections(r.collections))
-      .catch(() => {})
-    refreshAlbums()
-  }, [refreshAlbums, toast])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
-        e.preventDefault()
-        setView('search')
-        requestAnimationFrame(() => {
-          document.querySelector<HTMLInputElement>('input[type=search]')?.focus()
-        })
-      }
-      if (e.key === 'Escape' && selectionMode) {
-        exitSelection()
-      }
+  /** Drag the sidebar's edge to resize it; drag far enough left and it tucks away. Double-click resets. */
+  const resizeSidebar = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    const x0 = e.clientX
+    const w0 = side.open ? side.width : 0
+    setResizing(true)
+    let last = side
+    const move = (ev: PointerEvent) => {
+      const w = w0 + ev.clientX - x0
+      last = w < SIDEBAR_SNAP ? { ...side, open: false } : { open: true, width: clampSide(w) }
+      setSide(last)
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [selectionMode, exitSelection])
+    const up = () => {
+      setResizing(false)
+      store('opal.sidebar.open', last.open)
+      store('opal.sidebar.width', last.width)
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
 
-  const runSearch = useCallback(
-    async (term: string, activeChips: SearchChipState) => {
-      const q = apiSearchQuery(term, activeChips)
-      if (!q) {
-        setSearchResults([])
-        setSearchPlan(null)
-        setSearching(false)
-        return
-      }
+  // The toolbar floats over the grid; the grid starts below it and scrolls underneath.
+  useLayoutEffect(() => {
+    const el = topbar.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setTopH(el.offsetHeight))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
-      searchAbortRef.current?.abort()
-      const controller = new AbortController()
-      searchAbortRef.current = controller
+  const toast = useCallback((msg: string) => {
+    setToastMsg(msg)
+    window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), 2000)
+  }, [])
 
-      setSearching(true)
+  // ---------- data ----------
+
+  const refreshMeta = useCallback(async () => {
+    const [s, o, a] = await Promise.all([api.sources(), api.overview(), api.albums()])
+    setSources(s)
+    setOverview(o)
+    setStatus(o.status)
+    setAlbums(a)
+  }, [])
+
+  const viewRef = useRef(view)
+  useEffect(() => {
+    viewRef.current = view
+  }, [view])
+
+  const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort) => {
+    if (loading.current && !reset) return
+    if (v.kind === 'duplicates') {
+      let groups: DupGroup[] | string
       try {
-        const data = await search(
-          q,
-          48,
-          {
-            match: activeChips.match,
-            hasText: activeChips.content,
-            folder: activeChips.folder,
-          },
-          controller.signal,
-        )
-        if (controller.signal.aborted) return
-        setSearchResults(data.results)
-        setSearchPlan(data.plan)
-        if (data.results.length > 0) {
-          recordSearchHistory(term.trim() || q.trim(), data.plan)
-        }
-      } catch {
-        if (controller.signal.aborted) return
-        setSearchResults([])
-        setSearchPlan(null)
-        toast('Search failed. Check that the API is running.', 'error')
-      } finally {
-        if (!controller.signal.aborted) setSearching(false)
+        groups = await api.duplicates()
+      } catch (e) {
+        groups = String(e)
       }
-    },
-    [recordSearchHistory, toast],
-  )
-
-  useEffect(() => {
-    if (view !== 'search') return
-    runSearch(debouncedQuery, chips)
-  }, [debouncedQuery, chips, view, runSearch])
-
-  useEffect(() => {
-    return () => searchAbortRef.current?.abort()
-  }, [])
-
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  const selectId = useCallback((id: string) => {
-    setSelectionMode(true)
-    setSelectedIds((prev) => new Set(prev).add(id))
-  }, [])
-
-  const deselectId = useCallback((id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev)
-      next.delete(id)
-      return next
-    })
-  }, [])
-
-  const beginSelection = (id: string) => {
-    setSelectionMode(true)
-    setSelectedIds((prev) => new Set(prev).add(id))
-  }
-
-  const selectAllVisible = () => {
-    setSelectionMode(true)
-    setSelectedIds(new Set(activeGridItems.map((item) => item.id)))
-  }
-
-  const enterSelectionMode = () => {
-    setSelectionMode(true)
-    setSelectedIds(new Set())
-  }
-
-  const clearSelection = () => {
-    setSelectedIds(new Set())
-  }
-
-  const handleGridMainClick = (e: React.MouseEvent<HTMLElement>) => {
-    if (!selectionMode) return
-    const target = e.target as HTMLElement
-    if (
-      target.closest('.photo-tile-wrap') ||
-      target.closest('.photo-grid') ||
-      target.closest('.selection-bar-wrap')
-    ) {
+      if (viewRef.current.kind !== 'duplicates') return // the user moved on while groups were computed
+      setCards([])
+      setMore(false)
+      setDupes(groups)
       return
     }
-    exitSelection()
-  }
-
-  const handleViewChange = (next: AppView) => {
-    if (next !== view) exitSelection()
-    setView(next)
-    if (next !== 'collections') setCollectionScope(defaultCollectionScope)
-  }
-
-  const handleCollectionBack = () => {
-    setCollectionScope(defaultCollectionScope)
-    exitSelection()
-  }
-
-  const handleOpenAlbum = (album: AlbumSummary) => {
-    setCollectionScope({ kind: 'album', id: album.id, name: album.name })
-    setView('collections')
-  }
-
-  const handleOpenFolder = (folder: CollectionSummary) => {
-    setCollectionScope({ kind: 'folder', id: folder.id, name: folder.name })
-    setView('collections')
-  }
-
-  const handleOpenLibrary = (library: SourceSummary) => {
-    setCollectionScope({ kind: 'source', id: library.id, name: library.name })
-    setView('collections')
-  }
-
-  const handleCreateAlbum = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const name = newAlbumName.trim()
-    if (!name) return
+    loading.current = true
     try {
-      const album = await createAlbum(name)
-      setNewAlbumName('')
-      setNewAlbumOpen(false)
-      refreshAlbums()
-      handleOpenAlbum(album)
-      toast(`Album "${name}" created`, 'success')
-    } catch {
-      toast('Could not create album', 'error')
+      const page = await api.page(v, reset ? 0 : offset, PAGE, order)
+      setCards((c) => (reset ? page : [...c, ...page]))
+      setMore(page.length === PAGE)
+    } finally {
+      loading.current = false
     }
-  }
+  }, [])
 
-  const collectionDetailCount =
-    collectionScope.kind === 'album'
-      ? albums.find((a) => a.id === collectionScope.id)?.count ?? collectionTotal
-      : collectionScope.kind === 'folder'
-        ? collections.find((c) => c.id === collectionScope.id)?.count ?? collectionTotal
-        : collectionScope.kind === 'source'
-          ? activeSources.find((s) => s.id === collectionScope.id)?.browse_count ??
-            collectionTotal
-          : collectionTotal
+  useEffect(() => {
+    // Both only set state after awaiting the backend.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    refreshMeta().then(() => api.startIndex())
+    api.modelStatus().then(setModels)
+    const offDownload = api.onModelDownload((e) => {
+      if (!e.finished) return setDownload({ progress: e, running: true, error: null })
+      const failed = e.error && e.error !== 'cancelled' ? e.error : null
+      setDownload((d) => ({ ...d, running: false, error: failed }))
+      api.modelStatus().then(setModels)
+    })
+    const offStatus = api.onIndexStatus((s) => {
+      setStatus(s)
+      if (!s.running) refreshMeta()
+    })
+    return () => {
+      offDownload()
+      offStatus()
+    }
+  }, [refreshMeta])
 
-  const mobileHeaderTotal =
-    view === 'collections' && inCollectionDetail
-      ? collectionDetailCount
-      : libraryTotal || statsTotal
+  const startDownload = useCallback(() => {
+    setDownload((d) => ({ ...d, running: true, error: null }))
+    api.downloadModels().catch((err) => setDownload((d) => ({ ...d, running: false, error: String(err) })))
+  }, [])
 
-  const mobileDrillIn =
-    view === 'collections' && inCollectionDetail
-      ? { title: collectionScope.name, onBack: handleCollectionBack }
-      : undefined
+  useEffect(() => {
+    load(view, true, 0, sort)
+    scroller.current?.scrollTo({ top: 0 })
+  }, [view, sort, load])
 
-  const emptyCollection =
-    view === 'collections' &&
-    inCollectionDetail &&
-    !collectionLoading &&
-    !collectionError &&
-    collectionItems.length === 0
+  // New images appear while indexing.
+  useEffect(() => {
+    if (!status.running) return
+    const t = window.setInterval(() => {
+      api.overview().then(setOverview)
+      if (!searching && !viewer && view.kind !== 'duplicates') load(view, true, 0, sort)
+    }, 10_000)
+    return () => window.clearInterval(t)
+  }, [status.running, searching, viewer, view, sort, load])
 
-  const emptyCollectionMessage =
-    collectionScope.kind === 'folder'
-      ? 'This subfolder has no indexed photos yet.'
-      : collectionScope.kind === 'source'
-        ? 'This library has no indexed photos yet.'
-        : 'This album is empty. Select photos from your library and add them here.'
+  // Search as you type (newest query wins); filter chips add engine operators.
+  const sent = useMemo(() => {
+    const q = query.trim()
+    if (!q) return ''
+    const folder = sources?.find((s) => s.id === folderFilter)
+    return [q, filter === 'words' && 'has:text', filter === 'visual' && 'type:visual', folder && `in:"${folder.name}"`].filter(Boolean).join(' ')
+  }, [query, filter, folderFilter, sources])
 
-  const searchPending = view === 'search' && query.trim() !== debouncedQuery.trim()
-  const searchActive =
-    view === 'search' && (debouncedQuery.trim() !== '' || chipsAreActive(chips))
-  const searchStatus = searching
-    ? 'Searching'
-    : searchPending
-      ? 'Updating results'
-      : searchActive && searchResults.length > 0
-        ? `${searchResults.length} results`
-        : searchActive && searchResults.length === 0 && !searching && !searchPending
-          ? 'No results'
-          : ''
-
-  const showLibraryEmpty =
-    view === 'library' &&
-    !libraryLoading &&
-    !libraryError &&
-    libraryItems.length === 0
-
-  const libraryIndexed = statsTotal > 0 || libraryTotal > 0
-
-  const lightboxIds =
-    view === 'library'
-      ? libraryItems.map((item) => item.id)
-      : view === 'collections' && inCollectionDetail
-        ? collectionItems.map((item) => item.id)
-        : view === 'discover'
-          ? discoverIds.length > 0
-            ? discoverIds
-            : selectedId
-              ? [selectedId]
-              : []
-          : searchResults.map((item) => item.id)
-
-  const selectedCount = selectedIds.size
-  const showGridSelection =
-    selectionMode && (view === 'library' || (view === 'collections' && inCollectionDetail))
-  const hideBottomNav = showGridSelection
-
-  const handleAddFolder = async () => {
-    try {
-      const source = await pickAndAdd()
-      if (source) {
-        toast(`Added ${source.name}`, 'success')
-        reloadLibrary()
-        refreshSources()
-        return true
+  useEffect(() => {
+    const id = ++seq.current
+    if (!sent) return
+    const t = window.setTimeout(async () => {
+      setBusy(true)
+      try {
+        const r = await api.search(sent, 300)
+        if (id !== seq.current) return
+        setResult(r)
+        setSearchError(null)
+        setSelection((s) => selectionAfterRefresh(s, r.cards.map((c) => c.id)))
+        scroller.current?.scrollTo({ top: 0 })
+      } catch (e) {
+        if (id === seq.current) setSearchError(String(e))
+      } finally {
+        if (id === seq.current) setBusy(false)
       }
-      return false
+    }, 250)
+    return () => window.clearTimeout(t)
+  }, [sent])
+
+  useEffect(() => {
+    if (!settings) return
+    api.settings().then(setPrefs, () => {})
+    api.systemInfo().then(setSystem, () => {})
+    api.overview().then(setOverview, () => {})
+  }, [settings])
+
+  // Theme
+  useEffect(() => {
+    if (theme === 'system') document.documentElement.removeAttribute('data-theme')
+    else document.documentElement.setAttribute('data-theme', theme)
+    store('opal.theme', theme)
+    // The native material (Mica, the Mac sidebar) follows the app's choice, not just the system's.
+    api.window.setTheme(theme === 'system' ? null : theme).catch(() => {})
+  }, [theme])
+
+  // Windows: the user's accent colour, and a painted background where Mica isn't available (Windows 10).
+  useEffect(() => {
+    if (isMac) return
+    api.windowLook().then((l) => {
+      const root = document.documentElement.style
+      if (l.accent) root.setProperty('--sys-accent', l.accent)
+      if (l.accentDark) root.setProperty('--sys-accent-dark', l.accentDark)
+      document.body.classList.toggle('no-mica', !l.mica)
+    }, () => document.body.classList.add('no-mica'))
+  }, [])
+
+  // Drag a folder onto the window to add it.
+  useEffect(
+    () =>
+      api.onDrop(async (paths, over) => {
+        setDropping(over)
+        if (!paths?.length) return
+        let added = 0
+        for (const p of paths) {
+          try {
+            await api.addSource(p)
+            added++
+          } catch (e) {
+            toast(String(e))
+          }
+        }
+        if (added) {
+          toast(added === 1 ? 'Folder added' : `${added} folders added`)
+          refreshMeta()
+        }
+      }),
+    [toast, refreshMeta],
+  )
+
+  // ---------- actions ----------
+
+  const setZoom = useCallback((z: number) => {
+    const next = clampZoom(z)
+    setAnimate(true)
+    setZoomState(next)
+    store('opal.zoom', next)
+    window.setTimeout(() => setAnimate(false), 650) // outlast the tiles' spring (--t-smooth)
+  }, [])
+
+  /** Typing a search leaves Similar. */
+  const onQuery = (q: string) => {
+    setSimilarTo(null)
+    setQuery(q)
+  }
+
+  const goTo = (v: View) => {
+    setSimilarTo(null)
+    if (v.kind === 'duplicates') setDupes(null)
+    setQuery('')
+    setSelection(new Set())
+    setFilter('all')
+    setFolderFilter(null)
+    setView(v)
+  }
+
+  const patchCards = (ids: number[], patch: Partial<Card>) => {
+    const set = new Set(ids)
+    const fix = (c: Card) => (set.has(c.id) ? { ...c, ...patch } : c)
+    setCards((cs) => cs.map(fix))
+    setResult((r) => r && { ...r, cards: r.cards.map(fix) })
+    setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+  }
+
+  const setFavorite = async (ids: number[], on: boolean) => {
+    patchCards(ids, { favorite: on })
+    if (!on && view.kind === 'favorites') setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
+    await api.setFavorite(ids, on)
+    toast(on ? (ids.length === 1 ? 'Added to Favorites' : `${ids.length} added to Favorites`) : 'Removed from Favorites')
+  }
+
+  const addToAlbum = async (album: Album | 'new', ids: number[]) => {
+    let id: number
+    let name: string
+    if (album === 'new') {
+      name = 'New Album'
+      id = await api.createAlbum(name)
+    } else ({ id, name } = album)
+    await api.addToAlbum(id, ids)
+    setAlbums(await api.albums())
+    if (album === 'new') setRenaming(id)
+    toast(`Added to ${name}`)
+  }
+
+  const albumEntries = (ids: number[]): MenuEntry[] => [
+    ...albums.map((a) => ({ label: a.name, icon: 'album' as const, run: () => void addToAlbum(a, ids) })),
+    ...(albums.length ? (['separator'] as const) : []),
+    { label: 'New Album…', icon: 'plus', run: () => void addToAlbum('new', ids) },
+  ]
+
+  const doCopyText = async (ids: number[]) => {
+    const n = await copyText(ids)
+    toast(n === 0 ? 'No words in this selection' : n === 1 ? 'Text copied' : `Text from ${n} quotes copied`)
+  }
+
+  const doCopyImage = async (c: Card) => {
+    try {
+      await copyImage(c.path)
+      toast('Image copied')
     } catch {
-      toast('Could not add folder', 'error')
-      return false
+      toast('This image could not be copied')
     }
   }
 
-  const handleSkipOnboarding = () => {
-    localStorage.setItem(ONBOARDING_SKIP_KEY, '1')
-    setOnboardingSkipped(true)
+  const removeFromAlbum = async (ids: number[]) => {
+    if (view.kind !== 'album') return
+    await api.removeFromAlbum(view.id, ids)
+    setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
+    setSelection(new Set())
+    setAlbums(await api.albums())
+    toast('Removed from album')
   }
 
-  if (showOnboarding) {
-    return (
-      <OnboardingView
-        indexStatus={indexStatus}
-        onAddFolder={handleAddFolder}
-        onSkip={handleSkipOnboarding}
-        onDone={() => {
-          setOnboardingDone(true)
-          reloadLibrary()
-          refreshSources()
-        }}
-      />
-    )
+  const addFolder = async () => {
+    const path = await api.pickFolder()
+    if (!path) return
+    try {
+      await api.addSource(path)
+      await refreshMeta()
+      toast('Folder added. Indexing has started.')
+    } catch (e) {
+      toast(String(e))
+    }
   }
+
+  const removeFolder = async (s: Source) => {
+    await api.removeSource(s.id)
+    if (view.kind === 'folder' && view.id === s.id) goTo({ kind: 'all' })
+    else load(view, true, 0, sort)
+    await refreshMeta()
+    toast(`${s.name} removed from Opal`)
+  }
+
+  const onRename = async (id: number | 'new' | null, name?: string) => {
+    setRenaming(null)
+    if (id === null || !name) return
+    if (id === 'new') {
+      const created = await api.createAlbum(name)
+      setAlbums(await api.albums())
+      goTo({ kind: 'album', id: created })
+    } else {
+      await api.renameAlbum(id, name)
+      setAlbums(await api.albums())
+    }
+  }
+
+  const deleteAlbum = async (a: Album) => {
+    if (!window.confirm(`Delete the album “${a.name}”? The quotes stay in your library.`)) return
+    await api.deleteAlbum(a.id)
+    if (view.kind === 'album' && view.id === a.id) goTo({ kind: 'all' })
+    setAlbums(await api.albums())
+    toast(`${a.name} deleted`)
+  }
+
+  const openAt = (index: number) => {
+    const el = document.querySelector<HTMLElement>(`.tile[data-index="${index}"]`)
+    setViewer({ index, origin: el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50, 100, 100) })
+  }
+
+  const onTile = (index: number, e: MouseEvent<HTMLElement>) => {
+    const id = shown[index].id
+    if (e.shiftKey && anchor !== null) setSelection((s) => rangeSelect(s, shown.map((c) => c.id), anchor, id))
+    else if (e.metaKey || e.ctrlKey || selection.size > 0) {
+      setSelection((s) => toggle(s, id))
+      setAnchor(id)
+    } else openAt(index)
+  }
+
+  /** Shows images like `c` in the grid; `open` opens one of them in the viewer. */
+  const showSimilar = useCallback(
+    async (c: Card, open?: { cards: Card[]; index: number }) => {
+      try {
+        const cards = open?.cards ?? (await api.similar(c.id, 120))
+        setSelection(new Set())
+        setSimilarTo({ cards })
+        scroller.current?.scrollTo({ top: 0 })
+        if (open) setViewer((v) => v && { ...v, index: open.index })
+        else setViewer(null)
+      } catch (e) {
+        toast(String(e))
+      }
+    },
+    [toast],
+  )
+
+  const trashDuplicates = async (groups: number[][]) => {
+    try {
+      const n = await api.trashDuplicates(groups)
+      toast(n === 1 ? 'Moved 1 file to the Trash' : `Moved ${n} files to the Trash`)
+      setDupes(await api.duplicates())
+    } catch (e) {
+      toast(String(e))
+    }
+  }
+
+  const tileMenu = (index: number, e: MouseEvent) => {
+    const c = shown[index]
+    const ids = selection.has(c.id) ? [...selection] : [c.id]
+    const allFav = ids.every((id) => shown.find((x) => x.id === id)?.favorite)
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      entries: [
+        ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
+        { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
+        ...(ids.length === 1 ? [{ label: 'Show Similar', icon: 'photos' as const, run: () => void showSimilar(c) }] : []),
+        ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
+        'separator',
+        { label: allFav ? 'Unfavorite' : 'Favorite', icon: 'heart', run: () => void setFavorite(ids, !allFav) },
+        { label: 'Add to Album', icon: 'album', submenu: albumEntries(ids) },
+        ...(view.kind === 'album' && !searching ? [{ label: 'Remove from Album', icon: 'minus' as const, run: () => void removeFromAlbum(ids) }] : []),
+        'separator',
+        ...(ids.length === 1 ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(c.path).catch((err) => toast(String(err))) }] : []),
+      ],
+    })
+  }
+
+  // ---------- keyboard ----------
+
+  /** One handler for menu-bar commands and their keyboard shortcuts. */
+  const command = (id: MenuId) => {
+    const nav = (v: View) => {
+      setViewer(null)
+      goTo(v)
+    }
+    switch (id) {
+      case 'find':
+        setViewer(null)
+        searchRef.current?.focus()
+        searchRef.current?.select()
+        break
+      case 'add-folder':
+        void addFolder()
+        break
+      case 'rescan':
+        api.startIndex()
+        toast('Rescanning folders')
+        break
+      case 'settings':
+        setSettings(true)
+        break
+      case 'zoom-in':
+        setZoom(zoom + 1)
+        break
+      case 'zoom-out':
+        setZoom(zoom - 1)
+        break
+      case 'info':
+        setInfoOpen((o) => {
+          store('opal.details', !o)
+          return !o
+        })
+        break
+      case 'view-all':
+        nav({ kind: 'all' })
+        break
+      case 'view-favorites':
+        nav({ kind: 'favorites' })
+        break
+      case 'view-recent':
+        nav({ kind: 'recent' })
+        break
+      case 'view-duplicates':
+        nav({ kind: 'duplicates' })
+        break
+      case 'shortcuts':
+        setShortcuts(true)
+        break
+      case 'sidebar':
+        toggleSidebar()
+        break
+    }
+  }
+  const commandRef = useRef(command)
+  useEffect(() => {
+    commandRef.current = command
+  })
+  useEffect(() => api.onMenu((id) => commandRef.current(id as MenuId)), [])
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (viewer || menu || settings || shortcuts || attention !== false) return
+      const cmd = e.metaKey || e.ctrlKey
+      const typing = e.target instanceof HTMLInputElement
+      const id = cmd ? KEY_COMMANDS[e.key] : undefined
+      if (id) command(id)
+      else if (cmd && e.key === 'k') command('find')
+      else if (isMac ? e.metaKey && e.ctrlKey && e.key.toLowerCase() === 's' : e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'b') command('sidebar')
+      else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
+      else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
+      else if (e.key === 'Escape' && similarTo && !typing) setSimilarTo(null)
+      else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
+        const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
+        if (Number.isFinite(i)) openAt(i)
+        else return
+      } else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+
+  // ---------- derived ----------
+
+  const terms = useMemo(() => termsOf(query, result?.exact ?? []), [query, result])
+  const viewName =
+    view.kind === 'all'
+      ? 'All Quotes'
+      : view.kind === 'favorites'
+        ? 'Favorites'
+        : view.kind === 'recent'
+          ? 'Recently Added'
+          : view.kind === 'duplicates'
+            ? 'Duplicates'
+            : view.kind === 'album'
+              ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
+              : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
+  const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'quote' : 'quotes'}`
+  const title = similarTo ? 'Similar' : searching ? 'Results' : viewName
+  const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
+  const subtitle = similarTo
+    ? `${count(similarTo.cards.length)} alike in look or meaning`
+    : searching
+    ? result
+      ? `${count(result.cards.length)} for “${query.trim()}”`
+      : 'Searching…'
+    : view.kind === 'duplicates'
+      ? Array.isArray(dupes)
+        ? `${dupes.length.toLocaleString()} ${dupes.length === 1 ? 'group' : 'groups'}`
+        : dupes === null
+          ? 'Checking…'
+          : ''
+      : shownRange
+        ? dayRange.formatRange(shownRange[0] < shownRange[1] ? shownRange[0] : shownRange[1], shownRange[0] < shownRange[1] ? shownRange[1] : shownRange[0])
+        : view.kind === 'all' && overview
+          ? count(overview.images)
+          : count(cards.length, more)
+  const noSources = sources !== null && sources.length === 0
+  const sel = [...selection]
+  const allSelFav = sel.length > 0 && sel.every((id) => shown.find((c) => c.id === id)?.favorite)
 
   return (
-    <div className="app-shell min-h-dvh bg-bg-base text-text-primary">
-      <a href="#main-content" className="skip-link">
-        Skip to content
-      </a>
-      <p className="sr-only" aria-live="polite" aria-atomic="true">
-        {searchStatus}
-      </p>
+    <div
+      className={['app', !side.open && 'side-closed', resizing && 'resizing', viewer && 'viewing'].filter(Boolean).join(' ')}
+      style={{ '--sidebar-w': `${side.width}px` } as CSSProperties}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {!isMac && (
+        <TitleBar>
+          <SearchField ref={searchRef} value={query} busy={busy} onChange={onQuery} onCommit={remember} />
+        </TitleBar>
+      )}
+      <Sidebar
+        compact={!isMac && !side.open}
+        onSettings={isMac ? undefined : () => setSettings(true)}
+        view={view}
+        searching={searching}
+        overview={overview}
+        status={status}
+        albums={albums}
+        sources={sources ?? []}
+        renaming={renaming}
+        onView={goTo}
+        onRename={onRename}
+        onAlbumMenu={(a, e) =>
+          setMenu({
+            x: e.clientX,
+            y: e.clientY,
+            entries: [
+              { label: 'Rename', icon: 'pencil', run: () => setRenaming(a.id) },
+              { label: 'Delete Album…', icon: 'trash', danger: true, run: () => void deleteAlbum(a) },
+            ],
+          })
+        }
+        onFolderMenu={(s, e) =>
+          setMenu({
+            x: e.clientX,
+            y: e.clientY,
+            entries: [
+              { label: revealLabel, icon: 'reveal', run: () => api.reveal(s.path).catch((err) => toast(String(err))) },
+              { label: 'Rescan', icon: 'refresh', run: () => void api.startIndex() },
+              'separator',
+              { label: 'Remove from Opal', icon: 'trash', danger: true, run: () => void removeFolder(s) },
+            ],
+          })
+        }
+        onAddFolder={addFolder}
+        onPause={() => void api.cancelIndex()}
+        onResume={() => void api.startIndex()}
+      />
+      <div
+        className="side-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        onPointerDown={resizeSidebar}
+        onDoubleClick={() => {
+          setSide({ open: true, width: SIDEBAR_DEFAULT })
+          store('opal.sidebar.width', SIDEBAR_DEFAULT)
+          store('opal.sidebar.open', true)
+        }}
+      />
+      <button
+        className="side-toggle"
+        onClick={toggleSidebar}
+        aria-label={side.open ? 'Collapse navigation' : 'Expand navigation'}
+        aria-expanded={side.open}
+        title={isMac ? `${side.open ? 'Hide' : 'Show'} sidebar (⌃⌘S)` : `${side.open ? 'Collapse' : 'Expand'} navigation (Ctrl+B)`}
+      >
+        <Icon name={isMac ? 'sidebar' : 'menu'} />
+      </button>
 
-      <div className="app-shell-grid relative z-10 min-h-dvh pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-0">
-        <Titlebar />
-        <EdgeRail
-          view={view}
-          onViewChange={handleViewChange}
-          themeMode={themeMode}
-          onThemeCycle={cycleTheme}
-          onOpenSources={openSources}
-        />
-
-        <div className="app-canvas flex min-h-0 flex-1 flex-col">
-        <MobileHeader
-          view={view}
-          total={mobileHeaderTotal}
-          themeMode={themeMode}
-          onThemeCycle={cycleTheme}
-          drillIn={mobileDrillIn}
-          selectionMode={selectionMode}
-          onEnterSelection={
-            view === 'library' || (view === 'collections' && inCollectionDetail)
-              ? enterSelectionMode
-              : undefined
+      <main className="content">
+        <div ref={topbar} className={scrolled ? 'topbar scrolled' : 'topbar'}>
+        <Toolbar
+          title={title}
+          subtitle={subtitle}
+          query={query}
+          busy={busy}
+          searchRef={searchRef}
+          zoom={zoom}
+          selected={selection.size}
+          onQuery={onQuery}
+          onBack={similarTo ? () => setSimilarTo(null) : undefined}
+          onViewOptions={
+            searching || similarTo || view.kind === 'duplicates'
+              ? undefined
+              : (r) => {
+                  const pick = (label: string, next: Sort) => ({
+                    label,
+                    icon: sort.kind === next.kind ? ('check' as const) : undefined,
+                    run: () => setSort(next),
+                  })
+                  setMenu({
+                    x: r.right - 200,
+                    y: r.bottom + 6,
+                    entries: [
+                      pick('Newest First', { kind: 'newest' }),
+                      pick('Oldest First', { kind: 'oldest' }),
+                      pick('Recently Added', { kind: 'added' }),
+                      'separator',
+                      { label: 'Shuffle', icon: 'refresh', run: () => setSort({ kind: 'shuffle', seed: Math.floor(Math.random() * 4294967295) }) },
+                    ],
+                  })
+                }
           }
-          sort={feedSort}
-          onSortChange={setFeedSort}
-          showSort={view === 'library'}
-          sourcesLabel={sourcesLabel}
-          onOpenSources={openSources}
-        />
-
-        {desktop && (
-          <IndexProgressBanner
-            status={indexStatus}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        )}
-
-        {view === 'library' && (
-          <div key="library" className="view-enter flex flex-1 flex-col">
-            {selectHint.visible && !selectionMode && libraryItems.length > 0 && (
-              <ContextHint onDismiss={selectHint.dismiss} label="Selection tip">
-                Use <strong>Select</strong> to choose photos. Drag across the grid to select many at once.
-              </ContextHint>
-            )}
-            {selectionMode && (
+          onCommit={remember}
+          search={isMac}
+          settings={isMac}
+          onZoom={setZoom}
+          onClearSelection={() => setSelection(new Set())}
+          onSettings={() => setSettings(true)}
+          selectionActions={
+            <div className="glass group labeled">
+              <button onClick={() => void setFavorite(sel, !allSelFav)}>
+                <Icon name="heart" filled={allSelFav} />
+                {allSelFav ? 'Unfavorite' : 'Favorite'}
+              </button>
               <button
-                type="button"
-                className="selection-backdrop"
-                aria-label="Cancel selection"
-                onClick={exitSelection}
-              />
-            )}
-            {showGridSelection && (
-              <SelectionBar
-                count={selectedCount}
-                total={activeGridItems.length}
-                onDone={exitSelection}
-                onAddToAlbum={() => setBulkAlbumOpen(true)}
-                onSelectAll={selectAllVisible}
-                onClear={clearSelection}
-              />
-            )}
-            <main
-              id="main-content"
-              className="canvas-main canvas-main-pad"
-              onClick={handleGridMainClick}
-            >
-              <LibraryToolbar
-                total={statsTotal || libraryTotal}
-                sort={feedSort}
-                onSortChange={setFeedSort}
-                selectionMode={selectionMode}
-                onEnterSelection={enterSelectionMode}
-                sourcesLabel={sourcesLabel}
-                onOpenSources={openSources}
-              />
-              {showLibraryEmpty ? (
-                <LibraryEmpty
-                  indexed={libraryIndexed}
-                  desktop={desktop}
-                  onAddFolder={() => {
-                    void handleAddFolder()
-                  }}
-                  onTryDiscover={() => setView('discover')}
-                />
-              ) : (
-              <PhotoGrid
-                items={libraryItems}
-                onSelect={(item) => {
-                  if (!selectionMode) setSelectedId(item.id)
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect()
+                  setMenu({ x: r.left, y: r.bottom + 6, entries: albumEntries(sel) })
                 }}
-                onLoadMore={loadMoreLibrary}
-                hasMore={libraryHasMore}
-                loading={libraryLoading}
-                error={libraryError}
-                onRetry={reloadLibrary}
-                selectionMode={selectionMode}
-                selectedIds={selectedIds}
-                onToggleSelect={toggleSelect}
-                onBeginSelection={beginSelection}
-                onSelectId={selectId}
-                onDeselectId={deselectId}
-                selectable
-              />
+              >
+                <Icon name="album" />
+                Add to Album
+              </button>
+              {view.kind === 'album' && !searching && (
+                <button onClick={() => void removeFromAlbum(sel)}>
+                  <Icon name="minus" />
+                  Remove
+                </button>
               )}
-            </main>
+              <button onClick={() => void doCopyText(sel)}>
+                <Icon name="copy" />
+                Copy Text
+              </button>
+            </div>
+          }
+        />
+
+        {searching && !noSources && (
+          <div className="filters" role="group" aria-label="Filter results">
+            {(['all', 'words', 'visual'] as const).map((f) => (
+              <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                {f === 'all' ? 'All' : f === 'words' ? 'With words' : 'Images only'}
+              </button>
+            ))}
+            {(sources?.length ?? 0) > 1 &&
+              sources!.map((s) => (
+                <button key={s.id} className="chip" aria-pressed={folderFilter === s.id} onClick={() => setFolderFilter((f) => (f === s.id ? null : s.id))}>
+                  {s.name}
+                </button>
+              ))}
           </div>
         )}
 
-        {view === 'collections' && (
-          <div key="collections" className="view-enter flex flex-1 flex-col">
-            {selectionMode && inCollectionDetail && (
-              <button
-                type="button"
-                className="selection-backdrop"
-                aria-label="Cancel selection"
-                onClick={exitSelection}
-              />
-            )}
-            {inCollectionDetail && !selectionMode && (
-              <CollectionDetailHeader
-                name={collectionScope.name}
-                count={collectionDetailCount}
-                onBack={handleCollectionBack}
-              />
-            )}
-            {showGridSelection && inCollectionDetail && (
-              <SelectionBar
-                count={selectedCount}
-                total={activeGridItems.length}
-                onDone={exitSelection}
-                onAddToAlbum={() => setBulkAlbumOpen(true)}
-                onSelectAll={selectAllVisible}
-                onClear={clearSelection}
-              />
-            )}
-            <main
-              id="main-content"
-              className={`canvas-main canvas-main-pad ${
-                inCollectionDetail ? '' : 'pt-4 md:pt-5'
-              }`}
-              onClick={inCollectionDetail ? handleGridMainClick : undefined}
-            >
-              {!inCollectionDetail ? (
-                <CollectionsView
-                  albums={albums}
-                  libraries={activeSources}
-                  folders={collections}
-                  onOpenAlbum={handleOpenAlbum}
-                  onOpenLibrary={handleOpenLibrary}
-                  onOpenFolder={handleOpenFolder}
-                  onNewAlbum={() => setNewAlbumOpen(true)}
-                  onManageAlbum={setManagingAlbum}
-                  onReorderAlbums={handleReorderAlbums}
-                />
-              ) : emptyCollection ? (
-                <div className="search-empty">
-                  <h2 className="type-heading text-text-primary">{emptyCollectionMessage}</h2>
-                </div>
-              ) : (
-                <PhotoGrid
-                  items={collectionItems}
-                  onSelect={(item) => {
-                    if (!selectionMode) setSelectedId(item.id)
-                  }}
-                  onLoadMore={loadMoreCollection}
-                  hasMore={collectionHasMore}
-                  loading={collectionLoading}
-                  error={collectionError}
-                  onRetry={reloadCollection}
-                  selectionMode={selectionMode}
-                  selectedIds={selectedIds}
-                  onToggleSelect={toggleSelect}
-                  onBeginSelection={beginSelection}
-                  onSelectId={selectId}
-                  onDeselectId={deselectId}
-                  selectable
-                />
-              )}
-            </main>
-          </div>
-        )}
-
-        {view === 'discover' && (
-          <div key="discover" className="view-enter flex flex-1 flex-col">
-            <DiscoverView
-              onOpen={(id) => {
-                setDiscoverIds([id])
-                setSelectedId(id)
-              }}
-            />
-          </div>
-        )}
-
-        {view === 'search' && (
-          <div key="search" className="view-enter flex flex-1 flex-col">
-            {searchHint.visible && (
-              <ContextHint onDismiss={searchHint.dismiss} label="Search tip">
-                Results update as you type. Press <strong>/</strong> from anywhere to jump here.
-              </ContextHint>
-            )}
-            <SearchView
-              query={query}
-              onQueryChange={setQuery}
-              chips={chips}
-              onChipsChange={setChips}
-              collections={collections}
-              searching={searching}
-              pending={searchPending}
-              plan={searchPlan}
-              resultCount={
-                searchActive && !searching && !searchPending
-                  ? searchResults.length
-                  : undefined
-              }
-              history={searchHistory}
-              onPickHistory={(entry) => {
-                setQuery(entry.plan.vibe_text || entry.query)
-                setChips(chipsFromPlan(entry.plan))
-              }}
-              onClearHistory={clearSearchHistory}
-              searchPartial={searchPartial}
-            />
-            <main id="main-content" className="canvas-main canvas-main-pad pt-1">
-              {!searching && !searchPending && searchResults.length === 0 && searchActive && (
-                <div className="search-empty">
-                  <h2 className="type-heading text-text-primary">No matches</h2>
-                  <p className="type-caption">
-                    Try Broad match, drop a filter, or use different words.
-                  </p>
-                </div>
-              )}
-              {!searching && !searchPending && searchResults.length === 0 && !searchActive && (
-                <div className="search-landing">
-                  <div className="search-empty">
-                    <h2 className="type-heading text-text-primary">Find anything you saved</h2>
-                    <p className="type-caption">
-                      Mood, an exact quote, a folder, or a year. Press / from anywhere.
-                    </p>
-                  </div>
-                  {libraryItems.length > 0 && (
-                    <section className="search-recent" aria-label="Recent photos">
-                      <div className="search-recent-head">
-                        <h3 className="type-meta">Recent</h3>
-                        <button
-                          type="button"
-                          className="search-meta-link"
-                          onClick={() => setView('library')}
-                        >
-                          Open library
-                        </button>
-                      </div>
-                      <div className="search-recent-grid">
-                        {libraryItems.slice(0, 16).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="search-recent-tile"
-                            onClick={() => setSelectedId(item.id)}
-                          >
-                            <img src={thumbUrl(item.id)} alt="" loading="lazy" />
-                          </button>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-                </div>
-              )}
-              {searchResults.length > 0 && (
-                <PhotoGrid
-                  items={searchResults}
-                  onSelect={(item) => setSelectedId(item.id)}
-                  showMatchKind
-                />
-              )}
-            </main>
-          </div>
-        )}
-
-        <BottomNav view={view} onViewChange={handleViewChange} hidden={hideBottomNav} />
         </div>
+
+        <div ref={scroller} className="scroller" style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
+          {models && !models.ready ? (
+            <Setup
+              missingBytes={models.missingBytes}
+              progress={download.progress}
+              downloading={download.running}
+              error={download.error}
+              onDownload={startDownload}
+              onCancel={() => void api.cancelDownload()}
+            />
+          ) : noSources ? (
+            <Welcome dropping={dropping} onAdd={addFolder} />
+          ) : view.kind === 'duplicates' && !searching && !similarTo ? (
+            dupes === null ? (
+              <div className="nothing">
+                <p>Looking for duplicates…</p>
+              </div>
+            ) : typeof dupes === 'string' ? (
+              <div className="nothing">
+                <h2>Couldn’t check for duplicates</h2>
+                <p>{dupes}</p>
+              </div>
+            ) : dupes.length === 0 ? (
+              <div className="nothing">
+                <h2>No duplicates</h2>
+                <p>Every quote in your library appears once.{status.running && ' Quotes still being indexed are checked when they finish.'}</p>
+              </div>
+            ) : (
+              <Duplicates key={dupes.map((g) => g.cards.map((c) => c.id).join()).join()} groups={dupes} onTrash={trashDuplicates} />
+            )
+          ) : similarTo && similarTo.cards.length === 0 ? (
+            <div className="nothing">
+              <h2>No similar quotes yet</h2>
+              <p>Opal finds similar quotes once their words and look have been analyzed.{status.running && ' Indexing is still running.'}</p>
+            </div>
+          ) : searching && searchError ? (
+            <div className="nothing">
+              <h2>Search isn’t available yet</h2>
+              <p>{searchError}</p>
+            </div>
+          ) : searching && result && result.cards.length === 0 && !busy ? (
+            <div className="nothing">
+              <h2>No results for “{query.trim()}”</h2>
+              <p>
+                Try describing the feeling another way, or put words you remember in quotes, like <code>"the grief stays"</code>.
+                {status.running && ' Some quotes are still being indexed.'}
+              </p>
+            </div>
+          ) : !searching && cards.length === 0 && !more ? (
+            <div className="nothing">
+              <h2>{view.kind === 'favorites' ? 'No favorites yet' : view.kind === 'album' ? 'This album is empty' : 'Nothing here yet'}</h2>
+              <p>
+                {view.kind === 'favorites'
+                  ? 'Press F on any quote, or choose Favorite from its menu.'
+                  : view.kind === 'album'
+                    ? 'Select quotes and choose Add to Album.'
+                    : status.running
+                      ? 'Quotes appear here as they are found.'
+                      : 'Add a folder of images to get started.'}
+              </p>
+            </div>
+          ) : (
+            <Grid
+              cards={shown}
+              grouped={grouped}
+              rowHeight={ZOOM_ROWS[zoom]}
+              features={features && zoom > 0 && !searching && !similarTo}
+              animate={animate}
+              frozen={sliding}
+              selection={selection}
+              hiddenId={viewer ? (shown[viewer.index]?.id ?? null) : null}
+              showWhy={searching}
+              scroller={scroller}
+              onTile={onTile}
+              onOpen={(i) => openAt(i)}
+              onToggle={(id) => {
+                setSelection((s) => toggle(s, id))
+                setAnchor(id)
+              }}
+              onToggleDay={(ids) =>
+                setSelection((s) => {
+                  const all = ids.every((id) => s.has(id))
+                  const next = new Set(s)
+                  ids.forEach((id) => (all ? next.delete(id) : next.add(id)))
+                  return next
+                })
+              }
+              onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
+              onSelect={setSelection}
+              onContext={tileMenu}
+              onInView={setInView}
+              onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length, sort) : undefined}
+            />
+          )}
+        </div>
+      </main>
+
+      {viewer && shown[viewer.index] && (
+        <Viewer
+          cards={shown}
+          index={viewer.index}
+          origin={viewer.origin}
+          terms={terms}
+          backLabel={title}
+          albums={albums}
+          infoOpen={infoOpen}
+          onInfo={(o) => {
+            setInfoOpen(o)
+            store('opal.details', o)
+          }}
+          onIndex={(index) => setViewer((v) => v && { ...v, index })}
+          onClosed={() => setViewer(null)}
+          onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
+          onCopyText={(ids) => void doCopyText(ids)}
+          onCopyImage={(c) => void doCopyImage(c)}
+          onMenu={(x, y, entries) => setMenu({ x, y, entries })}
+          albumEntries={albumEntries}
+          onShowSimilar={(c) => void showSimilar(c)}
+          onOpenSimilar={(c, cards, index) => void showSimilar(c, { cards, index })}
+          toast={toast}
+        />
+      )}
+
+      {settings && attention === false && (
+        <SettingsSheet
+          page={settingsPage}
+          onPage={setSettingsPage}
+          overview={overview}
+          sources={sources ?? []}
+          theme={theme}
+          onTheme={setTheme}
+          features={features}
+          onFeatures={(on) => {
+            setFeatures(on)
+            store('opal.features', on)
+          }}
+          settings={prefs}
+          onSetting={(key, value) => {
+            setPrefs((x) => x && { ...x, [key]: value })
+            api.setSetting(key, value).catch((e) => {
+              toast(String(e))
+              api.settings().then(setPrefs, () => {})
+            })
+          }}
+          system={system}
+          onAddFolder={addFolder}
+          onRemoveFolder={(s) => void removeFolder(s)}
+          onRescan={() => {
+            api.startIndex()
+            toast('Rescanning folders')
+          }}
+          onPause={() => void api.cancelIndex()}
+          onResume={() => void api.startIndex()}
+          onReveal={(path) => api.reveal(path).catch((err) => toast(String(err)))}
+          onShortcuts={() => {
+            setSettings(false)
+            setShortcuts(true)
+          }}
+          onAttention={() => {
+            setAttention(null)
+            api.failures().then(setAttention, (e) => toast(String(e)))
+          }}
+          onCopyDiagnostics={() =>
+            api
+              .diagnostics()
+              .then((t) => navigator.clipboard.writeText(t))
+              .then(() => toast('Diagnostics copied'), (e) => toast(String(e)))
+          }
+          onClose={() => setSettings(false)}
+        />
+      )}
+      {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
+      {attention !== false && (
+        <AttentionSheet
+          failures={attention}
+          toast={toast}
+          onClose={() => setAttention(false)}
+          onRetry={(ids) => {
+            api.retryFailed(ids).then(
+              () => {
+                toast(ids?.length === 1 ? 'Trying again' : 'Trying all again')
+                setAttention((a) => (a && ids ? a.filter((f) => !ids.includes(f.id)) : []))
+                refreshMeta()
+              },
+              (e) => toast(String(e)),
+            )
+          }}
+        />
+      )}
+
+      {menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
+
+      {!isMac && <WindowControls />}
+
+      <div className={toastMsg ? 'toast show' : 'toast'} role="status">
+        {toastMsg}
       </div>
-
-      {settingsOpen && (
-        <SourcesSettings
-          sources={sources}
-          indexStatus={indexStatus}
-          onAddFolder={async () => {
-            await handleAddFolder()
-          }}
-          onRemove={removeSource}
-          onRescan={rescan}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
-      {newAlbumOpen && (
-        <NewAlbumSheet
-          name={newAlbumName}
-          onNameChange={setNewAlbumName}
-          onSubmit={handleCreateAlbum}
-          onClose={() => setNewAlbumOpen(false)}
-        />
-      )}
-
-      {managingAlbum && (
-        <AlbumSheet
-          album={managingAlbum}
-          onClose={() => setManagingAlbum(null)}
-          onUpdated={refreshAlbums}
-          onDeleted={() => {
-            if (
-              collectionScope.kind === 'album' &&
-              collectionScope.id === managingAlbum.id
-            ) {
-              setCollectionScope(defaultCollectionScope)
-            }
-            refreshAlbums()
-          }}
-        />
-      )}
-
-      {bulkAlbumOpen && selectedCount > 0 && (
-        <AlbumPicker
-          photoIds={[...selectedIds]}
-          onClose={() => setBulkAlbumOpen(false)}
-          onChanged={refreshAlbums}
-        />
-      )}
-
-      {selectedId && (
-        <Lightbox
-          imageId={selectedId}
-          imageIds={lightboxIds}
-          onClose={() => setSelectedId(null)}
-          onSelect={setSelectedId}
-          onAlbumsChanged={refreshAlbums}
-        />
-      )}
     </div>
   )
 }

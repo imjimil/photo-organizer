@@ -1,0 +1,558 @@
+//! SQLite store: sources, images, per-stage status, OCR text (FTS5 trigram) and vectors (sqlite-vec).
+
+mod collections;
+mod fts;
+mod vectors;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, Once};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OptionalExtension};
+
+pub use fts::FtsQuery;
+
+use crate::error::{Error, Result};
+use crate::types::{ContentHash, ImageId, SourceId, Stage};
+
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql")];
+
+/// Visible = image not deleted, source enabled and online.
+const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1";
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Db(e.to_string())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    pub id: SourceId,
+    pub name: String,
+    pub path: PathBuf,
+    pub enabled: bool,
+    pub online: bool,
+    pub last_scan_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageFile {
+    pub source_id: SourceId,
+    pub rel_path: String,
+    pub content_hash: ContentHash,
+    pub size: u64,
+    pub mtime: i64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LibraryStats {
+    pub images: usize,
+    pub ocr_done: usize,
+    pub text_done: usize,
+    pub image_done: usize,
+    pub failed: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageRow {
+    pub id: ImageId,
+    pub file: ImageFile,
+    pub abs_path: PathBuf,
+    /// Trimmed thumbnail size, when one has been written.
+    pub thumb: Option<(u32, u32)>,
+    pub favorite: bool,
+}
+
+/// Order of a page. `Shuffle` carries a seed so paging through one shuffle is consistent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Newest,
+    Oldest,
+    RecentlyAdded,
+    Shuffle(u32),
+}
+
+/// What a grid shows. Each lists one row per distinct content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum View {
+    All,
+    Favorites,
+    Recent,
+    Album(i64),
+    Folder(SourceId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Album {
+    pub id: i64,
+    pub name: String,
+    pub count: usize,
+    pub cover: Option<ContentHash>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkItem {
+    pub content_hash: ContentHash,
+    pub abs_path: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failure {
+    pub content_hash: ContentHash,
+    pub stage: Stage,
+    pub reason: String,
+    /// Visible files with this content (empty when all are gone or offline).
+    pub files: Vec<ImageRow>,
+}
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+pub(crate) fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+fn register_sqlite_vec() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| unsafe {
+        #[allow(clippy::missing_transmute_annotations)]
+        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute(
+            sqlite_vec::sqlite3_vec_init as *const (),
+        )));
+    });
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Store> {
+        register_sqlite_vec();
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Store> {
+        register_sqlite_vec();
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Store> {
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")?;
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")?;
+        let current: u32 = conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0))?;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+            let tx = conn.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.execute("INSERT INTO schema_version (version) VALUES (?)", [i as u32 + 1])?;
+            tx.commit()?;
+        }
+        Ok(Store { conn: Mutex::new(conn) })
+    }
+
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn schema_version(&self) -> Result<u32> {
+        Ok(self.conn().query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))?)
+    }
+
+    // ---- sources ----
+
+    /// Adds a folder. The same path again returns the existing source. A folder that is the same as, inside,
+    /// or contains an existing source (including through symlinks) is refused: overlapping sources would list
+    /// one file twice, and "duplicates" of it could then trash the only copy.
+    pub fn add_source(&self, name: &str, path: &Path) -> Result<SourceId> {
+        let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let new = canonical(path);
+        for s in self.list_sources()? {
+            if s.path == path {
+                return Ok(s.id);
+            }
+            let old = canonical(&s.path);
+            let why = if old == new {
+                "is already in Opal"
+            } else if new.starts_with(&old) {
+                "is inside a folder Opal already includes"
+            } else if old.starts_with(&new) {
+                "contains a folder Opal already includes"
+            } else {
+                continue;
+            };
+            return Err(Error::InvalidInput(format!("{} {why} (“{}”).", path.display(), s.name)));
+        }
+        let path = path.to_string_lossy();
+        let conn = self.conn();
+        let id = ContentHash::from_bytes(format!("{path}:{}", now()).as_bytes()).0[..16].to_string();
+        conn.execute(
+            "INSERT INTO sources (id, name, path, created_at) VALUES (?, ?, ?, ?)",
+            params![id, name, path, now()],
+        )?;
+        Ok(SourceId(id))
+    }
+
+    pub fn list_sources(&self) -> Result<Vec<Source>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, name, path, enabled, online, last_scan_at FROM sources ORDER BY created_at")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Source {
+                id: SourceId(r.get(0)?),
+                name: r.get(1)?,
+                path: PathBuf::from(r.get::<_, String>(2)?),
+                enabled: r.get(3)?,
+                online: r.get(4)?,
+                last_scan_at: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_source_online(&self, id: &SourceId, online: bool) -> Result<()> {
+        self.conn().execute("UPDATE sources SET online = ? WHERE id = ?", params![online, id.0])?;
+        Ok(())
+    }
+
+    pub fn set_source_scanned(&self, id: &SourceId) -> Result<()> {
+        self.conn().execute("UPDATE sources SET last_scan_at = ?, online = 1 WHERE id = ?", params![now(), id.0])?;
+        Ok(())
+    }
+
+    // ---- images ----
+
+    pub fn upsert_image(&self, f: &ImageFile) -> Result<ImageId> {
+        let conn = self.conn();
+        conn.execute("INSERT OR IGNORE INTO hashes (content_hash) VALUES (?)", [&f.content_hash.0])?;
+        let id = conn.query_row(
+            "INSERT INTO images (source_id, rel_path, content_hash, size, mtime, width, height, added_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, unixepoch())
+             ON CONFLICT (source_id, rel_path) DO UPDATE SET content_hash = ?3, size = ?4, mtime = ?5,
+               width = ?6, height = ?7, deleted_at = NULL
+             RETURNING id",
+            params![f.source_id.0, f.rel_path, f.content_hash.0, f.size as i64, f.mtime, f.width, f.height],
+            |r| r.get(0),
+        )?;
+        Ok(ImageId(id))
+    }
+
+    /// `(size, mtime, hash)` of a known, non-deleted file, for skip-unchanged scanning.
+    pub fn known_file(&self, source: &SourceId, rel_path: &str) -> Result<Option<(u64, i64, ContentHash)>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT size, mtime, content_hash FROM images WHERE source_id = ? AND rel_path = ? AND deleted_at IS NULL",
+                params![source.0, rel_path],
+                |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, ContentHash(r.get(2)?))),
+            )
+            .optional()?)
+    }
+
+    /// Hashes that already exist in the library (any source, including deleted rows).
+    pub fn hash_known(&self, h: &ContentHash) -> Result<bool> {
+        Ok(self.conn().query_row("SELECT EXISTS(SELECT 1 FROM images WHERE content_hash = ?)", [&h.0], |r| r.get(0))?)
+    }
+
+    /// Marks rows of `source` whose rel_path is not in `seen` as deleted. Returns how many.
+    pub fn mark_missing(&self, source: &SourceId, seen: &HashSet<String>) -> Result<usize> {
+        let conn = self.conn();
+        let rels: Vec<String> = conn
+            .prepare("SELECT rel_path FROM images WHERE source_id = ? AND deleted_at IS NULL")?
+            .query_map([&source.0], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut stmt = conn.prepare("UPDATE images SET deleted_at = ? WHERE source_id = ? AND rel_path = ?")?;
+        let mut n = 0;
+        for rel in rels.iter().filter(|r| !seen.contains(*r)) {
+            n += stmt.execute(params![now(), source.0, rel])?;
+        }
+        Ok(n)
+    }
+
+    fn image_rows(&self, filter: &str, p: &[&dyn rusqlite::ToSql]) -> Result<Vec<ImageRow>> {
+        let conn = self.conn();
+        let sql = format!(
+            "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path,
+                    th.width, th.height, f.content_hash IS NOT NULL
+             FROM images i JOIN sources s ON s.id = i.source_id
+             LEFT JOIN thumbs th ON th.content_hash = i.content_hash
+             LEFT JOIN favorites f ON f.content_hash = i.content_hash
+             WHERE {VISIBLE} AND {filter}"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(p, |r| {
+            let rel: String = r.get(2)?;
+            Ok(ImageRow {
+                id: ImageId(r.get(0)?),
+                abs_path: PathBuf::from(r.get::<_, String>(8)?).join(&rel),
+                thumb: match (r.get::<_, Option<u32>>(9)?, r.get::<_, Option<u32>>(10)?) {
+                    (Some(w), Some(h)) => Some((w, h)),
+                    _ => None,
+                },
+                favorite: r.get(11)?,
+                file: ImageFile {
+                    source_id: SourceId(r.get(1)?),
+                    rel_path: rel,
+                    content_hash: ContentHash(r.get(3)?),
+                    size: r.get::<_, i64>(4)? as u64,
+                    mtime: r.get(5)?,
+                    width: r.get(6)?,
+                    height: r.get(7)?,
+                },
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn images_for_hash(&self, h: &ContentHash) -> Result<Vec<ImageRow>> {
+        self.image_rows("i.content_hash = ?", &[&h.0])
+    }
+
+    /// Most recently modified visible images.
+    pub fn recent_images(&self, limit: usize) -> Result<Vec<ImageRow>> {
+        self.image_rows("1 ORDER BY i.mtime DESC, i.id DESC LIMIT ?", &[&(limit.min(i64::MAX as usize) as i64)])
+    }
+
+    pub fn put_thumb(&self, h: &ContentHash, width: u32, height: u32) -> Result<()> {
+        self.conn().execute("INSERT OR REPLACE INTO thumbs (content_hash, width, height) VALUES (?, ?, ?)", params![h.0, width, height])?;
+        Ok(())
+    }
+
+    pub fn thumb_size(&self, h: &ContentHash) -> Result<Option<(u32, u32)>> {
+        Ok(self.conn().query_row("SELECT width, height FROM thumbs WHERE content_hash = ?", [&h.0], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    pub fn image(&self, id: ImageId) -> Result<Option<ImageRow>> {
+        Ok(self.image_rows("i.id = ?", &[&id.0])?.pop())
+    }
+
+    /// Library view (newest first); kept for eval and older callers.
+    pub fn library_page(&self, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
+        self.page(&View::All, offset, limit)
+    }
+
+    /// One page of a view in its natural order (see [`Store::page_sorted`]).
+    pub fn page(&self, view: &View, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
+        self.page_sorted(view, Sort::Newest, offset, limit)
+    }
+
+    /// One page of a view: one row per distinct content (its lowest visible id; within a folder view,
+    /// the lowest id in that folder). `Newest` is each view's natural order (modified time; added-to-collection
+    /// time for Favorites and albums; added-to-library time for Recent); `Oldest` reverses it.
+    pub fn page_sorted(&self, view: &View, sort: Sort, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
+        let first = |scope: &str| {
+            format!(
+                "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
+                         WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope})"
+            )
+        };
+        let (lim, off) = (limit as i64, offset as i64);
+        let album_added = "(SELECT added_at FROM album_items WHERE album_id = ?2 AND content_hash = i.content_hash)";
+        // (filter, natural order key); `?1` is the source id, `?2` the album id when the view needs them.
+        let (filter, key): (String, &str) = match view {
+            View::All => (first(""), "i.mtime"),
+            View::Recent => (first(""), "i.added_at"),
+            View::Favorites => (format!("{} AND f.content_hash IS NOT NULL", first("")), "f.added_at"),
+            View::Album(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?2)", first("")), album_added),
+            View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), "i.mtime"),
+        };
+        let order = match sort {
+            Sort::Newest => format!("{key} DESC, i.id DESC"),
+            Sort::Oldest => format!("{key} ASC, i.id ASC"),
+            Sort::RecentlyAdded => "i.added_at DESC, i.id DESC".to_string(),
+            // A fixed pseudo-random order per seed: stable across pages, different per seed (the seed is a
+            // multiplier mod the prime 2^31-1, so each seed is a different permutation). Both factors stay below
+            // 2^31, so products stay below i64::MAX (SQLite would otherwise switch to REAL and lose the order).
+            Sort::Shuffle(seed) => {
+                let mult = 1 + seed % 2_147_483_645;
+                format!("((((i.id % 2147483647) * 1103515245 % 2147483647 + 1) * {mult}) % 2147483647), i.id")
+            }
+        };
+        let src = match view {
+            View::Folder(id) => id.0.clone(),
+            _ => String::new(),
+        };
+        let album = match view {
+            View::Album(id) => *id,
+            _ => 0,
+        };
+        self.image_rows(&format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &lim, &off])
+    }
+
+    /// Counts over visible distinct content.
+    pub fn stats(&self) -> Result<LibraryStats> {
+        let conn = self.conn();
+        let sql = format!(
+            "WITH v AS (SELECT DISTINCT i.content_hash h FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE})
+             SELECT (SELECT COUNT(*) FROM v),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'ocr' AND x.status = 'done'),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'text_embed' AND x.status = 'done'),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'image_embed' AND x.status = 'done'),
+                    (SELECT COUNT(DISTINCT x.content_hash) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.status = 'failed')"
+        );
+        Ok(conn.query_row(&sql, [], |r| {
+            let n = |i: usize| r.get::<_, i64>(i).map(|v| v as usize);
+            Ok(LibraryStats { images: n(0)?, ocr_done: n(1)?, text_done: n(2)?, image_done: n(3)?, failed: n(4)? })
+        })?)
+    }
+
+    /// Forgets a source and its images; derived data stays keyed by content for reuse.
+    pub fn remove_source(&self, id: &SourceId) -> Result<()> {
+        self.conn().execute("DELETE FROM sources WHERE id = ?", [&id.0])?;
+        Ok(())
+    }
+
+    pub fn visible_hashes(&self) -> Result<HashSet<ContentHash>> {
+        let conn = self.conn();
+        let sql = format!("SELECT DISTINCT i.content_hash FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE}");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| Ok(ContentHash(r.get(0)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // ---- stages ----
+
+    /// Whether any of `(stage, model_id)` has work left, so a caller can skip loading models when idle.
+    pub fn has_pending(&self, stages: &[(Stage, &str)]) -> Result<bool> {
+        for (stage, model) in stages {
+            if !self.pending(*stage, model, 1)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Like [`Store::has_pending`] for one stage, but items already done by `except` (a fallback engine)
+    /// don't count, so a degraded engine does not reload models just to skip them.
+    pub fn has_pending_except(&self, stage: Stage, model_id: &str, except: &str) -> Result<bool> {
+        for w in self.pending(stage, model_id, usize::MAX)? {
+            if self.stage_model(stage, &w.content_hash)?.as_deref() != Some(except) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Visible hashes with no `done` row for `model_id` and no `failed` row for `stage`.
+    /// `TextEmbed` additionally requires OCR to be done.
+    pub fn pending(&self, stage: Stage, model_id: &str, limit: usize) -> Result<Vec<WorkItem>> {
+        let needs_ocr = if stage == Stage::TextEmbed {
+            "AND EXISTS (SELECT 1 FROM stage_status o WHERE o.content_hash = i.content_hash AND o.stage = 'ocr' AND o.status = 'done')"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT i.content_hash, s.path, MIN(i.rel_path) FROM images i JOIN sources s ON s.id = i.source_id
+             WHERE {VISIBLE} AND NOT EXISTS (
+               SELECT 1 FROM stage_status t WHERE t.content_hash = i.content_hash AND t.stage = ?1
+                 AND (t.status = 'failed' OR t.model_id = ?2)) {needs_ocr}
+             GROUP BY i.content_hash ORDER BY MIN(i.id) LIMIT ?3"
+        );
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![stage.as_str(), model_id, limit as i64], |r| {
+            Ok(WorkItem {
+                content_hash: ContentHash(r.get(0)?),
+                abs_path: PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn set_stage(&self, stage: Stage, h: &ContentHash, model_id: &str, status: &str, error: Option<&str>) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO stage_status (content_hash, stage, model_id, status, error, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+            params![h.0, stage.as_str(), model_id, status, error, now()],
+        )?;
+        Ok(())
+    }
+
+    /// The model that last completed `stage` for `h`, if any.
+    pub fn stage_model(&self, stage: Stage, h: &ContentHash) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT model_id FROM stage_status WHERE content_hash = ? AND stage = ? AND status = 'done'",
+                params![h.0, stage.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn mark_done(&self, stage: Stage, h: &ContentHash, model_id: &str) -> Result<()> {
+        self.set_stage(stage, h, model_id, "done", None)
+    }
+
+    pub fn mark_failed(&self, stage: Stage, h: &ContentHash, reason: &str) -> Result<()> {
+        self.set_stage(stage, h, "", "failed", Some(reason))
+    }
+
+    /// Clears one image's failures so it is retried on the next run.
+    pub fn retry_failed_hash(&self, h: &ContentHash) -> Result<()> {
+        self.conn().execute("DELETE FROM stage_status WHERE status = 'failed' AND content_hash = ?", [&h.0])?;
+        Ok(())
+    }
+
+    /// Clears failures so they are retried on the next run.
+    pub fn retry_failed(&self) -> Result<usize> {
+        Ok(self.conn().execute("DELETE FROM stage_status WHERE status = 'failed'", [])?)
+    }
+
+    /// Failed stages, oldest first, each with the visible files it affects.
+    pub fn failures(&self) -> Result<Vec<Failure>> {
+        let rows: Vec<(String, String, Option<String>)> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT content_hash, stage, error FROM stage_status WHERE status = 'failed' ORDER BY updated_at")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for (h, stage, reason) in rows {
+            let stage = Stage::ALL.into_iter().find(|s| s.as_str() == stage).ok_or_else(|| Error::Db(format!("bad stage {stage}")))?;
+            let h = ContentHash(h);
+            let files = self.images_for_hash(&h)?;
+            out.push(Failure { content_hash: h, stage, reason: reason.unwrap_or_default(), files });
+        }
+        Ok(out)
+    }
+
+    // ---- OCR text ----
+
+    pub fn put_ocr(&self, h: &ContentHash, engine: &str, text: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let old: Option<String> = tx.query_row("SELECT text FROM ocr WHERE content_hash = ?", [&h.0], |r| r.get(0)).optional()?;
+        if old.as_deref().is_some_and(|o| o != text) {
+            // The words changed (e.g. the accurate OCR model replaced fallback text): the meaning vector is stale.
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage = 'text_embed'", [&h.0])?;
+            let tables: Vec<String> = {
+                let mut stmt = tx.prepare("SELECT table_name FROM vec_tables WHERE kind = 'text_quote'")?;
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for t in tables {
+                tx.execute(&format!("DELETE FROM {t} WHERE rowid = (SELECT id FROM hashes WHERE content_hash = ?)"), [&h.0])?;
+            }
+        }
+        tx.execute("INSERT OR REPLACE INTO ocr (content_hash, engine, text) VALUES (?, ?, ?)", params![h.0, engine, text])?;
+        tx.execute("DELETE FROM fts_text WHERE content_hash = ?", [&h.0])?;
+        tx.execute("INSERT INTO fts_text (content_hash, text) VALUES (?, ?)", params![h.0, fts::squash(text)])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ---- settings ----
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT value FROM settings WHERE key = ?", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [key, value])?;
+        Ok(())
+    }
+
+    pub fn ocr_text(&self, h: &ContentHash) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT text FROM ocr WHERE content_hash = ?", [&h.0], |r| r.get(0)).optional()?)
+    }
+}

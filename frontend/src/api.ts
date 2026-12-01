@@ -1,0 +1,281 @@
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { isMac } from './lib/platform'
+
+export type Matched = 'words' | 'meaning' | 'look'
+
+export interface Card {
+  id: number
+  thumb: string
+  path: string
+  name: string
+  folder: string
+  width: number
+  height: number
+  fullWidth: number
+  fullHeight: number
+  mtime: number
+  favorite: boolean
+  matched: Matched[]
+}
+
+export type View =
+  | { kind: 'all' }
+  | { kind: 'favorites' }
+  | { kind: 'recent' }
+  | { kind: 'album'; id: number }
+  | { kind: 'folder'; id: string }
+  | { kind: 'duplicates' }
+
+export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } | { kind: 'shuffle'; seed: number }
+
+export interface SearchResult {
+  cards: Card[]
+  exact: string[]
+  elapsedMs: number
+}
+
+export interface Detail {
+  card: Card
+  text: string
+  source: string
+  size: number
+  copies: string[]
+  albums: number[]
+}
+
+export interface DupGroup {
+  cards: Card[]
+  /** Ids suggested for the Trash; the rest are kept. */
+  trash: number[]
+}
+
+export interface Album {
+  id: number
+  name: string
+  count: number
+  cover: string | null
+}
+
+export interface Source {
+  id: string
+  name: string
+  path: string
+  online: boolean
+  lastScanAt: number | null
+}
+
+export interface IndexStatus {
+  running: boolean
+  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking'
+  done: number
+  total: number
+  error: string | null
+  /** Why indexing is waiting, e.g. "Paused on battery". */
+  paused: string | null
+}
+
+export interface Overview {
+  status: IndexStatus
+  images: number
+  read: number
+  understood: number
+  seen: number
+  failed: number
+}
+
+export interface ModelStatus {
+  ready: boolean
+  missingBytes: number
+  dir: string
+}
+
+export interface DownloadEvent {
+  file: string
+  done: number
+  total: number
+  error: string | null
+  finished: boolean
+}
+
+export interface Failure {
+  id: number
+  name: string
+  path: string
+  thumb: string | null
+  stage: 'reading' | 'understanding' | 'looking'
+  reason: string
+}
+
+export type IndexSpeed = 'gentle' | 'balanced' | 'full'
+
+export interface Settings {
+  indexOnBattery: boolean
+  useGpu: boolean
+  indexSpeed: IndexSpeed
+}
+
+export interface ModelInfo {
+  /** Short name of the job ("Meaning"). */
+  title: string
+  /** What the model does, in the user's terms. */
+  role: string
+  name: string
+  repo: string
+  bytes: number
+  ready: boolean
+}
+
+export interface SystemInfo {
+  version: string
+  models: ModelInfo[]
+  modelsDir: string
+  ocr: string
+  /** "Core ML" / "DirectML", or null where none is built in. */
+  accelerator: string | null
+  cores: number
+  memoryBytes: number
+}
+
+export interface WindowLook {
+  /** Windows 11 draws Mica behind the window; otherwise the page paints its own background. */
+  mica: boolean
+  /** The user's accent colour (Windows), for light and dark surfaces. */
+  accent: string | null
+  accentDark: string | null
+}
+
+/** The native window, for our own title bar controls on Windows. */
+export interface NativeWindow {
+  minimize(): Promise<void>
+  toggleMaximize(): Promise<void>
+  close(): Promise<void>
+  isMaximized(): Promise<boolean>
+  /** Calls back on every resize (maximize, restore, snap); returns an unsubscribe function. */
+  onResized(cb: () => void): () => void
+  /** Native material (Mica, sidebar) follows the app's theme; null follows the system. */
+  setTheme(theme: 'light' | 'dark' | null): Promise<void>
+}
+
+export interface Api {
+  page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
+  search(query: string, limit: number): Promise<SearchResult>
+  imageDetail(id: number): Promise<Detail>
+  similar(id: number, limit: number): Promise<Card[]>
+  duplicates(): Promise<DupGroup[]>
+  failures(): Promise<Failure[]>
+  retryFailed(ids?: number[]): Promise<void>
+  diagnostics(): Promise<string>
+  settings(): Promise<Settings>
+  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
+  systemInfo(): Promise<SystemInfo>
+  windowLook(): Promise<WindowLook>
+  window: NativeWindow
+  trashDuplicates(groups: number[][]): Promise<number>
+  setFavorite(ids: number[], on: boolean): Promise<void>
+  albums(): Promise<Album[]>
+  createAlbum(name: string): Promise<number>
+  renameAlbum(id: number, name: string): Promise<void>
+  deleteAlbum(id: number): Promise<void>
+  addToAlbum(album: number, ids: number[]): Promise<void>
+  removeFromAlbum(album: number, ids: number[]): Promise<void>
+  sources(): Promise<Source[]>
+  addSource(path: string): Promise<void>
+  removeSource(id: string): Promise<void>
+  overview(): Promise<Overview>
+  startIndex(): Promise<void>
+  cancelIndex(): Promise<void>
+  reveal(path: string): Promise<void>
+  modelStatus(): Promise<ModelStatus>
+  downloadModels(): Promise<void>
+  cancelDownload(): Promise<void>
+  onModelDownload(cb: (e: DownloadEvent) => void): () => void
+  pickFolder(): Promise<string | null>
+  onIndexStatus(cb: (s: IndexStatus) => void): () => void
+  onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
+  /** Native menu commands (macOS menu bar); ids are `MenuId` in lib/shortcuts.ts. */
+  onMenu(cb: (id: string) => void): () => void
+  src(path: string): string
+}
+
+const tauri: Api = {
+  page: (view, offset, limit, sort) => invoke('page', { view, sort, offset, limit }),
+  search: (query, limit) => invoke('search', { query, limit }),
+  imageDetail: (id) => invoke('image_detail', { id }),
+  similar: (id, limit) => invoke('similar', { id, limit }),
+  duplicates: () => invoke('duplicates'),
+  failures: () => invoke('failures'),
+  retryFailed: (ids) => invoke('retry_failed', { ids }),
+  diagnostics: () => invoke('diagnostics'),
+  settings: () => invoke('settings'),
+  setSetting: (key, value) => invoke('set_setting', { key, value: String(value) }),
+  systemInfo: () => invoke('system_info'),
+  windowLook: () => invoke('window_look'),
+  window: {
+    minimize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().minimize(),
+    toggleMaximize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().toggleMaximize(),
+    close: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
+    isMaximized: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().isMaximized(),
+    onResized(cb) {
+      const off = import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onResized(() => cb()))
+      return () => void off.then((f) => f())
+    },
+    setTheme: async (theme) => (await import('@tauri-apps/api/window')).getCurrentWindow().setTheme(theme),
+  },
+  trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
+  setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
+  albums: () => invoke('albums'),
+  createAlbum: (name) => invoke('create_album', { name }),
+  renameAlbum: (id, name) => invoke('rename_album', { id, name }),
+  deleteAlbum: (id) => invoke('delete_album', { id }),
+  addToAlbum: (album, ids) => invoke('add_to_album', { album, ids }),
+  removeFromAlbum: (album, ids) => invoke('remove_from_album', { album, ids }),
+  sources: () => invoke('sources'),
+  addSource: (path) => invoke('add_source', { path }),
+  removeSource: (id) => invoke('remove_source', { id }),
+  overview: () => invoke('overview'),
+  startIndex: () => invoke('start_index'),
+  cancelIndex: () => invoke('cancel_index'),
+  reveal: (path) => invoke('reveal', { path }),
+  modelStatus: () => invoke('model_status'),
+  downloadModels: () => invoke('download_models'),
+  cancelDownload: () => invoke('cancel_download'),
+  onModelDownload(cb) {
+    const off = listen<DownloadEvent>('model-download', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  async pickFolder() {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const picked = await open({ directory: true, title: 'Choose a folder of quotes' })
+    return typeof picked === 'string' ? picked : null
+  },
+  onIndexStatus(cb) {
+    const off = listen<IndexStatus>('index-status', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  onMenu(cb) {
+    const off = listen<string>('menu', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  onDrop(cb) {
+    const off = import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+      getCurrentWebview().onDragDropEvent((e) => {
+        const p = e.payload
+        if (p.type === 'over' || p.type === 'enter') cb(null, true)
+        else if (p.type === 'drop') cb(p.paths, false)
+        else cb(null, false)
+      }),
+    )
+    return () => void off.then((f) => f())
+  },
+  src: (path) => convertFileSrc(path),
+}
+
+const inTauri = '__TAURI_INTERNALS__' in window
+
+/** Outside Tauri (browser design review) a dev-only mock stands in. */
+export const api: Api = inTauri || !import.meta.env.DEV ? tauri : (await import('./dev/mock')).mock
+
+export { isMac }
+export const revealLabel = isMac ? 'Show in Finder' : 'Show in Explorer'
+export const mod = isMac ? '⌘' : 'Ctrl+'
