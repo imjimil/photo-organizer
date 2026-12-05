@@ -43,6 +43,7 @@ pub fn run() {
             // The webview may only load thumbnails and the user's own source folders.
             let scope = app.asset_protocol_scope();
             scope.allow_directory(&engine.thumbs, true)?;
+            scope.allow_directory(&engine.display, true)?;
             for s in engine.store.list_sources()? {
                 scope.allow_directory(&s.path, true)?;
             }
@@ -65,6 +66,7 @@ pub fn run() {
             commands::remove_from_album,
             commands::search,
             commands::image_detail,
+            commands::display_image,
             commands::similar,
             commands::sources,
             commands::add_source,
@@ -73,6 +75,7 @@ pub fn run() {
             commands::start_index,
             commands::cancel_index,
             commands::reveal,
+            commands::open_default,
             commands::model_status,
             commands::duplicates,
             commands::trash_duplicates,

@@ -12,9 +12,13 @@ use crate::error::{Error, Result};
 use crate::store::{ImageFile, Source, Store, META_VERSION};
 use crate::types::{ContentHash, Stage};
 
-/// Every format [`super::decode`] opens. HEIC/HEIF/AVIF use the OS decoder; a machine without one
-/// (Windows without the HEIF extension) records a failure with the reason instead of hiding the file.
-pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "tif", "tiff", "avif"];
+/// Every format [`super::decode`] opens, videos included. HEIC/HEIF/AVIF and RAW use the OS decoder; a machine without one
+/// (Windows without the HEIF or Raw extension) records a failure with the reason instead of hiding the file.
+pub const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "tif", "tiff", "avif", // raster
+    "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl", "x3f", // RAW
+    "mp4", "m4v", "mov", "3gp", // video (see `VIDEO_EXTENSIONS`): a poster frame stands in for the pixels
+];
 const THUMB_EDGE: u32 = 512;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,9 +73,11 @@ fn validate(abs: &Path, hash: &ContentHash, thumbs: &Path) -> std::result::Resul
     if out.exists() {
         return super::decode::dimensions(abs).map(|d| (d, None)).map_err(|e| e.to_string());
     }
-    let img = super::decode::open(abs).map_err(|e| e.to_string())?;
+    // The size comes from the header; pixels are decoded only as large as the thumbnail needs.
+    let size = super::decode::dimensions(abs).map_err(|e| e.to_string())?;
+    let img = super::decode::open_max(abs, THUMB_EDGE).map_err(|e| e.to_string())?;
     let t = write_thumbnail(&img, &out, THUMB_EDGE).map_err(|e| e.to_string())?;
-    Ok(((img.width(), img.height()), Some(t)))
+    Ok((size, Some(t)))
 }
 
 /// Incrementally syncs one source into the store. A missing root marks the source offline and changes nothing else.

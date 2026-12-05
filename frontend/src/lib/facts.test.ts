@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dateOf } from './dates'
-import { cameraLine, exposureLine, placeLine } from './facts'
+import { cameraLine, durationLabel, exposureLine, placeLine } from './facts'
 
 describe('capture time', () => {
   it('uses when the photo was taken over the file name and file time', () => {
@@ -28,5 +28,15 @@ describe('photo facts', () => {
   it('writes coordinates with hemispheres', () => {
     expect(placeLine(f)).toBe('33.8599° S, 151.2085° E')
     expect(placeLine({ ...f, lat: null, lon: null })).toBeNull()
+  })
+})
+
+describe('video length', () => {
+  it('reads like a player clock', () => {
+    expect(durationLabel(1000)).toBe('0:01')
+    expect(durationLabel(75_400)).toBe('1:15')
+    expect(durationLabel(3_725_000)).toBe('1:02:05')
+    expect(durationLabel(400)).toBe('0:01')
+    expect(durationLabel(null)).toBe('')
   })
 })

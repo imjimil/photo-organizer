@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, isMac, mod, revealLabel, type Album, type Card, type Detail } from '../api'
+import { api, fullPath, isMac, mod, revealLabel, type Album, type Card, type Detail } from '../api'
 import { dateOf, longDate } from '../lib/dates'
 import { cameraLine, exposureLine, placeLine } from '../lib/facts'
 import { reflow } from '../lib/reflow'
@@ -87,6 +87,19 @@ export function Viewer(p: Props) {
   const [phase, setPhase] = useState<'opening' | 'open' | 'closing'>('opening')
   const [loaded, setDetail] = useState<Detail | null>(null)
   const [fullId, setFullId] = useState<number | null>(null)
+  // The full-size file to load behind the thumbnail: the original, or a JPEG copy for RAW and friends.
+  const [full, setFull] = useState<{ id: number; path: string } | null>(null)
+  const [videoFailed, setVideoFailed] = useState<number | null>(null)
+  useEffect(() => {
+    if (card.video) return // videos play from the original
+    let live = true
+    fullPath(card)
+      .then((path) => live && setFull({ id: card.id, path }))
+      .catch(() => {}) // an undecodable file keeps showing its thumbnail
+    return () => {
+      live = false
+    }
+  }, [card])
   const [similar, setSimilar] = useState<{ id: number; cards: Card[] } | null>(null)
   const [zoom, setZoom] = useState<Zoom>(NONE)
   const [smooth, setSmooth] = useState(true)
@@ -378,33 +391,57 @@ export function Viewer(p: Props) {
       </header>
 
       <div className={zoomed ? 'viewer-stage zoomed' : 'viewer-stage'} ref={stage}>
-        <img
-          key={card.id}
-          ref={img}
-          className={turn ? `viewer-img turn-${turn}` : 'viewer-img'}
-          src={api.src(fullId === card.id ? card.path : card.thumb)}
-          alt=""
-          draggable={false}
-          onDoubleClick={(e) => (zoomed ? zoomAt(1, e.clientX, e.clientY, true) : zoomAt(detailZoom(), e.clientX, e.clientY, true))}
-          onPointerDown={panStart}
-          onPointerMove={panMove}
-          onPointerUp={panEnd}
-          onPointerCancel={panEnd}
-          style={{
-            left: target.x,
-            top: target.y,
-            width: target.width,
-            height: target.height,
-            ...(phase === 'open' && {
-              transform: zoom.s !== 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : 'none',
-              transition:
-                [smooth && ZOOM_T, !zoomed && 'left var(--t-zoom) var(--ease-zoom), top var(--t-zoom) var(--ease-zoom), width var(--t-zoom) var(--ease-zoom), height var(--t-zoom) var(--ease-zoom)']
-                  .filter(Boolean)
-                  .join(', ') || 'none',
-            }),
-          }}
-        />
-        {fullId !== card.id && <img hidden src={api.src(card.path)} alt="" onLoad={() => setFullId(card.id)} />}
+        {card.video ? (
+          <>
+            <video
+              key={card.id}
+              className="viewer-img viewer-video"
+              src={api.src(card.path)}
+              poster={api.src(card.thumb)}
+              controls
+              autoPlay
+              playsInline
+              onError={() => setVideoFailed(card.id)}
+              style={{ left: target.x, top: target.y, width: target.width, height: target.height }}
+            />
+            {videoFailed === card.id && (
+              <div className="viewer-unplayable glass" role="status">
+                <span>This video can't play here.</span>
+                <button onClick={() => api.openDefault(card.id).catch((err) => p.toast(String(err)))}>Open in Default App</button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+          <img
+            key={card.id}
+            ref={img}
+            className={turn ? `viewer-img turn-${turn}` : 'viewer-img'}
+            src={api.src(fullId === card.id && full?.id === card.id ? full.path : card.thumb)}
+            alt=""
+            draggable={false}
+            onDoubleClick={(e) => (zoomed ? zoomAt(1, e.clientX, e.clientY, true) : zoomAt(detailZoom(), e.clientX, e.clientY, true))}
+            onPointerDown={panStart}
+            onPointerMove={panMove}
+            onPointerUp={panEnd}
+            onPointerCancel={panEnd}
+            style={{
+              left: target.x,
+              top: target.y,
+              width: target.width,
+              height: target.height,
+              ...(phase === 'open' && {
+                transform: zoom.s !== 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : 'none',
+                transition:
+                  [smooth && ZOOM_T, !zoomed && 'left var(--t-zoom) var(--ease-zoom), top var(--t-zoom) var(--ease-zoom), width var(--t-zoom) var(--ease-zoom), height var(--t-zoom) var(--ease-zoom)']
+                    .filter(Boolean)
+                    .join(', ') || 'none',
+              }),
+            }}
+          />
+          {fullId !== card.id && full?.id === card.id && <img hidden src={api.src(full.path)} alt="" onLoad={() => setFullId(card.id)} />}
+          </>
+        )}
         {p.index > 0 && !zoomed && (
           <button className="viewer-nav glass circle prev" onClick={() => p.onIndex(p.index - 1)} aria-label="Previous" title="Previous (←)">
             <Icon name="left" />

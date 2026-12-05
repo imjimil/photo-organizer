@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
-import { api, type Card } from '../api'
+import { api, showsOriginal, type Card } from '../api'
+import { durationLabel } from '../lib/facts'
 import { HEADER, layoutSections, tilesIn } from '../lib/layout'
 import { pop } from '../lib/pop'
 import { Icon } from './Icon'
@@ -325,15 +326,16 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
         className={loaded ? 'loaded' : undefined}
         onLoad={() => setLoaded(true)}
         onError={(e) => {
-          // Thumbnail not written yet (fresh index): fall back to the original file.
+          // Thumbnail not written yet (fresh index): fall back to the original file, when it is an image the
+          // web view can show (not RAW, not a video).
           const img = e.currentTarget
-          if (!img.dataset.fallback) {
+          if (!img.dataset.fallback && showsOriginal(card)) {
             img.dataset.fallback = '1'
             img.src = api.src(card.path)
           }
         }}
       />
-      {feature && loaded && <img className={sharp ? 'sharp loaded' : 'sharp'} src={api.src(card.path)} alt="" draggable={false} decoding="async" onLoad={() => setSharp(true)} />}
+      {feature && loaded && showsOriginal(card) && <img className={sharp ? 'sharp loaded' : 'sharp'} src={api.src(card.path)} alt="" draggable={false} decoding="async" onLoad={() => setSharp(true)} />}
       <button
         className={selected ? 'check on' : 'check'}
         tabIndex={-1}
@@ -364,6 +366,12 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
         </button>
       )}
       {small && card.favorite && <Icon name="heart" filled className="fav-mark" />}
+      {card.video && (
+        <span className="duration" aria-label={`Video, ${durationLabel(card.duration)}`}>
+          <Icon name="play" filled />
+          {!small && durationLabel(card.duration)}
+        </span>
+      )}
       {showWhy && card.matched.length > 0 && (
         <div className="why">
           {card.matched.map((m) => (

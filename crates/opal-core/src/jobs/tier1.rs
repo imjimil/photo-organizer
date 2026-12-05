@@ -108,6 +108,12 @@ impl Tier1<'_> {
             } else {
                 chunk.iter().collect()
             };
+            // Text recognition reads still images; a video has no words to read here.
+            let (videos, chunk): (Vec<&WorkItem>, Vec<&WorkItem>) = chunk.into_iter().partition(|w| crate::library::is_video(&w.abs_path));
+            for w in &videos {
+                self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), "")?;
+                self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
+            }
             let skipped = size - chunk.len();
             let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| self.ocr.recognize(&w.abs_path)).collect());
             let (mut ok, mut bad) = (0, 0);

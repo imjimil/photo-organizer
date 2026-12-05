@@ -67,3 +67,74 @@ fn scan_indexes_heic() {
     let h = &store.recent_images(10).unwrap()[0].file.content_hash;
     assert!(thumbnail_path(&thumbs, h).exists());
 }
+
+#[test]
+fn open_max_scales_down_upright() {
+    use common::{short, write_jpeg_with_exif};
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("portrait.jpg");
+    write_jpeg_with_exif(&p, 400, 200, &[short(exif::Tag::Orientation, 6)]);
+    let img = decode::open_max(&p, 100).unwrap();
+    assert_eq!((img.width(), img.height()), (50, 100));
+    let small = dir.path().join("small.png");
+    write_png(&small, 30, 20, 1);
+    let img = decode::open_max(&small, 100).unwrap();
+    assert_eq!((img.width(), img.height()), (30, 20), "never scales up");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn heic_decodes_at_a_bounded_size_and_reads_its_size_without_decoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let (png, heic) = (dir.path().join("a.png"), dir.path().join("a.heic"));
+    write_png(&png, 400, 200, 7);
+    sips(&png, "heic", &heic);
+    let img = decode::open_max(&heic, 100).unwrap();
+    assert_eq!((img.width(), img.height()), (100, 50));
+    assert_eq!(decode::dimensions(&heic).unwrap(), (400, 200));
+}
+
+#[test]
+fn web_safe_formats_are_shown_as_they_are() {
+    for f in ["a.jpg", "a.JPEG", "a.png", "a.gif", "a.webp", "a.avif", "a.bmp"] {
+        assert!(decode::web_safe(Path::new(f)), "{f}");
+    }
+    for f in ["a.cr2", "a.nef", "a.dng", "a.arw"] {
+        assert!(!decode::web_safe(Path::new(f)), "{f}");
+    }
+    // WebKit (macOS) shows HEIC and TIFF itself; WebView2 (Windows) does not.
+    assert_eq!(decode::web_safe(Path::new("a.heic")), cfg!(target_os = "macos"));
+    assert_eq!(decode::web_safe(Path::new("a.tif")), cfg!(target_os = "macos"));
+}
+
+#[test]
+fn raw_files_are_listed_and_a_broken_one_is_a_failure_with_a_reason() {
+    use opal_core::library::{scan_source, CancelToken, IMAGE_EXTENSIONS};
+    for ext in ["dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2"] {
+        assert!(IMAGE_EXTENSIONS.contains(&ext), "{ext}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("broken.cr2"), b"not really a raw file").unwrap();
+    let (store, _) = common::store_with_source(&root);
+    let src = store.list_sources().unwrap().remove(0);
+    let report = scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+    assert_eq!((report.added, report.failed), (1, 1));
+    assert!(store.failures().unwrap().iter().all(|f| f.reason.contains("broken.cr2")));
+}
+
+#[test]
+fn display_copies_are_bounded_jpegs_made_once() {
+    use opal_core::library::ensure_display;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("big.png");
+    write_png(&src, 300, 200, 3);
+    let h = opal_core::types::ContentHash::from_file(&src).unwrap();
+    let out = ensure_display(&dir.path().join("display"), &h, &src, 100).unwrap();
+    assert_eq!(out.extension().unwrap(), "jpg");
+    assert_eq!(image::image_dimensions(&out).unwrap(), (100, 67));
+    let modified = std::fs::metadata(&out).unwrap().modified().unwrap();
+    assert_eq!(ensure_display(&dir.path().join("display"), &h, &src, 100).unwrap(), out);
+    assert_eq!(std::fs::metadata(&out).unwrap().modified().unwrap(), modified, "made once");
+}

@@ -102,6 +102,9 @@ fn resolve_models_dir(data_dir: &Path) -> PathBuf {
 pub struct Engine {
     pub store: Arc<Store>,
     pub thumbs: PathBuf,
+    /// JPEG copies for viewing formats the web view cannot show (RAW; HEIC and TIFF on Windows).
+    // shortcut: grows with every such image viewed (~1-3 MB each), never pruned; add an LRU cap if libraries of RAW make it matter.
+    pub display: PathBuf,
     models_dir: PathBuf,
     cfg: ModelConfig,
     text: Mutex<Option<Arc<dyn TextEmbedder>>>,
@@ -134,6 +137,7 @@ impl Engine {
         let engine = Self {
             store: Arc::new(store),
             thumbs: cache_dir.join("thumbs-v3"),
+            display: cache_dir.join("display-v1"),
             models_dir,
             cfg: ModelConfig::from_toml(MODELS_TOML).map_err(|e| e.to_string())?,
             text: Mutex::new(None),

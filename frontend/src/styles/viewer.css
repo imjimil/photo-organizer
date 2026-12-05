@@ -483,3 +483,38 @@
     transform: none;
   }
 }
+
+/* Videos sit where a photo would, letterboxed on black, with the system's own player controls. */
+.viewer-video {
+  object-fit: contain;
+  background: black;
+  will-change: auto;
+}
+
+.viewer-unplayable {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 12px;
+  color: white;
+  font-size: 13px;
+  z-index: 5;
+}
+
+.viewer-unplayable button {
+  padding: 5px 12px;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.18);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+
+.viewer-unplayable button:hover {
+  background: rgb(255 255 255 / 0.28);
+}

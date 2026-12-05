@@ -17,6 +17,11 @@ export interface Card {
   mtime: number
   /** When the photo was taken (EXIF or file name), Unix seconds; null when unknown. */
   taken?: number | null
+  /** False when the web view cannot show the original (RAW; HEIC/TIFF on Windows): view it through `displayImage`. */
+  webSafe?: boolean
+  /** Videos play in the viewer; `duration` is their length in milliseconds. */
+  video?: boolean
+  duration?: number | null
   favorite: boolean
   matched: Matched[]
 }
@@ -178,6 +183,10 @@ export interface Api {
   page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
+  /** A path the web view can show for this image: the original, or a JPEG copy made on first use. */
+  displayImage(id: number): Promise<string>
+  /** Opens the item in the system's default app. */
+  openDefault(id: number): Promise<void>
   similar(id: number, limit: number): Promise<Card[]>
   duplicates(): Promise<DupGroup[]>
   failures(): Promise<Failure[]>
@@ -219,6 +228,8 @@ const tauri: Api = {
   page: (view, offset, limit, sort) => invoke('page', { view, sort, offset, limit }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
+  displayImage: (id) => invoke('display_image', { id }),
+  openDefault: (id) => invoke('open_default', { id }),
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),
   failures: () => invoke('failures'),
@@ -294,5 +305,11 @@ const inTauri = '__TAURI_INTERNALS__' in window
 export const api: Api = inTauri || !import.meta.env.DEV ? tauri : (await import('./dev/mock')).mock
 
 export { isMac }
+
+/** The file to show or copy for `c` at full size. */
+export const fullPath = (c: Card): Promise<string> => (c.webSafe === false && !c.video ? api.displayImage(c.id) : Promise.resolve(c.path))
+
+/** Whether the web view can load the original as an image (not RAW, not a video). */
+export const showsOriginal = (c: Card) => c.webSafe !== false && !c.video
 export const revealLabel = isMac ? 'Show in Finder' : 'Show in Explorer'
 export const mod = isMac ? '⌘' : 'Ctrl+'

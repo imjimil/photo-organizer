@@ -169,6 +169,10 @@ export const mock: Api = {
       elapsedMs: 84,
     }
   },
+  async openDefault() {},
+  async displayImage(id) {
+    return rows.find((x) => x.id === id)?.path ?? ''
+  },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
     return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id) }

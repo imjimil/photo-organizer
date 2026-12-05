@@ -19,3 +19,12 @@ export function placeLine(f: Facts): string | null {
   if (f.lat == null || f.lon == null) return null
   return `${Math.abs(f.lat).toFixed(4)}° ${f.lat < 0 ? 'S' : 'N'}, ${Math.abs(f.lon).toFixed(4)}° ${f.lon < 0 ? 'W' : 'E'}`
 }
+
+/** "0:07", "1:15", "1:02:05"; rounds up so a short clip never reads "0:00". */
+export function durationLabel(ms: number | null | undefined): string {
+  if (ms == null) return ''
+  const t = Math.max(1, Math.round(ms / 1000))
+  const [h, m, s] = [Math.floor(t / 3600), Math.floor((t % 3600) / 60), t % 60]
+  const ss = String(s).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}

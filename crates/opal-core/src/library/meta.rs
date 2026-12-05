@@ -40,11 +40,13 @@ pub struct Facts {
     pub lon: Option<f64>,
     /// EXIF orientation, 1 (upright) to 8.
     pub orientation: u8,
+    /// Length of a video; `None` for photos.
+    pub duration_ms: Option<u64>,
 }
 
 impl Default for Facts {
     fn default() -> Self {
-        Facts { make: None, model: None, lens: None, f_number: None, exposure: None, iso: None, focal_mm: None, lat: None, lon: None, orientation: 1 }
+        Facts { make: None, model: None, lens: None, f_number: None, exposure: None, iso: None, focal_mm: None, lat: None, lon: None, orientation: 1, duration_ms: None }
     }
 }
 
@@ -58,6 +60,9 @@ pub struct Meta {
 
 /// Everything known about `path`. Never fails: a file without readable metadata has none.
 pub fn read(path: &Path) -> Meta {
+    if super::is_video(path) {
+        return video(path);
+    }
     let exif = File::open(path).ok().and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
     let facts = exif.as_ref().map(facts).unwrap_or_default();
     if let Some(t) = exif.as_ref().and_then(capture_time) {
@@ -65,6 +70,45 @@ pub fn read(path: &Path) -> Meta {
     }
     let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
     Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts }
+}
+
+/// QuickTime/MP4 metadata: creation time (UTC in the file), place (ISO 6709), camera, duration. Videos are
+/// stored upright by the player, so their orientation is always 1 here.
+fn video(path: &Path) -> Meta {
+    use nom_exif::{EntryValue, MediaParser, MediaSource, TrackInfoTag};
+    let info = MediaSource::open(path).ok().and_then(|ms| MediaParser::new().parse_track(ms).ok());
+    let Some(info) = info else {
+        let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
+        return Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts: Facts::default() };
+    };
+    let text = |tag| info.get(tag).and_then(EntryValue::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    // An unset MP4 creation time decodes to 1904-01-01 (negative here): that means "unknown".
+    let taken = match info.get(TrackInfoTag::CreateDate) {
+        Some(EntryValue::DateTime(t)) => Some(t.timestamp()),
+        Some(EntryValue::NaiveDateTime(t)) => Some(t.and_utc().timestamp()),
+        _ => None,
+    }
+    .filter(|&t| t > 0);
+    let (lat, lon) = info
+        .gps_info()
+        .and_then(|g| Some((g.latitude.to_decimal_degrees()? * g.latitude_ref.sign(), g.longitude.to_decimal_degrees()? * g.longitude_ref.sign())))
+        .filter(|(la, lo)| (*la != 0.0 || *lo != 0.0) && la.abs() <= 90.0 && lo.abs() <= 180.0)
+        .unzip();
+    let facts = Facts {
+        make: text(TrackInfoTag::Make),
+        model: text(TrackInfoTag::Model),
+        lat,
+        lon,
+        duration_ms: info.get(TrackInfoTag::DurationMs).and_then(EntryValue::as_u64),
+        ..Facts::default()
+    };
+    match taken {
+        Some(t) => Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts },
+        None => {
+            let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
+            Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts }
+        }
+    }
 }
 
 /// Wall-clock time without an offset, read in this machine's time zone (as Apple Photos does).
@@ -143,6 +187,7 @@ fn facts(e: &Exif) -> Facts {
         lat,
         lon,
         orientation: uint(Tag::Orientation).filter(|o| (1..=8).contains(o)).map_or(1, |o| o as u8),
+        duration_ms: None,
     }
 }
 

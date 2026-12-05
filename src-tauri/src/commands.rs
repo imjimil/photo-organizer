@@ -41,6 +41,11 @@ pub struct Card {
     mtime: i64,
     /// When the photo was taken (EXIF or file name), Unix seconds; null when unknown.
     taken: Option<i64>,
+    /// False when the web view cannot show the original; the viewer asks `display_image` for a copy.
+    web_safe: bool,
+    /// Videos play in the viewer; `duration` is their length in milliseconds.
+    video: bool,
+    duration: Option<u64>,
     favorite: bool,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
@@ -61,6 +66,9 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         full_height: r.file.height.unwrap_or(5),
         mtime: r.file.mtime,
         taken: r.taken_at,
+        web_safe: opal_core::library::decode::web_safe(&r.abs_path),
+        video: opal_core::library::is_video(&r.abs_path),
+        duration: r.duration_ms,
         favorite: r.favorite,
         matched: vec![],
     }
@@ -279,6 +287,24 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
     .await
 }
 
+/// Longest edge of the JPEG copies made for viewing RAW (and HEIC/TIFF on Windows): sharp on a 5K display.
+const DISPLAY_EDGE: u32 = 4096;
+
+/// A path the web view can show for `id` at full size: the original, or a JPEG copy made on first use.
+#[tauri::command]
+pub async fn display_image(engine: Eng<'_>, id: i64) -> Res<String> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        if opal_core::library::decode::web_safe(&row.abs_path) {
+            return Ok(row.abs_path.to_string_lossy().into_owned());
+        }
+        let out = opal_core::library::ensure_display(&e.display, &row.file.content_hash, &row.abs_path, DISPLAY_EDGE).map_err(s)?;
+        Ok(out.to_string_lossy().into_owned())
+    })
+    .await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceDto {
@@ -360,6 +386,22 @@ pub fn reveal(path: String) -> Res<()> {
     std::process::Command::new("open").arg("-R").arg(p).spawn().map_err(s)?;
     #[cfg(windows)]
     std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn().map_err(s)?;
+    Ok(())
+}
+
+/// Opens a library item in the system's default app (e.g. a video the web view cannot play). Takes an id, not a
+/// path, so the web view can only open files that are in the library.
+#[tauri::command]
+pub fn open_default(engine: Eng<'_>, id: i64) -> Res<()> {
+    let row = engine.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+    let p = row.abs_path;
+    if !p.exists() {
+        return Err(format!("{} no longer exists", p.display()));
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg(&p).spawn().map_err(s)?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer").arg(&p).spawn().map_err(s)?;
     Ok(())
 }
 

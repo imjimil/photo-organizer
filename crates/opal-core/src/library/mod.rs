@@ -11,8 +11,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub use scan::{scan_source, ScanReport, IMAGE_EXTENSIONS};
-pub use thumbs::{ensure_thumbnail, thumbnail_path, trim_borders};
+pub use thumbs::{ensure_display, ensure_thumbnail, thumbnail_path, trim_borders};
 pub use watch::Watcher;
+
+/// Video formats both platforms' system frameworks can read (AVFoundation, Windows media).
+pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "mov", "3gp"];
+
+/// Whether `path` is a video, by extension.
+pub fn is_video(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
