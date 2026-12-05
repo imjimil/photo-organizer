@@ -61,6 +61,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "View",
         true,
         &[
+            &item(app, "palette", "Command Palette…", Some("CmdOrCtrl+K"))?,
             &item(app, "sidebar", "Toggle Sidebar", Some("Cmd+Ctrl+S"))?,
             &sep()?,
             &item(app, "view-all", "Library", Some("CmdOrCtrl+1"))?,

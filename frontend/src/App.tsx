@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { api, fullPath, isMac, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
+import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
-import { Icon } from './components/Icon'
+import { Icon, type IconName } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
 import { SettingsSheet, type SettingsPage, type Theme } from './components/SettingsSheet'
 import { Sidebar } from './components/Sidebar'
@@ -16,7 +17,7 @@ import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
 import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
-import type { MenuId } from './lib/shortcuts'
+import { keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
 import { monthStart, type Month } from './lib/timeline'
@@ -115,6 +116,7 @@ export default function App() {
   const topbar = useRef<HTMLDivElement>(null)
   const [topH, setTopH] = useState(52)
   const [shortcuts, setShortcuts] = useState(false)
+  const [palette, setPalette] = useState(false)
   const [attention, setAttention] = useState<Failure[] | null | false>(false)
   const [prefs, setPrefs] = useState<Settings | null>(null)
   const [system, setSystem] = useState<SystemInfo | null>(null)
@@ -625,8 +627,57 @@ export default function App() {
       case 'sidebar':
         toggleSidebar()
         break
+      case 'palette':
+        setViewer(null)
+        setPalette(true)
+        break
     }
   }
+  const chooseLayout = (next: Layout) => {
+    setLayoutState(next)
+    store('opal.layout', next)
+  }
+  const chooseGroup = (next: Exclude<GroupBy, 'none'>) => {
+    setGroupByState(next)
+    store('opal.groupBy', next)
+  }
+
+  /** Everything the command palette offers, in the order it lists them before you type. */
+  const paletteCommands = (): Command[] => {
+    const keys = (id: MenuId) => {
+      const s = SHORTCUTS.find((x) => x.menu === id)
+      return s && keyLabel(isMac && s.macKeys ? s.macKeys : s.keys)
+    }
+    const go = (label: string, icon: IconName, v: View, id?: MenuId): Command => ({ label, group: 'Go to', icon, keys: id && keys(id), run: () => (setViewer(null), goTo(v)) })
+    const view = (label: string, on: boolean, run: () => void): Command => ({ label, group: 'View', icon: on ? 'check' : undefined, run })
+    const act = (label: string, icon: IconName, id: MenuId): Command => ({ label, group: 'Library', icon, keys: keys(id), run: () => command(id) })
+    return [
+      go('Library', 'photos', { kind: 'all' }, 'view-all'),
+      go('Favorites', 'heart', { kind: 'favorites' }, 'view-favorites'),
+      go('Recently Added', 'clock', { kind: 'recent' }, 'view-recent'),
+      go('Duplicates', 'copy', { kind: 'duplicates' }, 'view-duplicates'),
+      ...albums.map((a) => go(`Album: ${a.name}`, 'album', { kind: 'album', id: a.id })),
+      ...(sources ?? []).map((s) => go(`Folder: ${s.name}`, 'folder', { kind: 'folder', id: s.id })),
+      view('Justified Grid', layout === 'justified', () => chooseLayout('justified')),
+      view('Square Grid', layout === 'square', () => chooseLayout('square')),
+      view('Details List', layout === 'list', () => chooseLayout('list')),
+      view('Group by Days', groupBy === 'day', () => chooseGroup('day')),
+      view('Group by Months', groupBy === 'month', () => chooseGroup('month')),
+      view('Group by Years', groupBy === 'year', () => chooseGroup('year')),
+      { ...act('Larger Thumbnails', 'zoomIn', 'zoom-in'), group: 'View' },
+      { ...act('Smaller Thumbnails', 'minus', 'zoom-out'), group: 'View' },
+      { ...act(side.open ? 'Hide Sidebar' : 'Show Sidebar', 'sidebar', 'sidebar'), group: 'View' },
+      view('Light Appearance', theme === 'light', () => setTheme('light')),
+      view('Dark Appearance', theme === 'dark', () => setTheme('dark')),
+      view('Match System Appearance', theme === 'system', () => setTheme('system')),
+      act('Add Folder…', 'plus', 'add-folder'),
+      act('Rescan Folders', 'refresh', 'rescan'),
+      ...(models && !models.ready && !download.running ? [{ label: 'Download Search Models', group: 'Library', icon: 'download' as const, run: startDownload }] : []),
+      { ...act('Settings', 'gear', 'settings'), group: 'Opal' },
+      { ...act('Keyboard Shortcuts', 'keyboard', 'shortcuts'), group: 'Opal' },
+    ]
+  }
+
   const commandRef = useRef(command)
   useEffect(() => {
     commandRef.current = command
@@ -635,12 +686,12 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings || shortcuts || attention !== false) return
+      if (viewer || menu || settings || shortcuts || palette || attention !== false) return
       const cmd = e.metaKey || e.ctrlKey
       const typing = e.target instanceof HTMLInputElement
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
       if (id) command(id)
-      else if (cmd && e.key === 'k') command('find')
+      else if (cmd && e.key === 'k') command('palette')
       else if (isMac ? e.metaKey && e.ctrlKey && e.key.toLowerCase() === 's' : e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'b') command('sidebar')
       else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
       else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
@@ -793,18 +844,12 @@ export default function App() {
                   const look = (label: string, next: Layout) => ({
                     label,
                     icon: layout === next ? ('check' as const) : undefined,
-                    run: () => {
-                      setLayoutState(next)
-                      store('opal.layout', next)
-                    },
+                    run: () => chooseLayout(next),
                   })
                   const by = (label: string, next: Exclude<GroupBy, 'none'>) => ({
                     label,
                     icon: groupBy === next ? ('check' as const) : undefined,
-                    run: () => {
-                      setGroupByState(next)
-                      store('opal.groupBy', next)
-                    },
+                    run: () => chooseGroup(next),
                   })
                   setMenu({
                     x: r.right - 200,
@@ -1000,6 +1045,17 @@ export default function App() {
           onShowSimilar={(c) => void showSimilar(c)}
           onOpenSimilar={(c, cards, index) => void showSimilar(c, { cards, index })}
           toast={toast}
+        />
+      )}
+
+      {palette && (
+        <Palette
+          commands={paletteCommands}
+          onSearch={(q) => {
+            setViewer(null)
+            onQuery(q)
+          }}
+          onClose={() => setPalette(false)}
         />
       )}
 
