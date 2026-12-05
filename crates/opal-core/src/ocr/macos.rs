@@ -8,7 +8,7 @@ use objc2_vision::{
     VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
 };
 
-use super::{join_lines, require_file, FallbackTracker, Ocr, OcrText};
+use super::{join_lines, require_file, FallbackTracker, Ocr, OcrText, TextLine};
 use crate::error::{Error, Result};
 
 pub struct VisionOcr;
@@ -71,25 +71,24 @@ fn recognize(path: &Path, level: VNRequestTextRecognitionLevel) -> Result<OcrTex
             .performRequests_error(&requests)
             .map_err(|e| Error::Ocr(e.localizedDescription().to_string()))?;
 
-        // Vision boxes are normalized with origin bottom-left: sort top-to-bottom, then left-to-right.
-        let mut lines: Vec<(f64, f64, String, f32)> = Vec::new();
+        // Vision boxes are normalized to the upright image with origin bottom-left; flip to top-left.
+        let mut lines: Vec<(TextLine, f32)> = Vec::new();
         for obs in request.results().iter().flat_map(|r| r.iter()) {
             if let Some(best) = obs.topCandidates(1).firstObject() {
                 // SAFETY: boundingBox is a plain struct getter on a live observation.
                 let bb = unsafe { obs.boundingBox() };
-                lines.push((
-                    bb.origin.y + bb.size.height,
-                    bb.origin.x,
-                    best.string().to_string(),
-                    best.confidence(),
-                ));
+                let line = TextLine {
+                    text: best.string().to_string(),
+                    x: bb.origin.x as f32,
+                    y: (1.0 - bb.origin.y - bb.size.height) as f32,
+                    w: bb.size.width as f32,
+                    h: bb.size.height as f32,
+                };
+                lines.push((line, best.confidence()));
             }
         }
-        lines.sort_by(|a, b| {
-            ((b.0 * 50.0).round(), a.1)
-                .partial_cmp(&((a.0 * 50.0).round(), b.1))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        Ok(join_lines(lines.into_iter().map(|l| (l.2, l.3)).collect()))
+        // Reading order: top to bottom (in bands of 1/50 of the height), then left to right.
+        lines.sort_by(|a, b| ((a.0.y * 50.0).round(), a.0.x).partial_cmp(&((b.0.y * 50.0).round(), b.0.x)).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(join_lines(lines))
     })
 }

@@ -12,10 +12,23 @@ pub use fake::FakeOcr;
 
 use crate::error::{Error, Result};
 
+/// One recognized line and where it sits on the upright image, as fractions of its width and height
+/// (origin top-left), so the viewer can lay selectable text over the photo at any size.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TextLine {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OcrText {
     /// Lines in reading order, joined with `\n`.
     pub text: String,
+    /// The same lines with their boxes.
+    pub lines: Vec<TextLine>,
     /// Mean line confidence in 0..=1 (1.0 when the engine reports none).
     pub confidence: f32,
     /// Set when a fallback engine produced the text (e.g. Vision's fast model after the accurate one failed).
@@ -76,9 +89,11 @@ pub(crate) fn require_file(path: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn join_lines(lines: Vec<(String, f32)>) -> OcrText {
+/// Lines in reading order (with their confidence) into one result.
+pub(crate) fn join_lines(lines: Vec<(TextLine, f32)>) -> OcrText {
     let confidence = if lines.is_empty() { 1.0 } else { lines.iter().map(|l| l.1).sum::<f32>() / lines.len() as f32 };
-    OcrText { text: lines.into_iter().map(|l| l.0).collect::<Vec<_>>().join("\n"), confidence, engine: None }
+    let lines: Vec<TextLine> = lines.into_iter().map(|l| l.0).collect();
+    OcrText { text: lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n"), lines, confidence, engine: None }
 }
 
 #[cfg(test)]
