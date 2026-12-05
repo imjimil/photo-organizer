@@ -1,0 +1,77 @@
+//! Plain-language searches read into filters: "beach last summer", "videos from 2019", "taken with the X100V".
+//! Every reading is reported back (`understood`) so the app can show it as a chip the user can remove.
+use chrono::NaiveDate;
+use opal_core::search::{parse_at, Kind, SearchMode, SearchPlan};
+
+/// Saturday, 5 December 2026.
+fn today() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, 5).unwrap()
+}
+
+fn plan(q: &str) -> SearchPlan {
+    parse_at(q, today())
+}
+
+fn range(p: &SearchPlan) -> (Option<&str>, Option<&str>) {
+    (p.date_after.as_deref(), p.date_before.as_deref())
+}
+
+#[test]
+fn seasons_and_relative_dates() {
+    let p = plan("beach last summer");
+    assert_eq!(p.meaning_text, "beach");
+    assert_eq!(range(&p), (Some("2026-06-01"), Some("2026-09-01")));
+    assert_eq!(p.understood.len(), 1);
+    assert_eq!((p.understood[0].label.as_str(), p.understood[0].text.as_str()), ("Summer 2026", "last summer"));
+
+    assert_eq!(range(&plan("last winter")), (Some("2025-12-01"), Some("2026-03-01")));
+    assert_eq!(range(&plan("today")), (Some("2026-12-05"), Some("2026-12-06")));
+    assert_eq!(range(&plan("yesterday")), (Some("2026-12-04"), Some("2026-12-05")));
+    assert_eq!(range(&plan("last week")), (Some("2026-11-23"), Some("2026-11-30")));
+    assert_eq!(range(&plan("this month")), (Some("2026-12-01"), Some("2027-01-01")));
+    assert_eq!(range(&plan("last year")), (Some("2025-01-01"), Some("2026-01-01")));
+}
+
+#[test]
+fn years_and_months() {
+    let p = plan("videos from 2019");
+    assert_eq!(p.kinds, [Kind::Video]);
+    assert_eq!(range(&p), (Some("2019-01-01"), Some("2020-01-01")));
+    assert_eq!(p.meaning_text, "");
+    assert_eq!(p.mode, SearchMode::FilterOnly);
+    assert_eq!(p.understood.iter().map(|u| u.text.as_str()).collect::<Vec<_>>(), ["videos", "from 2019"]);
+
+    let p = plan("screenshots in march");
+    assert_eq!(p.kinds, [Kind::Screenshot]);
+    assert_eq!(range(&p), (Some("2026-03-01"), Some("2026-04-01")));
+    assert_eq!(range(&plan("snow january 2021")), (Some("2021-01-01"), Some("2021-02-01")));
+    assert_eq!(range(&plan("since 2019")), (Some("2019-01-01"), None));
+    assert_eq!(range(&plan("before 2019")), (None, Some("2019-01-01")));
+}
+
+#[test]
+fn ordinary_words_stay_words() {
+    // "may" and "march" are also everyday words: only dates with "in", "from", "during" or a year.
+    let p = plan("may you find peace");
+    assert_eq!(range(&p), (None, None));
+    assert_eq!(p.meaning_text, "may you find peace");
+    assert!(plan("women's march").understood.is_empty());
+    assert_eq!(range(&plan("in may")), (Some("2026-05-01"), Some("2026-06-01")));
+    // Quoted text is searched as written.
+    let p = plan("\"last summer\"");
+    assert_eq!(p.exact_phrases, ["last summer"]);
+    assert!(p.understood.is_empty());
+}
+
+#[test]
+fn cameras_and_kinds() {
+    let p = plan("sunset taken with the X100V");
+    assert_eq!(p.camera.as_deref(), Some("X100V"));
+    assert_eq!(p.meaning_text, "sunset");
+    assert_eq!(p.understood[0].label, "X100V");
+    assert_eq!(plan("shot on iphone 15").camera.as_deref(), Some("iphone 15"));
+    assert_eq!(plan("camera:pixel").camera.as_deref(), Some("pixel"));
+    assert_eq!(plan("raw photos of mountains").kinds, [Kind::Raw]);
+    assert_eq!(plan("photos of dogs").kinds, [Kind::Photo]);
+    assert_eq!(plan("photos of dogs").meaning_text, "of dogs");
+}

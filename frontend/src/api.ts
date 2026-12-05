@@ -52,9 +52,18 @@ export type View =
 
 export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } | { kind: 'shuffle'; seed: number }
 
+/** A filter read from plain language ("last summer" → Summer 2026), shown as a removable chip. */
+export interface Understood {
+  what: 'date' | 'kind' | 'camera'
+  label: string
+  /** The words of the query it came from. */
+  text: string
+}
+
 export interface SearchResult {
   cards: Card[]
   exact: string[]
+  understood?: Understood[]
   elapsedMs: number
 }
 

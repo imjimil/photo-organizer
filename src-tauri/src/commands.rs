@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use opal_core::library::dupes::{duplicate_groups, files_to_trash, trash_plan, NEAR_DUP};
 use opal_core::library::thumbnail_path;
-use opal_core::search::{parse, similar as similar_to, SearchEngine};
+use opal_core::search::{filter_only, parse, similar as similar_to, SearchEngine, SearchMode};
 use opal_core::store::{ImageRow, LibraryStats, Sort, View};
 use opal_core::types::{ContentHash, ImageId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -208,6 +208,8 @@ pub struct SearchResult {
     cards: Vec<Card>,
     /// Words the user pinned with quotes or `+`, for highlighting.
     exact: Vec<String>,
+    /// Filters read from plain language ("last summer", "videos"), shown as removable chips.
+    understood: Vec<opal_core::search::Understood>,
     elapsed_ms: u64,
 }
 
@@ -217,11 +219,17 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
     blocking(move || {
         let start = std::time::Instant::now();
         let plan = parse(&query);
-        let m = e.search_models()?;
-        let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), weights: m.weights };
+        // Filters alone ("videos from 2019") need no models, so they work before the download too.
+        let hits = if plan.mode == SearchMode::FilterOnly {
+            filter_only(&e.store, &plan, limit * 2).map_err(s)?
+        } else {
+            let m = e.search_models()?;
+            let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), weights: m.weights };
+            se.search(&plan, limit * 2).map_err(s)?
+        };
         let mut seen = HashSet::new();
         let mut cards = Vec::new();
-        for h in se.search(&plan, limit * 2).map_err(s)? {
+        for h in hits {
             if cards.len() == limit || !seen.insert(h.content_hash.clone()) {
                 continue;
             }
@@ -236,7 +244,7 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
         }
         let mut exact = plan.exact_phrases.clone();
         exact.extend(plan.include_words.iter().cloned());
-        Ok(SearchResult { cards, exact, elapsed_ms: start.elapsed().as_millis() as u64 })
+        Ok(SearchResult { cards, exact, understood: plan.understood.clone(), elapsed_ms: start.elapsed().as_millis() as u64 })
     })
     .await
 }

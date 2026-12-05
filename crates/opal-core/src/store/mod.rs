@@ -380,8 +380,9 @@ impl Store {
     }
 
     /// Most recently modified visible images.
+    /// Every visible row, newest first by the timeline's date (capture time, else modified time).
     pub fn recent_images(&self, limit: usize) -> Result<Vec<ImageRow>> {
-        self.image_rows("1 ORDER BY i.mtime DESC, i.id DESC LIMIT ?", &[&(limit.min(i64::MAX as usize) as i64)])
+        self.image_rows(&format!("1 ORDER BY {WHEN} DESC, i.id DESC LIMIT ?"), &[&(limit.min(i64::MAX as usize) as i64)])
     }
 
     pub fn put_thumb(&self, h: &ContentHash, width: u32, height: u32) -> Result<()> {

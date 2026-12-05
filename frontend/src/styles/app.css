@@ -2403,3 +2403,50 @@ button.stat {
   font-size: 13px;
   color: var(--label-3);
 }
+
+/* What Opal read from the query ("Summer 2026", "Videos", "X100V"): accent-tinted, removable. */
+.chip.understood {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  color: var(--accent);
+  font-weight: 500;
+  background: color-mix(in srgb, var(--accent) 12%, var(--glass));
+}
+
+.chip.understood:active {
+  transform: none;
+}
+
+.chip.understood > .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.chip.understood button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: inherit;
+}
+
+.chip.understood button:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.chip.understood button .icon {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.2;
+}
+
+.filters-sep {
+  width: 0.5px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--sep);
+  align-self: center;
+}

@@ -20,6 +20,7 @@ import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
+import { withoutWords } from './lib/palette'
 import { monthStart, type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
 import { remember } from './lib/recent'
@@ -906,6 +907,16 @@ export default function App() {
 
         {searching && !noSources && (
           <div className="filters" role="group" aria-label="Filter results">
+            {result?.understood?.map((u) => (
+              <span key={u.text} className="chip understood" title={`Understood “${u.text}”`}>
+                <Icon name={u.what === 'date' ? 'calendar' : u.what === 'camera' ? 'camera' : u.label === 'Videos' ? 'play' : 'image'} filled={u.label === 'Videos'} />
+                {u.label}
+                <button aria-label={`Remove ${u.label}`} onClick={() => onQuery(withoutWords(query, u.text))}>
+                  <Icon name="close" />
+                </button>
+              </span>
+            ))}
+            {!!result?.understood?.length && <span className="filters-sep" />}
             {(['all', 'words', 'visual'] as const).map((f) => (
               <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
                 {f === 'all' ? 'All' : f === 'words' ? 'With words' : 'Images only'}
@@ -925,7 +936,7 @@ export default function App() {
         <div ref={scroller} className={timeline ? 'scroller with-timeline' : 'scroller'} style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
           {noSources ? (
             <Welcome dropping={dropping} onAdd={addFolder} />
-          ) : searching && models && !models.ready ? (
+          ) : searching && searchError && models && !models.ready ? (
             <Setup
               missingBytes={models.missingBytes}
               progress={download.progress}

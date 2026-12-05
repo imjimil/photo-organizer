@@ -179,6 +179,11 @@ export const mock: Api = {
     return {
       cards: scored.slice(0, limit).map(({ r, hit, n }, i) => card(r, [...(hit || n > 1 ? (['words'] as const) : []), 'meaning', ...(i % 3 ? [] : (['look'] as const))])),
       exact,
+      // A taste of the engine's plain-language reading, for previewing the chips.
+      understood: [
+        ...(/last summer/i.test(query) ? [{ what: 'date' as const, label: 'Summer 2026', text: 'last summer' }] : []),
+        ...(/\bscreenshots\b/i.test(query) ? [{ what: 'kind' as const, label: 'Screenshots', text: 'screenshots' }] : []),
+      ],
       elapsedMs: 84,
     }
   },

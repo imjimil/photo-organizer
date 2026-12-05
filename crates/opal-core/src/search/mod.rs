@@ -5,8 +5,10 @@ mod filters;
 mod fusion;
 mod parse;
 mod similar;
+mod understand;
 
-pub use engine::{Hit, MatchKinds, SearchEngine};
+pub use engine::{filter_only, Hit, MatchKinds, SearchEngine};
 pub use fusion::rrf;
-pub use parse::{parse, MatchLevel, SearchMode, SearchPlan};
+pub use parse::{parse, parse_at, MatchLevel, SearchMode, SearchPlan};
+pub use understand::{Kind, Understood};
 pub use similar::similar;

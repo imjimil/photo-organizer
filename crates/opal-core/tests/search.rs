@@ -31,8 +31,13 @@ impl Lib {
             write_png(&p, 4, 4, i as u8);
             ocr.insert(p, text.map(|t| t.to_string()).or(Some(String::new())));
         }
+        Lib::index(dir, &root, ocr)
+    }
+
+    /// Scans and indexes `root` (files already written) with fake models.
+    fn index(dir: tempfile::TempDir, root: &std::path::Path, ocr: HashMap<std::path::PathBuf, Option<String>>) -> Lib {
         let store = Store::open_in_memory().unwrap();
-        store.add_source("lib", &root).unwrap();
+        store.add_source("lib", root).unwrap();
         let src = store.list_sources().unwrap().remove(0);
         scan_source(&store, &src, &dir.path().join("t"), &CancelToken::new()).unwrap();
         let (text, image) = (FakeTextEmbedder { dim: 64 }, FakeImageEmbedder { dim: 64 });
@@ -152,4 +157,30 @@ fn date_filters_use_when_the_photo_was_taken() {
     let lib = Lib::new(&[("Screenshot 2019-03-04 at 10.00.00.png", Some("hello")), ("plain.png", Some("hello"))]);
     assert_eq!(lib.search("after:2019-03-01 before:2019-03-10"), ["Screenshot 2019-03-04 at 10.00.00.png"]);
     assert_eq!(lib.search("hello during:2019"), ["Screenshot 2019-03-04 at 10.00.00.png"]);
+}
+
+#[test]
+fn plain_language_filters_kind_and_camera() {
+    use common::{ascii, write_jpeg_with_exif};
+    use exif::Tag;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/clip.mp4"), root.join("clip.mp4")).unwrap();
+    write_png(&root.join("Screenshot_20240501-101233.png"), 8, 8, 1);
+    write_jpeg_with_exif(&root.join("street.jpg"), 8, 8, &[ascii(Tag::Make, "FUJIFILM"), ascii(Tag::Model, "X100V")]);
+    write_png(&root.join("drawing.png"), 8, 8, 2);
+    let ocr = ["Screenshot_20240501-101233.png", "street.jpg", "drawing.png"].iter().map(|n| (root.join(n), Some(String::new()))).collect();
+    let lib = Lib::index(dir, &root, ocr);
+    let sorted = |q: &str| {
+        let mut v = lib.search(q);
+        v.sort();
+        v
+    };
+    assert_eq!(sorted("videos"), ["clip.mp4"]);
+    assert_eq!(sorted("screenshots"), ["Screenshot_20240501-101233.png"]);
+    assert_eq!(sorted("taken with the x100v"), ["street.jpg"]);
+    assert_eq!(sorted("photos"), ["Screenshot_20240501-101233.png", "drawing.png", "street.jpg"]);
+    assert_eq!(sorted("videos from 2022"), ["clip.mp4"]);
+    assert!(sorted("videos from 2021").is_empty());
 }

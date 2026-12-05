@@ -1,4 +1,7 @@
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
+
+use super::understand::{read, Kind, Reading, Understood};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +37,12 @@ pub struct SearchPlan {
     pub has_text: Option<bool>,
     pub date_after: Option<String>,
     pub date_before: Option<String>,
+    /// Any of these kinds (empty: all).
+    pub kinds: Vec<Kind>,
+    /// Matched against the camera make and model.
+    pub camera: Option<String>,
+    /// Plain-language filters read from the query, for the app to show (and let the user remove).
+    pub understood: Vec<Understood>,
     #[serde(rename = "match")]
     pub match_level: MatchLevel,
     pub mode: SearchMode,
@@ -118,17 +127,55 @@ fn push_nonempty(list: &mut Vec<String>, v: &str) {
 }
 
 pub fn parse(raw: &str) -> SearchPlan {
+    parse_at(raw, chrono::Local::now().date_naive())
+}
+
+/// [`parse`] with "today" given, so relative dates ("last week") are testable.
+pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
     let mut p = SearchPlan { raw: raw.trim().to_string(), ..Default::default() };
     let mut meaning = Vec::new();
-    for token in tokenize(raw) {
-        let word = match token {
+    let tokens = tokenize(raw);
+    let mut i = 0;
+    while i < tokens.len() {
+        let word = match &tokens[i] {
             Token::Phrase(ph) => {
-                push_nonempty(&mut p.exact_phrases, &ph);
+                push_nonempty(&mut p.exact_phrases, ph);
+                i += 1;
                 continue;
             }
-            Token::Word(w) => w,
+            Token::Word(w) => w.clone(),
         };
+        i += 1;
         let lower = word.to_lowercase();
+        // Plain language first (operators contain ':' or start with '+'/'-'): read across the following words.
+        if !lower.contains(':') && !lower.starts_with(['+', '-']) {
+            let run: Vec<String> = tokens[i - 1..].iter().map_while(|t| if let Token::Word(w) = t { Some(w.clone()) } else { None }).collect();
+            let clean: Vec<String> = run.iter().map(|w| w.trim_matches(|c: char| ",.!?;".contains(c)).to_lowercase()).collect();
+            if let Some((n, reading)) = read(&clean, &run, today) {
+                let text = run[..n].join(" ");
+                let (what, label) = match reading {
+                    Reading::Date(a, b, label) => {
+                        p.date_after = a.map(|d| d.to_string()).or(p.date_after.take());
+                        p.date_before = b.map(|d| d.to_string()).or(p.date_before.take());
+                        ("date", label)
+                    }
+                    Reading::Kind(k, label) => {
+                        if !p.kinds.contains(&k) {
+                            p.kinds.push(k);
+                        }
+                        ("kind", label)
+                    }
+                    Reading::Camera(c) => {
+                        let label = c.clone();
+                        p.camera = Some(c);
+                        ("camera", label)
+                    }
+                };
+                p.understood.push(Understood { what: what.into(), label, text });
+                i += n - 1;
+                continue;
+            }
+        }
         let after = |prefix: &str| word.get(prefix.len()..).unwrap_or("").trim().to_string();
         if lower.starts_with("exact:") {
             push_nonempty(&mut p.exact_phrases, &after("exact:"));
@@ -153,6 +200,8 @@ pub fn parse(raw: &str) -> SearchPlan {
                 "strict" => p.match_level = MatchLevel::Strict,
                 _ => {}
             }
+        } else if lower.starts_with("camera:") {
+            p.camera = Some(after("camera:")).filter(|v| !v.is_empty()).or(p.camera.take());
         } else if lower == "has:text" {
             p.has_text = Some(true);
         } else if lower == "visual:" || lower == "type:visual" {

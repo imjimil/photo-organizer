@@ -1,5 +1,18 @@
-use super::SearchPlan;
+use super::{Kind, SearchPlan};
+use crate::library::{decode::RAW_EXTENSIONS, is_video, meta::Facts};
 use crate::store::ImageRow;
+
+fn is_kind(rel: &str, kind: Kind) -> bool {
+    let path = std::path::Path::new(rel);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    match kind {
+        Kind::Video => is_video(path),
+        Kind::Photo => !is_video(path),
+        Kind::Raw => path.extension().and_then(|e| e.to_str()).is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())),
+        // macOS "Screenshot 2024-…", Windows "Screenshot 2024-…", Android "Screenshot_2024…", "Screen Shot" (older macOS).
+        Kind::Screenshot => name.contains("screenshot") || name.contains("screen shot"),
+    }
+}
 
 fn in_folder(rel: &str, folder: &str) -> bool {
     let (rel, folder) = (rel.to_lowercase(), folder.to_lowercase().trim_matches('/').to_string());
@@ -15,9 +28,20 @@ pub(crate) fn has_text(ocr: &str) -> bool {
     ocr.chars().filter(|c| !c.is_whitespace()).count() >= 3
 }
 
-/// Every non-ranking constraint of the plan, applied to one image row and its OCR text.
-pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str) -> bool {
+/// Every non-ranking constraint of the plan, applied to one image row, its OCR text and (when the plan names a
+/// camera) its facts.
+pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>) -> bool {
     let rel = &row.file.rel_path;
+    if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| is_kind(rel, k)) {
+        return false;
+    }
+    if let Some(camera) = &plan.camera {
+        let want = camera.to_lowercase().replace(' ', "");
+        let have = facts.map(|f| format!("{} {}", f.make.as_deref().unwrap_or(""), f.model.as_deref().unwrap_or("")).to_lowercase().replace(' ', ""));
+        if !have.is_some_and(|h| h.contains(&want)) {
+            return false;
+        }
+    }
     if !plan.include_folders.is_empty() && !plan.include_folders.iter().any(|f| in_folder(rel, f)) {
         return false;
     }

@@ -18,3 +18,12 @@ export function rank<T extends { label: string }>(items: T[], query: string): T[
     .sort((a, b) => a.s - b.s || a.i - b.i)
     .map((x) => x.item)
 }
+
+/** `query` without the words of `text` (as the engine joined them, single-spaced), spacing tidied. */
+export function withoutWords(query: string, text: string): string {
+  const pattern = text
+    .split(/\s+/)
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('\\s+')
+  return query.replace(new RegExp(`(^|\\s)${pattern}(?=\\s|$)`), ' ').replace(/\s+/g, ' ').trim()
+}

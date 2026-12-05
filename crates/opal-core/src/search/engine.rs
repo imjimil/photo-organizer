@@ -55,7 +55,7 @@ impl SearchEngine<'_> {
 
     pub fn search(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
         if plan.mode == SearchMode::FilterOnly {
-            return self.filter_only(plan, limit);
+            return filter_only(self.store, plan, limit);
         }
         let vectors = if plan.meaning_text.is_empty() {
             None
@@ -102,7 +102,8 @@ impl SearchEngine<'_> {
                 continue;
             }
             let ocr = self.store.ocr_text(&h)?.unwrap_or_default();
-            for row in self.store.images_for_hash(&h)?.into_iter().filter(|r| passes(plan, r, &ocr)) {
+            let facts = if plan.camera.is_some() { self.store.facts(&h)? } else { None };
+            for row in self.store.images_for_hash(&h)?.into_iter().filter(|r| passes(plan, r, &ocr, facts.as_ref())) {
                 hits.push(Hit { image_id: row.id, content_hash: h.clone(), rel_path: row.file.rel_path, score, kinds: kinds.clone() });
             }
         }
@@ -110,22 +111,25 @@ impl SearchEngine<'_> {
         Ok((hits, exhausted))
     }
 
-    fn filter_only(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
-        let mut ocr_cache: HashMap<ContentHash, String> = HashMap::new();
-        let mut hits = Vec::new();
-        for row in self.store.recent_images(usize::MAX)? {
-            let h = row.file.content_hash.clone();
-            if !ocr_cache.contains_key(&h) {
-                let text = self.store.ocr_text(&h)?.unwrap_or_default();
-                ocr_cache.insert(h.clone(), text);
-            }
-            if passes(plan, &row, &ocr_cache[&h]) {
-                hits.push(Hit { image_id: row.id, content_hash: h, rel_path: row.file.rel_path, score: 0.0, kinds: MatchKinds::default() });
-                if hits.len() == limit {
-                    break;
-                }
+}
+
+/// A query with only filters ("videos from 2019"): every row that passes, newest first. Needs no models.
+pub fn filter_only(store: &Store, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
+    let mut ocr_cache: HashMap<ContentHash, String> = HashMap::new();
+    let mut hits = Vec::new();
+    for row in store.recent_images(usize::MAX)? {
+        let h = row.file.content_hash.clone();
+        if !ocr_cache.contains_key(&h) {
+            let text = store.ocr_text(&h)?.unwrap_or_default();
+            ocr_cache.insert(h.clone(), text);
+        }
+        let facts = if plan.camera.is_some() { store.facts(&h)? } else { None };
+        if passes(plan, &row, &ocr_cache[&h], facts.as_ref()) {
+            hits.push(Hit { image_id: row.id, content_hash: h, rel_path: row.file.rel_path, score: 0.0, kinds: MatchKinds::default() });
+            if hits.len() == limit {
+                break;
             }
         }
-        Ok(hits)
     }
+    Ok(hits)
 }
