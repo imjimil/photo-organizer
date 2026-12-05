@@ -25,6 +25,14 @@ const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
 
+/// The one visible row per content that views show: the lowest id (within `scope`, e.g. a folder).
+fn first(scope: &str) -> String {
+    format!(
+        "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
+                 WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope})"
+    )
+}
+
 /// Visible = image not deleted, source enabled and online.
 const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1";
 
@@ -404,12 +412,6 @@ impl Store {
     /// for the library and folders; added-to-collection time for Favorites and albums; added-to-library time for
     /// Recent); `Oldest` reverses it.
     pub fn page_sorted(&self, view: &View, sort: Sort, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
-        let first = |scope: &str| {
-            format!(
-                "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
-                         WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope})"
-            )
-        };
         let (lim, off) = (limit as i64, offset as i64);
         let album_added = "(SELECT added_at FROM album_items WHERE album_id = ?2 AND content_hash = i.content_hash)";
         // (filter, natural order key); `?1` is the source id, `?2` the album id when the view needs them.
@@ -441,6 +443,26 @@ impl Store {
             _ => 0,
         };
         self.image_rows(&format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &lim, &off])
+    }
+
+    /// How many items each month holds (`"2024-11"`, local time), newest first, for the library or a folder in
+    /// their natural order; empty for other views. Counts match [`Store::page_sorted`]: one row per content.
+    pub fn months(&self, view: &View) -> Result<Vec<(String, usize)>> {
+        let (filter, src) = match view {
+            View::All => (first(""), String::new()),
+            View::Folder(id) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), id.0.clone()),
+            _ => return Ok(Vec::new()),
+        };
+        let conn = self.conn();
+        // `?1 = ?1` binds the folder id even for the library, which does not otherwise use it.
+        let sql = format!(
+            "SELECT strftime('%Y-%m', {WHEN}, 'unixepoch', 'localtime') AS m, COUNT(*)
+             FROM images i JOIN sources s ON s.id = i.source_id
+             WHERE {VISIBLE} AND {filter} AND (?1 = ?1) GROUP BY m ORDER BY m DESC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([&src], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Counts over visible distinct content.

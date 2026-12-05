@@ -183,6 +183,8 @@ export interface NativeWindow {
 
 export interface Api {
   page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
+  /** Items per month (`"2024-11"`), newest first; the library and folders only. */
+  months(view: View): Promise<[string, number][]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
   /** A path the web view can show for this image: the original, or a JPEG copy made on first use. */
@@ -228,6 +230,7 @@ export interface Api {
 
 const tauri: Api = {
   page: (view, offset, limit, sort) => invoke('page', { view, sort, offset, limit }),
+  months: (view) => invoke('months', { view }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
   displayImage: (id) => invoke('display_image', { id }),

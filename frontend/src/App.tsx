@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { api, fullPath, isMac, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
+import { Scrubber } from './components/Scrubber'
 import { Icon } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
 import { SettingsSheet, type SettingsPage, type Theme } from './components/SettingsSheet'
@@ -17,7 +18,8 @@ import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import type { MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
-import { byDateDesc, dateOf, type GroupBy } from './lib/dates'
+import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
+import { monthStart, type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
 import { remember } from './lib/recent'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
@@ -106,6 +108,10 @@ export default function App() {
   const [sliding, setSliding] = useState(false)
   /** Indices of the first and last quotes on screen, for the "dates in view" subtitle. */
   const [inView, setInView] = useState<[number, number] | null>(null)
+  /** Items per month for the timeline scrubber (library and folders in date order). */
+  const [months, setMonths] = useState<Month[]>([])
+  const [jump, setJump] = useState<{ month: string; seq: number } | null>(null)
+  const [scrollTo, setScrollTo] = useState<{ index: number; seq: number } | undefined>(undefined)
   const topbar = useRef<HTMLDivElement>(null)
   const [topH, setTopH] = useState(52)
   const [shortcuts, setShortcuts] = useState(false)
@@ -205,7 +211,7 @@ export default function App() {
     viewRef.current = view
   }, [view])
 
-  const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort) => {
+  const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort, limit = PAGE) => {
     if (loading.current && !reset) return
     if (v.kind === 'duplicates') {
       let groups: DupGroup[] | string
@@ -222,9 +228,9 @@ export default function App() {
     }
     loading.current = true
     try {
-      const page = await api.page(v, reset ? 0 : offset, PAGE, order)
+      const page = await api.page(v, reset ? 0 : offset, limit, order)
       setCards((c) => (reset ? page : [...c, ...page]))
-      setMore(page.length === PAGE)
+      setMore(page.length === limit)
     } finally {
       loading.current = false
     }
@@ -270,6 +276,34 @@ export default function App() {
     }, 10_000)
     return () => window.clearInterval(t)
   }, [status.running, searching, viewer, view, sort, load])
+
+  // ---------- timeline scrubber ----------
+  const dated = grouped && (view.kind === 'all' || view.kind === 'folder')
+  useEffect(() => {
+    if (!dated) return
+    let live = true
+    api.months(view).then((m) => live && setMonths(m), () => live && setMonths([]))
+    return () => {
+      live = false
+    }
+  }, [dated, view, overview])
+  const timeline = dated && months.length > 1
+  const monthTotal = useMemo(() => months.reduce((n, [, c]) => n + c, 0), [months])
+
+  // A jump lands on the newest item of its month (or the next older one), loading pages until it is there.
+  useEffect(() => {
+    if (!jump) return
+    const index = shown.findIndex((c) => groupKey(dateOf(c), 'month') <= jump.month)
+    if (index >= 0 || !more) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the jump resolves once its page has arrived
+      setScrollTo({ index: index >= 0 ? index : shown.length - 1, seq: jump.seq })
+      setJump(null)
+      return
+    }
+    // shortcut: loads every item up to the month (fine to ~100k cards); a windowed grid would fetch only around it.
+    const need = Math.ceil(monthStart(months, jump.month) * monthTotal) + PAGE - cards.length
+    void load(view, false, cards.length, sort, Math.max(PAGE, need))
+  }, [jump, shown, more, months, monthTotal, cards.length, view, sort, load])
 
   // Search as you type (newest query wins); filter chips add engine operators.
   const sent = useMemo(() => {
@@ -843,7 +877,7 @@ export default function App() {
 
         </div>
 
-        <div ref={scroller} className="scroller" style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
+        <div ref={scroller} className={timeline ? 'scroller with-timeline' : 'scroller'} style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
           {noSources ? (
             <Welcome dropping={dropping} onAdd={addFolder} />
           ) : searching && models && !models.ready ? (
@@ -935,10 +969,12 @@ export default function App() {
               onSelect={setSelection}
               onContext={tileMenu}
               onInView={setInView}
+              scrollTo={scrollTo}
               onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length, sort) : undefined}
             />
           )}
         </div>
+        {timeline && <Scrubber top={topH} months={months} position={inView && monthTotal ? inView[0] / monthTotal : 0} onJump={(month) => setJump((j) => ({ month, seq: (j?.seq ?? 0) + 1 }))} />}
       </main>
 
       {viewer && shown[viewer.index] && (

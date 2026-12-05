@@ -8,6 +8,9 @@ type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
 const data = import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
 const rows: Row[] = data['./mock-data.json'] ? await data['./mock-data.json']() : []
+// Spread the sample over a few years of capture dates, so the timeline has history to show.
+const NOW = Math.floor(Date.now() / 1000)
+rows.forEach((r, i) => (r.taken = NOW - i * 6 * 86_400 - (i % 5) * 3_600))
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
 let albums: (Album & { ids: number[] })[] = [
@@ -135,6 +138,16 @@ export const mock: Api = {
     return () => downloadListeners.delete(cb)
   },
 
+  async months(view) {
+    if (view.kind !== 'all' && view.kind !== 'folder') return []
+    const counts = new Map<string, number>()
+    for (const r of rows) {
+      const d = new Date(r.taken! * 1000)
+      const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      counts.set(m, (counts.get(m) ?? 0) + 1)
+    }
+    return [...counts]
+  },
   async page(view, offset, limit, sort) {
     await wait(40)
     let list = rows

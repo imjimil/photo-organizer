@@ -236,3 +236,16 @@ fn rows_from_older_versions_are_probed_once_and_rotated_ones_reanalyzed() {
     scan(&store, &src);
     assert!(!pending(Stage::ImageEmbed), "probed once, not on every scan");
 }
+
+#[test]
+fn timeline_months_count_each_month_newest_first() {
+    use opal_core::store::View;
+    let (_d, store, src) = exif_lib();
+    scan(&store, &src);
+    let months = store.months(&View::All).unwrap();
+    assert_eq!(months.len(), 3, "{months:?}");
+    assert_eq!(months[1], ("2015-06".to_string(), 1));
+    assert_eq!(months[2], ("2011-02".to_string(), 1));
+    assert_eq!(months.iter().map(|m| m.1).sum::<usize>(), store.stats().unwrap().images);
+    assert_eq!(store.months(&View::Folder(src.id.clone())).unwrap(), months);
+}

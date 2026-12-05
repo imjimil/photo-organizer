@@ -2211,3 +2211,76 @@ button.stat {
 .tile.row .check:not(.on) .icon {
   opacity: 0;
 }
+
+/* Timeline scrubber: a quiet rail of years on the right edge that takes over from the scrollbar. */
+.scroller.with-timeline {
+  padding-right: 52px;
+  scrollbar-width: none;
+}
+
+.scroller.with-timeline::-webkit-scrollbar {
+  display: none;
+}
+
+.scrubber {
+  position: absolute;
+  right: 0;
+  bottom: 16px;
+  width: 48px;
+  z-index: 3;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.scrub-year {
+  position: absolute;
+  right: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--t-fast) linear;
+}
+
+.scrubber.active .scrub-year {
+  color: var(--label-2);
+}
+
+.scrub-thumb {
+  position: absolute;
+  top: -1px;
+  right: 8px;
+  width: 28px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  transition: transform 120ms var(--ease);
+}
+
+.scrub-hover {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  width: 48px;
+  height: 2px;
+  background: var(--label-2);
+  pointer-events: none;
+}
+
+.scrub-hover span {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  translate: 0 -50%;
+  padding: 4px 9px;
+  border-radius: 7px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label);
+  background: var(--menu);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: var(--shadow-pop);
+}

@@ -28,7 +28,9 @@ interface Props {
   /** Drag selection: the full new selection. */
   onSelect: (ids: Set<number>) => void
   onContext: (index: number, e: MouseEvent) => void
-  /** First and last quote indices on screen (null when none), for "dates in view". */
+  /** Scrolls so this item (or its section header, when it starts one) is at the top; `seq` repeats a jump. */
+  scrollTo?: { index: number; seq: number }
+  /** First and last item indices on screen (null when none), for "dates in view". */
   onInView?: (range: [number, number] | null) => void
   onEnd?: () => void
 }
@@ -82,6 +84,22 @@ export function Grid(p: Props) {
     () => layoutSections(p.cards, width, p.rowHeight, p.group, { features: p.features, layout: p.layout }),
     [p.cards, width, p.rowHeight, p.group, p.features, p.layout],
   )
+
+  const { scrollTo, scroller } = p
+  useEffect(() => {
+    const sc = scroller.current
+    if (!scrollTo || !sc) return
+    let top: number | null = null
+    let header: number | null = null
+    for (const it of layout.items) {
+      if (it.kind === 'header') header = it.top
+      else if (it.index === scrollTo.index) {
+        top = header !== null && it.top - header <= HEADER + 1 ? header : it.top - 8
+        break
+      } else header = null
+    }
+    if (top !== null) sc.scrollTo({ top })
+  }, [scrollTo, layout.items, scroller])
 
   const { onEnd, onInView } = p
   useEffect(() => {
