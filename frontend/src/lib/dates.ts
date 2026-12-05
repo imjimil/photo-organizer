@@ -22,6 +22,18 @@ export function dayLabel(d: Date, now = new Date()): string {
   return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
+export type GroupBy = 'none' | 'day' | 'month' | 'year'
+
+/** Section key for `d` at the given granularity. */
+export const groupKey = (d: Date, g: GroupBy) => (g === 'year' ? `${d.getFullYear()}` : g === 'month' ? dayKey(d).slice(0, 7) : g === 'day' ? dayKey(d) : 'all')
+
+/** Section title: a day label, "November" (this year) or "November 2024", or "2024". */
+export function groupLabel(d: Date, g: GroupBy, now = new Date()): string {
+  if (g === 'year') return `${d.getFullYear()}`
+  if (g === 'month') return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' })
+  return g === 'day' ? dayLabel(d, now) : ''
+}
+
 export const longDate = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
 
 /** Newest first by the date shown in day headers (stable for equal days). */

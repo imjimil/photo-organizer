@@ -17,7 +17,8 @@ import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import type { MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
-import { byDateDesc, dateOf } from './lib/dates'
+import { byDateDesc, dateOf, type GroupBy } from './lib/dates'
+import { pictureRect, type Layout } from './lib/layout'
 import { remember } from './lib/recent'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
@@ -86,6 +87,8 @@ export default function App() {
   // The viewer opens on the photo alone; the details panel is one click (or ⌘I) away and remembered.
   const [infoOpen, setInfoOpen] = useState(() => stored('opal.details', false))
   const [features, setFeatures] = useState(() => stored('opal.features', true))
+  const [layout, setLayoutState] = useState<Layout>(() => stored('opal.layout', 'justified'))
+  const [groupBy, setGroupByState] = useState<Exclude<GroupBy, 'none'>>(() => stored('opal.groupBy', 'day'))
   const [albums, setAlbums] = useState<Album[]>([])
   const [sources, setSources] = useState<Source[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -473,7 +476,7 @@ export default function App() {
 
   const openAt = (index: number) => {
     const el = document.querySelector<HTMLElement>(`.tile[data-index="${index}"]`)
-    setViewer({ index, origin: el?.getBoundingClientRect() ?? new DOMRect(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50, 100, 100) })
+    setViewer({ index, origin: pictureRect(el) ?? new DOMRect(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50, 100, 100) })
   }
 
   const onTile = (index: number, e: MouseEvent<HTMLElement>) => {
@@ -753,6 +756,22 @@ export default function App() {
                     icon: sort.kind === next.kind ? ('check' as const) : undefined,
                     run: () => setSort(next),
                   })
+                  const look = (label: string, next: Layout) => ({
+                    label,
+                    icon: layout === next ? ('check' as const) : undefined,
+                    run: () => {
+                      setLayoutState(next)
+                      store('opal.layout', next)
+                    },
+                  })
+                  const by = (label: string, next: Exclude<GroupBy, 'none'>) => ({
+                    label,
+                    icon: groupBy === next ? ('check' as const) : undefined,
+                    run: () => {
+                      setGroupByState(next)
+                      store('opal.groupBy', next)
+                    },
+                  })
                   setMenu({
                     x: r.right - 200,
                     y: r.bottom + 6,
@@ -762,6 +781,11 @@ export default function App() {
                       pick('Recently Added', { kind: 'added' }),
                       'separator',
                       { label: 'Shuffle', icon: 'refresh', run: () => setSort({ kind: 'shuffle', seed: Math.floor(Math.random() * 4294967295) }) },
+                      'separator',
+                      look('Justified Grid', 'justified'),
+                      look('Square Grid', 'square'),
+                      look('Details List', 'list'),
+                      ...(grouped ? ['separator' as const, by('Days', 'day'), by('Months', 'month'), by('Years', 'year')] : []),
                     ],
                   })
                 }
@@ -883,7 +907,8 @@ export default function App() {
           ) : (
             <Grid
               cards={shown}
-              grouped={grouped}
+              group={grouped ? groupBy : 'none'}
+              layout={layout}
               rowHeight={ZOOM_ROWS[zoom]}
               features={features && zoom > 0 && !searching && !similarTo}
               animate={animate}

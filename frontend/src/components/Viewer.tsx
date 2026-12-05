@@ -5,6 +5,7 @@ import { cameraLine, exposureLine, placeLine } from '../lib/facts'
 import { reflow } from '../lib/reflow'
 import { highlight } from '../lib/text'
 import { pop } from '../lib/pop'
+import { pictureRect } from '../lib/layout'
 import { Icon } from './Icon'
 import type { MenuEntry } from './Menu'
 import { cssMs } from '../lib/motion'
@@ -186,10 +187,10 @@ export function Viewer(p: Props) {
   useLayoutEffect(() => {
     if (phase !== 'closing') return
     const el = img.current!
-    const tile = document.querySelector<HTMLElement>(`.tile[data-id="${card.id}"]`)
+    const tile = pictureRect(document.querySelector<HTMLElement>(`.tile[data-id="${card.id}"]`))
     if (tile) {
       el.style.transition = ZOOM_T
-      el.style.transform = delta(tile.getBoundingClientRect(), fit(card, p.infoOpen))
+      el.style.transform = delta(tile, fit(card, p.infoOpen))
     } else {
       el.style.transition = 'opacity var(--t) linear'
       el.style.opacity = '0'

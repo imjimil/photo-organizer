@@ -1,13 +1,15 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { api, showsOriginal, type Card } from '../api'
 import { durationLabel } from '../lib/facts'
-import { HEADER, layoutSections, tilesIn } from '../lib/layout'
+import { dateOf, type GroupBy } from '../lib/dates'
+import { HEADER, layoutSections, tilesIn, type Layout } from '../lib/layout'
 import { pop } from '../lib/pop'
 import { Icon } from './Icon'
 
 interface Props {
   cards: Card[]
-  grouped: boolean
+  group: GroupBy
+  layout: Layout
   rowHeight: number
   /** Feature blocks: an occasional large tile (favorites first). */
   features: boolean
@@ -77,8 +79,8 @@ export function Grid(p: Props) {
   }, [p.scroller])
 
   const layout = useMemo(
-    () => layoutSections(p.cards, width, p.rowHeight, p.grouped, { features: p.features }),
-    [p.cards, width, p.rowHeight, p.grouped, p.features],
+    () => layoutSections(p.cards, width, p.rowHeight, p.group, { features: p.features, layout: p.layout }),
+    [p.cards, width, p.rowHeight, p.group, p.features, p.layout],
   )
 
   const { onEnd, onInView } = p
@@ -258,6 +260,21 @@ export function Grid(p: Props) {
         }
         if (it.top + it.height < lo || it.top > hi) return null
         const c = p.cards[it.index]
+        if (p.layout === 'list')
+          return (
+            <ListRow
+              key={c.id}
+              card={c}
+              box={it}
+              index={it.index}
+              selected={p.selection.has(c.id)}
+              onTile={p.onTile}
+              onOpen={p.onOpen}
+              onToggle={p.onToggle}
+              onFavorite={p.onFavorite}
+              onContext={p.onContext}
+            />
+          )
         return (
           <Tile
             key={c.id}
@@ -280,6 +297,97 @@ export function Grid(p: Props) {
     </div>
   )
 }
+
+/** The thumbnail, or a labelled placeholder for a file Opal could not decode. */
+function Thumb({ card, small, loaded, onLoad }: { card: Card; small: boolean; loaded: boolean; onLoad: () => void }) {
+  if (card.unreadable)
+    return (
+      <div className="unreadable" title="Opal can't open this file. The reason is in Settings, under Need attention.">
+        <Icon name="warning" />
+        {!small && <span>{card.name.split('.').pop()?.toUpperCase()}</span>}
+      </div>
+    )
+  return (
+    <img
+      src={api.src(card.thumb)}
+      alt=""
+      draggable={false}
+      decoding="async"
+      className={loaded ? 'loaded' : undefined}
+      onLoad={onLoad}
+      onError={(e) => {
+        // Thumbnail not written yet (fresh index): fall back to the original file, when it is an image the
+        // web view can show (not RAW, not a video).
+        const img = e.currentTarget
+        if (!img.dataset.fallback && showsOriginal(card)) {
+          img.dataset.fallback = '1'
+          img.src = api.src(card.path)
+        }
+      }}
+    />
+  )
+}
+
+type RowProps = Pick<TileProps, 'card' | 'box' | 'index' | 'selected' | 'onTile' | 'onOpen' | 'onToggle' | 'onFavorite' | 'onContext'>
+
+/** Details list: thumbnail, name, date, kind and size, folder. */
+const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOpen, onToggle, onFavorite, onContext }: RowProps) {
+  const [loaded, setLoaded] = useState(false)
+  const ext = card.name.includes('.') ? card.name.split('.').pop()!.toUpperCase() : ''
+  const kind = card.video ? `Video · ${durationLabel(card.duration)}` : card.unreadable ? `${ext} · can't open` : `${ext} · ${card.fullWidth} × ${card.fullHeight}`
+  return (
+    <div
+      className={['tile', 'row', selected && 'selected'].filter(Boolean).join(' ')}
+      style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
+      tabIndex={0}
+      role="button"
+      aria-label={card.name}
+      aria-pressed={selected}
+      data-id={card.id}
+      data-index={index}
+      onClick={(e) => onTile(index, e)}
+      onDoubleClick={(e) => onOpen(index, e.currentTarget)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onContext(index, e)
+      }}
+    >
+      <button
+        className={selected ? 'check on' : 'check'}
+        tabIndex={-1}
+        aria-label={selected ? 'Deselect' : 'Select'}
+        onClick={(e) => {
+          e.stopPropagation()
+          onToggle(card.id)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Icon name="check" />
+      </button>
+      <div className="row-thumb">
+        <Thumb card={card} small loaded={loaded} onLoad={() => setLoaded(true)} />
+        {card.video && <Icon name="play" filled className="row-play" />}
+      </div>
+      <span className="row-name">{card.name}</span>
+      <span className="row-date">{dateOf(card).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
+      <span className="row-kind">{kind}</span>
+      <span className="row-folder">{card.folder}</span>
+      <button
+        className={card.favorite ? 'fav on' : 'fav'}
+        tabIndex={-1}
+        aria-label={card.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+        title={card.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+        onClick={(e) => {
+          e.stopPropagation()
+          onFavorite(card)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Icon name="heart" filled={card.favorite} />
+      </button>
+    </div>
+  )
+})
 
 interface TileProps {
   card: Card
@@ -318,30 +426,7 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
         onContext(index, e)
       }}
     >
-      {card.unreadable ? (
-        <div className="unreadable" title="Opal can't open this file. The reason is in Settings, under Need attention.">
-          <Icon name="warning" />
-          {!small && <span>{card.name.split('.').pop()?.toUpperCase()}</span>}
-        </div>
-      ) : (
-        <img
-          src={api.src(card.thumb)}
-          alt=""
-          draggable={false}
-          decoding="async"
-          className={loaded ? 'loaded' : undefined}
-          onLoad={() => setLoaded(true)}
-          onError={(e) => {
-            // Thumbnail not written yet (fresh index): fall back to the original file, when it is an image the
-            // web view can show (not RAW, not a video).
-            const img = e.currentTarget
-            if (!img.dataset.fallback && showsOriginal(card)) {
-              img.dataset.fallback = '1'
-              img.src = api.src(card.path)
-            }
-          }}
-        />
-      )}
+      <Thumb card={card} small={small} loaded={loaded} onLoad={() => setLoaded(true)} />
       {feature && loaded && showsOriginal(card) && <img className={sharp ? 'sharp loaded' : 'sharp'} src={api.src(card.path)} alt="" draggable={false} decoding="async" onLoad={() => setSharp(true)} />}
       <button
         className={selected ? 'check on' : 'check'}

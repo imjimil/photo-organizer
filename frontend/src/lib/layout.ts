@@ -1,4 +1,4 @@
-import { dateOf, dayKey, dayLabel } from './dates'
+import { dateOf, groupKey, groupLabel, type GroupBy } from './dates'
 
 export interface Sized {
   id: number
@@ -6,6 +6,7 @@ export interface Sized {
   width: number
   height: number
   mtime: number
+  taken?: number | null
   favorite?: boolean
 }
 
@@ -56,28 +57,39 @@ function fitRow(ratios: number[], start: number, end: number, width: number, tar
   return { end, height: target, full: false }
 }
 
+export type Layout = 'justified' | 'square' | 'list'
+
+/** Height of a details-list row. */
+export const LIST_ROW = 52
+
 export interface LayoutOptions {
-  /** Allow feature blocks (one large tile beside two rows). */
-  features: boolean
+  /** Allow feature blocks (one large tile beside two rows); justified only. */
+  features?: boolean
+  layout?: Layout
 }
 
 /**
- * Justified rows, optionally split into day sections with a header each. Every so often, and for favorites,
- * a feature block puts one tile at double height beside two rows, solved so nothing is cropped further.
+ * Tiles in sections (by day, month or year) with a header each, or one section. `justified` rows keep every
+ * shape; every so often, and for favorites, a feature block puts one tile at double height beside two rows.
+ * `square` is an even grid of cropped tiles about `rowHeight` wide; `list` is one full-width row per item.
  */
-export function layoutSections(cards: Sized[], width: number, rowHeight: number, grouped: boolean, opts: LayoutOptions = { features: false }) {
+export function layoutSections(cards: Sized[], width: number, rowHeight: number, group: GroupBy, opts: LayoutOptions = {}) {
   const items: Item[] = []
   if (width <= 0 || !cards.length) return { height: 0, items }
-  const gap = gapFor(rowHeight)
+  const layout = opts.layout ?? 'justified'
+  const grouped = group !== 'none'
+  const gap = layout === 'list' ? 0 : gapFor(rowHeight)
   const ratios = cards.map(ratioOf)
-  const features = opts.features && width >= rowHeight * 4.5
+  const features = layout === 'justified' && opts.features && width >= rowHeight * 4.5
+  const cols = Math.max(1, Math.round((width + gap) / (rowHeight + gap)))
+  const square = (width - gap * (cols - 1)) / cols
 
   const groups: { key: string; label: string; start: number; end: number }[] = []
   cards.forEach((c, i) => {
-    const key = grouped ? dayKey(dateOf(c)) : 'all'
+    const key = groupKey(dateOf(c), group)
     const last = groups[groups.length - 1]
     if (last?.key === key) last.end = i + 1
-    else groups.push({ key, label: grouped ? dayLabel(dateOf(c)) : '', start: i, end: i + 1 })
+    else groups.push({ key, label: groupLabel(dateOf(c), group), start: i, end: i + 1 })
   })
 
   let top = grouped ? 0 : 4
@@ -89,6 +101,16 @@ export function layoutSections(cards: Sized[], width: number, rowHeight: number,
       for (let i = g.start; i < g.end; i++) ids.push(cards[i].id)
       items.push({ kind: 'header', key: g.key, label: g.label, top, ids })
       top += HEADER
+    }
+    if (layout !== 'justified') {
+      const [w, h, per] = layout === 'list' ? [width, LIST_ROW, 1] : [square, square, cols]
+      for (let i = g.start; i < g.end; i++) {
+        const k = i - g.start
+        items.push({ kind: 'tile', index: i, top: top + Math.floor(k / per) * (h + gap), left: (k % per) * (w + gap), width: w, height: h, feature: false })
+      }
+      top += Math.ceil((g.end - g.start) / per) * (h + gap)
+      top += grouped ? 18 - gap : 0
+      continue
     }
     let i = g.start
     while (i < g.end) {
@@ -173,4 +195,9 @@ export function tilesIn(items: Item[], r: { x: number; y: number; w: number; h: 
     out.push(it.index)
   }
   return out
+}
+
+/** Where a tile's picture is on screen: a list row's thumbnail, else the tile itself (viewer zoom origin). */
+export function pictureRect(tile: Element | null): DOMRect | undefined {
+  return (tile?.querySelector('.row-thumb') ?? tile)?.getBoundingClientRect()
 }

@@ -25,14 +25,14 @@ describe('ordering', () => {
 describe('layout', () => {
   const cards = [card(1, '2026-08-26_a.jpg'), card(2, '2026-08-26_b.jpg'), card(3, '2026-08-20_c.jpg')]
   it('groups by day with a header per day', () => {
-    const l = layoutSections(cards, 1000, 176, true)
+    const l = layoutSections(cards, 1000, 176, 'day')
     expect(l.items.filter((i) => i.kind === 'header').map((i) => i.kind === 'header' && i.ids)).toEqual([[1, 2], [3]])
     const tiles = l.items.filter((i) => i.kind === 'tile')
     expect(tiles).toHaveLength(3)
     expect(l.height).toBeGreaterThan(176 * 2)
   })
   it('has no headers when ungrouped', () => {
-    expect(layoutSections(cards, 1000, 176, false).items.every((i) => i.kind === 'tile')).toBe(true)
+    expect(layoutSections(cards, 1000, 176, 'none').items.every((i) => i.kind === 'tile')).toBe(true)
   })
 })
 
