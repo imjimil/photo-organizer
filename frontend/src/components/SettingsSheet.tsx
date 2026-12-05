@@ -179,7 +179,7 @@ function LibraryPage(p: Props) {
         <div className="stats">
           <div className="stat">
             <b>{n(o?.images)}</b>
-            <span>Quotes</span>
+            <span>Items</span>
           </div>
           <div className="stat">
             <b>{n(o?.read)}</b>
@@ -241,8 +241,8 @@ function AppearancePage(p: Props) {
       </Group>
       <Group title="Library">
         <div className="list">
-          <Row title="Feature some quotes larger" detail="Favorites, and every so often another quote, take a bigger spot in the grid.">
-            <Switch label="Feature some quotes larger" checked={p.features} onChange={p.onFeatures} />
+          <Row title="Feature some photos larger" detail="Favorites, and every so often another photo, take a bigger spot in the grid.">
+            <Switch label="Feature some photos larger" checked={p.features} onChange={p.onFeatures} />
           </Row>
         </div>
       </Group>
@@ -304,7 +304,7 @@ function ModelsPage(p: Props) {
   const total = sys.models.reduce((a, m) => a + m.bytes, 0)
   return (
     <>
-      <Group note="Everything runs on this computer. Your quotes and searches never leave it.">
+      <Group note="Everything runs on this computer. Your photos and searches never leave it.">
         <div className="list models">
           <Row title="Text recognition" detail="Reads the words in each image">
             <span className="model-meta">
@@ -345,7 +345,7 @@ function HelpPage(p: Props) {
               Show
             </button>
           </Row>
-          <Row title="Copy diagnostics" detail="Version, library counts and recent log lines. No images or quote text.">
+          <Row title="Copy diagnostics" detail="Version, library counts and recent log lines. No images or text from them.">
             <button className="btn" onClick={p.onCopyDiagnostics}>
               Copy
             </button>

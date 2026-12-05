@@ -63,7 +63,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &item(app, "sidebar", "Toggle Sidebar", Some("Cmd+Ctrl+S"))?,
             &sep()?,
-            &item(app, "view-all", "All Quotes", Some("CmdOrCtrl+1"))?,
+            &item(app, "view-all", "Library", Some("CmdOrCtrl+1"))?,
             &item(app, "view-favorites", "Favorites", Some("CmdOrCtrl+2"))?,
             &item(app, "view-recent", "Recently Added", Some("CmdOrCtrl+3"))?,
             &item(app, "view-duplicates", "Duplicates", Some("CmdOrCtrl+4"))?,

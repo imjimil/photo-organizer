@@ -91,7 +91,7 @@ export function Viewer(p: Props) {
   const [full, setFull] = useState<{ id: number; path: string } | null>(null)
   const [videoFailed, setVideoFailed] = useState<number | null>(null)
   useEffect(() => {
-    if (card.video) return // videos play from the original
+    if (card.video || card.unreadable) return // videos play from the original; unreadable files have no pixels
     let live = true
     fullPath(card)
       .then((path) => live && setFull({ id: card.id, path }))
@@ -391,7 +391,13 @@ export function Viewer(p: Props) {
       </header>
 
       <div className={zoomed ? 'viewer-stage zoomed' : 'viewer-stage'} ref={stage}>
-        {card.video ? (
+        {card.unreadable ? (
+          <div className="viewer-unreadable" role="status">
+            <Icon name="warning" />
+            <p>Opal can't open {card.name}.</p>
+            <button onClick={() => api.openDefault(card.id).catch((err) => p.toast(String(err)))}>Open in Default App</button>
+          </div>
+        ) : card.video ? (
           <>
             <video
               key={card.id}
@@ -559,7 +565,7 @@ export function Viewer(p: Props) {
           </ul>
 
           {similarCards && similarCards.length > 0 && (
-            <section className="similar" aria-label="Similar quotes">
+            <section className="similar" aria-label="Similar photos">
               <header>
                 <h3>Similar</h3>
                 {similarCards.length > SIMILAR && (

@@ -9,7 +9,7 @@ export function ShortcutsSheet({ onClose }: { onClose: () => void }) {
     <Sheet title="Keyboard Shortcuts" onClose={onClose}>
       {contexts.map((c) => (
         <section key={c}>
-          <h3>{c === 'Library' ? 'Library and search' : 'Viewing a quote'}</h3>
+          <h3>{c === 'Library' ? 'Library and search' : 'Viewing a photo'}</h3>
           <dl className="shortcuts">
             {SHORTCUTS.filter((s) => s.context === c).map((s) => (
               <div key={s.keys}>

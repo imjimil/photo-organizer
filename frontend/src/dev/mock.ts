@@ -86,7 +86,7 @@ export const mock: Api = {
     return {
       version: '0.1.0',
       models: [
-        { title: 'Meaning', role: 'Finds quotes by what they say', name: 'EmbeddingGemma 300M', repo: 'onnx-community/embeddinggemma-300m-ONNX', bytes: 1_255_324_332, ready: true },
+        { title: 'Meaning', role: 'Finds photos by what their words mean', name: 'EmbeddingGemma 300M', repo: 'onnx-community/embeddinggemma-300m-ONNX', bytes: 1_255_324_332, ready: true },
         { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 4_579_703_184, ready: true },
       ],
       modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',

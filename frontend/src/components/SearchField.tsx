@@ -42,8 +42,8 @@ export const SearchField = forwardRef<HTMLInputElement, Props>(function SearchFi
         <input
           ref={ref}
           value={value}
-          placeholder="Search quotes"
-          aria-label="Search quotes"
+          placeholder="Search photos"
+          aria-label="Search photos"
           spellCheck={false}
           autoComplete="off"
           onFocus={() => {

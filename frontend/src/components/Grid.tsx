@@ -318,23 +318,30 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
         onContext(index, e)
       }}
     >
-      <img
-        src={api.src(card.thumb)}
-        alt=""
-        draggable={false}
-        decoding="async"
-        className={loaded ? 'loaded' : undefined}
-        onLoad={() => setLoaded(true)}
-        onError={(e) => {
-          // Thumbnail not written yet (fresh index): fall back to the original file, when it is an image the
-          // web view can show (not RAW, not a video).
-          const img = e.currentTarget
-          if (!img.dataset.fallback && showsOriginal(card)) {
-            img.dataset.fallback = '1'
-            img.src = api.src(card.path)
-          }
-        }}
-      />
+      {card.unreadable ? (
+        <div className="unreadable" title="Opal can't open this file. The reason is in Settings, under Need attention.">
+          <Icon name="warning" />
+          {!small && <span>{card.name.split('.').pop()?.toUpperCase()}</span>}
+        </div>
+      ) : (
+        <img
+          src={api.src(card.thumb)}
+          alt=""
+          draggable={false}
+          decoding="async"
+          className={loaded ? 'loaded' : undefined}
+          onLoad={() => setLoaded(true)}
+          onError={(e) => {
+            // Thumbnail not written yet (fresh index): fall back to the original file, when it is an image the
+            // web view can show (not RAW, not a video).
+            const img = e.currentTarget
+            if (!img.dataset.fallback && showsOriginal(card)) {
+              img.dataset.fallback = '1'
+              img.src = api.src(card.path)
+            }
+          }}
+        />
+      )}
       {feature && loaded && showsOriginal(card) && <img className={sharp ? 'sharp loaded' : 'sharp'} src={api.src(card.path)} alt="" draggable={false} decoding="async" onLoad={() => setSharp(true)} />}
       <button
         className={selected ? 'check on' : 'check'}

@@ -4,7 +4,7 @@ export function Welcome({ dropping, onAdd }: { dropping: boolean; onAdd: () => v
     <div className="center">
       <div className={dropping ? 'welcome drop' : 'welcome'}>
         <img className="glyph" src="/favicon.svg" alt="" draggable={false} />
-        <h2>Add your quotes folder</h2>
+        <h2>Add your photo folders</h2>
         <p>Opal reads the words in every image and learns what they mean, so you can find them by feeling, by moment, or by exact words. Everything stays on this computer.</p>
         <button className="btn primary large" onClick={onAdd}>
           Add Folder…

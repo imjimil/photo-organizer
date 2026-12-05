@@ -35,6 +35,7 @@ const paths = {
   reveal: 'M9 3.5h3.5V7M12.5 3.5L7.5 8.5M11 9.5v3H3.5V5h3',
   image: 'M2.5 3.5h11v9h-11zM2.5 10.5l3-3 3 3 2-2 3 3M10.5 6.2v.1',
   minus: 'M4 8h8',
+  warning: 'M8 2.5l6 10.5H2zM8 6.5v3M8 11.2v.1',
   refresh: 'M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10',
 } as const
 

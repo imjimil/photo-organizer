@@ -12,7 +12,7 @@ interface Props {
   onCancel: () => void
 }
 
-/** First run before anything else: the one-time model download. */
+/** Shown in place of search results until the search models are downloaded (browsing never waits for them). */
 export function Setup(p: Props) {
   const total = p.progress?.total || p.missingBytes
   const done = p.progress?.done ?? 0
@@ -20,10 +20,10 @@ export function Setup(p: Props) {
     <div className="center">
       <div className="welcome setup">
         <img className="glyph" src="/favicon.svg" alt="" draggable={false} />
-        <h2>Download the search models</h2>
+        <h2>Search needs a one-time download</h2>
         <p>
-          Opal reads and understands your quotes on this computer. It needs about {gb(total)} of models, downloaded once from
-          Hugging Face. Your images never leave this computer.
+          To find photos by the words in them, what they mean and how they look, Opal needs about {gb(total)} of models,
+          downloaded once from Hugging Face. Your photos never leave this computer.
         </p>
         {p.downloading ? (
           <div className="setup-progress" aria-live="polite">

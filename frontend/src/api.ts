@@ -22,6 +22,8 @@ export interface Card {
   /** Videos play in the viewer; `duration` is their length in milliseconds. */
   video?: boolean
   duration?: number | null
+  /** The file could not be decoded; its reason is in the attention list. */
+  unreadable?: boolean
   favorite: boolean
   matched: Matched[]
 }
@@ -274,7 +276,7 @@ const tauri: Api = {
   },
   async pickFolder() {
     const { open } = await import('@tauri-apps/plugin-dialog')
-    const picked = await open({ directory: true, title: 'Choose a folder of quotes' })
+    const picked = await open({ directory: true, title: 'Choose a photo folder' })
     return typeof picked === 'string' ? picked : null
   },
   onIndexStatus(cb) {
@@ -310,6 +312,6 @@ export { isMac }
 export const fullPath = (c: Card): Promise<string> => (c.webSafe === false && !c.video ? api.displayImage(c.id) : Promise.resolve(c.path))
 
 /** Whether the web view can load the original as an image (not RAW, not a video). */
-export const showsOriginal = (c: Card) => c.webSafe !== false && !c.video
+export const showsOriginal = (c: Card) => c.webSafe !== false && !c.video && !c.unreadable
 export const revealLabel = isMac ? 'Show in Finder' : 'Show in Explorer'
 export const mod = isMac ? '⌘' : 'Ctrl+'

@@ -46,6 +46,8 @@ pub struct Card {
     /// Videos play in the viewer; `duration` is their length in milliseconds.
     video: bool,
     duration: Option<u64>,
+    /// The file could not be decoded (no size was recorded); the reason is in the attention list.
+    unreadable: bool,
     favorite: bool,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
@@ -69,6 +71,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         web_safe: opal_core::library::decode::web_safe(&r.abs_path),
         video: opal_core::library::is_video(&r.abs_path),
         duration: r.duration_ms,
+        unreadable: r.file.width.is_none(),
         favorite: r.favorite,
         matched: vec![],
     }
@@ -668,7 +671,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
     SystemInfo {
         version: app.package_info().version.to_string(),
         models: vec![
-            model("Meaning", "Finds quotes by what they say", &cfg.text_embedder.hf_repo),
+            model("Meaning", "Finds photos by what their words mean", &cfg.text_embedder.hf_repo),
             model("Visual search", "Finds images by what they show", &cfg.image_embedder.hf_repo),
         ],
         models_dir: dir.display().to_string(),

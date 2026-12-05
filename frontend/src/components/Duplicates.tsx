@@ -44,7 +44,7 @@ export function Duplicates({ groups, onTrash }: Props) {
     <div className="dupes">
       <div className="dupes-summary">
         <p>
-          {groups.length.toLocaleString()} {groups.length === 1 ? 'quote has' : 'quotes have'} more than one copy. Click a copy to keep it or move it to the
+          {groups.length.toLocaleString()} {groups.length === 1 ? 'item has' : 'items have'} more than one copy. Click a copy to keep it or move it to the
           Trash.
         </p>
         <button className="btn" disabled={total === 0} onClick={() => setConfirm(all)}>
@@ -99,7 +99,7 @@ export function Duplicates({ groups, onTrash }: Props) {
           }
         >
           <section>
-            <p className="muted">One copy of each quote stays in your library. You can restore the others from the Trash.</p>
+            <p className="muted">One copy of each stays in your library. You can restore the others from the Trash.</p>
           </section>
         </Sheet>
       )}

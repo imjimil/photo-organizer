@@ -46,7 +46,7 @@ export function Toolbar({ searchRef, search = true, settings = true, ...p }: Pro
       )}
       <div className="tb-title" {...drag} key={selecting ? 'title-sel' : 'title-view'}>
         {selecting ? (
-          <h1>{p.selected === 1 ? '1 quote selected' : `${p.selected.toLocaleString()} quotes selected`}</h1>
+          <h1>{p.selected === 1 ? '1 item selected' : `${p.selected.toLocaleString()} items selected`}</h1>
         ) : (
           <>
             <h1>{p.title}</h1>

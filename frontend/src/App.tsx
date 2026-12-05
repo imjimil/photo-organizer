@@ -409,7 +409,7 @@ export default function App() {
 
   const doCopyText = async (ids: number[]) => {
     const n = await copyText(ids)
-    toast(n === 0 ? 'No words in this selection' : n === 1 ? 'Text copied' : `Text from ${n} quotes copied`)
+    toast(n === 0 ? 'No words in this selection' : n === 1 ? 'Text copied' : `Text from ${n} items copied`)
   }
 
   const doCopyImage = async (c: Card) => {
@@ -464,7 +464,7 @@ export default function App() {
   }
 
   const deleteAlbum = async (a: Album) => {
-    if (!window.confirm(`Delete the album “${a.name}”? The quotes stay in your library.`)) return
+    if (!window.confirm(`Delete the album “${a.name}”? The photos stay in your library.`)) return
     await api.deleteAlbum(a.id)
     if (view.kind === 'album' && view.id === a.id) goTo({ kind: 'all' })
     setAlbums(await api.albums())
@@ -624,7 +624,7 @@ export default function App() {
   const terms = useMemo(() => termsOf(query, result?.exact ?? []), [query, result])
   const viewName =
     view.kind === 'all'
-      ? 'All Quotes'
+      ? 'Library'
       : view.kind === 'favorites'
         ? 'Favorites'
         : view.kind === 'recent'
@@ -634,7 +634,7 @@ export default function App() {
             : view.kind === 'album'
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
-  const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'quote' : 'quotes'}`
+  const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
   const title = similarTo ? 'Similar' : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
@@ -676,6 +676,9 @@ export default function App() {
         searching={searching}
         overview={overview}
         status={status}
+        models={models && !models.ready ? { missingBytes: models.missingBytes, progress: download.progress, downloading: download.running, error: download.error } : undefined}
+        onDownload={startDownload}
+        onCancelDownload={() => void api.cancelDownload()}
         albums={albums}
         sources={sources ?? []}
         renaming={renaming}
@@ -817,7 +820,9 @@ export default function App() {
         </div>
 
         <div ref={scroller} className="scroller" style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
-          {models && !models.ready ? (
+          {noSources ? (
+            <Welcome dropping={dropping} onAdd={addFolder} />
+          ) : searching && models && !models.ready ? (
             <Setup
               missingBytes={models.missingBytes}
               progress={download.progress}
@@ -826,8 +831,6 @@ export default function App() {
               onDownload={startDownload}
               onCancel={() => void api.cancelDownload()}
             />
-          ) : noSources ? (
-            <Welcome dropping={dropping} onAdd={addFolder} />
           ) : view.kind === 'duplicates' && !searching && !similarTo ? (
             dupes === null ? (
               <div className="nothing">
@@ -841,15 +844,15 @@ export default function App() {
             ) : dupes.length === 0 ? (
               <div className="nothing">
                 <h2>No duplicates</h2>
-                <p>Every quote in your library appears once.{status.running && ' Quotes still being indexed are checked when they finish.'}</p>
+                <p>Everything in your library appears once.{status.running && ' Items still being indexed are checked when they finish.'}</p>
               </div>
             ) : (
               <Duplicates key={dupes.map((g) => g.cards.map((c) => c.id).join()).join()} groups={dupes} onTrash={trashDuplicates} />
             )
           ) : similarTo && similarTo.cards.length === 0 ? (
             <div className="nothing">
-              <h2>No similar quotes yet</h2>
-              <p>Opal finds similar quotes once their words and look have been analyzed.{status.running && ' Indexing is still running.'}</p>
+              <h2>Nothing similar yet</h2>
+              <p>Opal finds similar photos once their words and look have been analyzed.{status.running && ' Indexing is still running.'}</p>
             </div>
           ) : searching && searchError ? (
             <div className="nothing">
@@ -860,8 +863,8 @@ export default function App() {
             <div className="nothing">
               <h2>No results for “{query.trim()}”</h2>
               <p>
-                Try describing the feeling another way, or put words you remember in quotes, like <code>"the grief stays"</code>.
-                {status.running && ' Some quotes are still being indexed.'}
+                Try describing it another way, or put words you remember in quotes, like <code>"happy birthday"</code>.
+                {status.running && ' Some photos are still being indexed.'}
               </p>
             </div>
           ) : !searching && cards.length === 0 && !more ? (
@@ -869,12 +872,12 @@ export default function App() {
               <h2>{view.kind === 'favorites' ? 'No favorites yet' : view.kind === 'album' ? 'This album is empty' : 'Nothing here yet'}</h2>
               <p>
                 {view.kind === 'favorites'
-                  ? 'Press F on any quote, or choose Favorite from its menu.'
+                  ? 'Press F on any photo, or choose Favorite from its menu.'
                   : view.kind === 'album'
-                    ? 'Select quotes and choose Add to Album.'
+                    ? 'Select photos and choose Add to Album.'
                     : status.running
-                      ? 'Quotes appear here as they are found.'
-                      : 'Add a folder of images to get started.'}
+                      ? 'Photos appear here as they are found.'
+                      : 'Add a photo folder to get started.'}
               </p>
             </div>
           ) : (

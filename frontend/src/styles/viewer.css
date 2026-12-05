@@ -518,3 +518,35 @@
 .viewer-unplayable button:hover {
   background: rgb(255 255 255 / 0.28);
 }
+
+.viewer-unreadable {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: rgb(235 235 245 / 0.6);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.viewer-unreadable .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.viewer-unreadable p {
+  margin: 0;
+}
+
+.viewer-unreadable button {
+  pointer-events: auto;
+  padding: 5px 12px;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.14);
+  color: white;
+  font: inherit;
+  font-weight: 600;
+}

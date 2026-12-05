@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import { isMac, type Album, type IndexStatus, type Overview, type Source, type View } from '../api'
+import { isMac, type Album, type DownloadEvent, type IndexStatus, type Overview, type Source, type View } from '../api'
 import { Icon, type IconName } from './Icon'
 
 interface Props {
@@ -21,6 +21,10 @@ interface Props {
   onSettings?: () => void
   /** Windows: the collapsed pane is a rail of icons. */
   compact?: boolean
+  /** Set while the search models are not on this computer: browsing works, smart search waits for them. */
+  models?: { missingBytes: number; progress: DownloadEvent | null; downloading: boolean; error: string | null }
+  onDownload: () => void
+  onCancelDownload: () => void
 }
 
 const PHASE: Record<IndexStatus['phase'], string> = {
@@ -30,6 +34,8 @@ const PHASE: Record<IndexStatus['phase'], string> = {
   understanding: 'Learning meaning',
   looking: 'Analyzing images',
 }
+
+const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
 
 const same = (a: View, b: View) => a.kind === b.kind && ('id' in a ? a.id : null) === ('id' in b ? b.id : null)
 const n = (x: number) => x.toLocaleString()
@@ -50,7 +56,7 @@ export function Sidebar(p: Props) {
       <div className="side-scroll">
         <div className="side-section">
           <div className="side-title">Library</div>
-          {row({ kind: 'all' }, 'photos', 'All Quotes', o?.images)}
+          {row({ kind: 'all' }, 'photos', 'Library', o?.images)}
           {row({ kind: 'favorites' }, 'heart', 'Favorites')}
           {row({ kind: 'recent' }, 'clock', 'Recently Added')}
           {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
@@ -80,7 +86,7 @@ export function Sidebar(p: Props) {
             ),
           )}
           {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
-          {!p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group quotes you return to</div>}
+          {!p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
         </div>
 
         <div className="side-section">
@@ -114,7 +120,19 @@ export function Sidebar(p: Props) {
           </button>
         </div>
       )}
-      {p.compact ? null : p.status.running ? (
+      {p.compact ? null : p.models?.downloading ? (
+        <div className="status" aria-live="polite">
+          <div className="status-row">
+            <span>
+              Downloading models {gb(p.models.progress?.done ?? 0)} of {gb(p.models.progress?.total || p.models.missingBytes)}
+            </span>
+            <button onClick={p.onCancelDownload}>Cancel</button>
+          </div>
+          <div className="status-bar">
+            <div style={{ transform: `scaleX(${p.models.progress?.total ? Math.max(0.02, p.models.progress.done / p.models.progress.total) : 0.02})` }} />
+          </div>
+        </div>
+      ) : p.status.running ? (
         <div className="status" aria-live="polite">
           <div className="status-row">
             <span>
@@ -130,6 +148,16 @@ export function Sidebar(p: Props) {
       ) : p.status.error ? (
         <div className="status" role="alert">
           <span className="error">{p.status.error}</span>
+        </div>
+      ) : p.models ? (
+        <div className="status" role={p.models.error ? 'alert' : undefined}>
+          <div className="status-row">
+            <span>Smart search</span>
+            <button onClick={p.onDownload}>{p.models.error ? 'Try Again' : 'Download'}</button>
+          </div>
+          <p className={p.models.error ? 'status-note error' : 'status-note'}>
+            {p.models.error ?? `Find photos by their words, meaning and look. ${gb(p.models.missingBytes)}, once.`}
+          </p>
         </div>
       ) : pending ? (
         <div className="status">
