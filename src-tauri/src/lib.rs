@@ -22,7 +22,13 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            // Not decorations: the config decides those (Windows draws its own title bar), and a state saved by an
+            // older build would bring the native title bar back above ours.
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::DECORATIONS)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         // Windows draws its own title bar controls; this keeps Snap Layouts on our maximize button.
         .plugin(tauri_plugin_snap_layout::init().button_id("win-max").build())
@@ -67,7 +73,6 @@ pub fn run() {
             commands::start_index,
             commands::cancel_index,
             commands::reveal,
-            commands::copy_file,
             commands::model_status,
             commands::duplicates,
             commands::trash_duplicates,

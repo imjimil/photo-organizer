@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { api, isMac, mod, revealLabel, type Album, type Card, type Detail } from '../api'
 import { dateOf, longDate } from '../lib/dates'
+import { cameraLine, exposureLine, placeLine } from '../lib/facts'
 import { reflow } from '../lib/reflow'
 import { highlight } from '../lib/text'
 import { pop } from '../lib/pop'
@@ -318,6 +319,10 @@ export function Viewer(p: Props) {
   const panEnd = () => (pan.current = null)
 
   const date = dateOf(card)
+  const facts = detail?.facts ?? null
+  const camera = facts && cameraLine(facts)
+  const exposure = facts && exposureLine(facts)
+  const place = facts && placeLine(facts)
   const albumNames = (detail?.albums ?? []).map((id) => p.albums.find((a) => a.id === id)?.name).filter(Boolean)
   const paras = detail ? reflow(detail.text) : []
   const folded = overflow && unfolded !== card.id
@@ -455,8 +460,26 @@ export function Viewer(p: Props) {
               <Icon name="calendar" />
               <div>
                 <span>{longDate(date)}</span>
+                {card.taken != null && <small>{date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</small>}
               </div>
             </li>
+            {(camera || exposure) && (
+              <li>
+                <Icon name="camera" />
+                <div>
+                  <span className="clip">{camera ?? 'Camera'}</span>
+                  {(facts?.lens || exposure) && <small>{[facts?.lens, exposure].filter(Boolean).join(' · ')}</small>}
+                </div>
+              </li>
+            )}
+            {place && (
+              <li>
+                <Icon name="pin" />
+                <div>
+                  <span>{place}</span>
+                </div>
+              </li>
+            )}
             <li title={card.path}>
               <Icon name="image" />
               <div>

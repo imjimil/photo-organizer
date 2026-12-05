@@ -22,6 +22,8 @@ sha2 = "0.11.2"
 ureq = { version = "3.5.2", default-features = false, features = ["native-tls"] }
 notify = "9.0.0"
 tracing = "0.1.44"
+kamadak-exif = "0.6"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 tempfile = "3"

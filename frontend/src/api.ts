@@ -15,8 +15,24 @@ export interface Card {
   fullWidth: number
   fullHeight: number
   mtime: number
+  /** When the photo was taken (EXIF or file name), Unix seconds; null when unknown. */
+  taken?: number | null
   favorite: boolean
   matched: Matched[]
+}
+
+/** What a photo file says about itself. */
+export interface Facts {
+  make: string | null
+  model: string | null
+  lens: string | null
+  fNumber: number | null
+  exposure: string | null
+  iso: number | null
+  focalMm: number | null
+  lat: number | null
+  lon: number | null
+  orientation: number
 }
 
 export type View =
@@ -42,6 +58,7 @@ export interface Detail {
   size: number
   copies: string[]
   albums: number[]
+  facts?: Facts | null
 }
 
 export interface DupGroup {

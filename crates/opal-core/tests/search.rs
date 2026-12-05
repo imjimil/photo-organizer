@@ -146,3 +146,10 @@ fn filters_do_not_starve_when_matches_rank_low() {
     let lib = Lib::new(&refs);
     assert_eq!(lib.search("hope in:rare").len(), 3);
 }
+
+#[test]
+fn date_filters_use_when_the_photo_was_taken() {
+    let lib = Lib::new(&[("Screenshot 2019-03-04 at 10.00.00.png", Some("hello")), ("plain.png", Some("hello"))]);
+    assert_eq!(lib.search("after:2019-03-01 before:2019-03-10"), ["Screenshot 2019-03-04 at 10.00.00.png"]);
+    assert_eq!(lib.search("hello during:2019"), ["Screenshot 2019-03-04 at 10.00.00.png"]);
+}

@@ -5,10 +5,11 @@ use std::time::UNIX_EPOCH;
 use rayon::prelude::*;
 use walkdir::WalkDir;
 
+use super::meta::{self, Meta};
 use super::thumbs::{thumbnail_path, write_thumbnail};
 use super::CancelToken;
 use crate::error::{Error, Result};
-use crate::store::{ImageFile, Source, Store};
+use crate::store::{ImageFile, Source, Store, META_VERSION};
 use crate::types::{ContentHash, Stage};
 
 /// Every format [`super::decode`] opens. HEIC/HEIF/AVIF use the OS decoder; a machine without one
@@ -84,29 +85,35 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     let mut seen = HashSet::new();
     let mut todo = Vec::new();
     let mut stale = Vec::new();
+    let mut unprobed = Vec::new();
     for e in list(&source.path) {
         seen.insert(e.rel.clone());
         match store.known_file(&source.id, &e.rel)? {
-            Some((size, mtime, h)) if size == e.size && mtime == e.mtime => {
+            Some((size, mtime, h, meta_v)) if size == e.size && mtime == e.mtime => {
                 report.unchanged += 1;
                 if !thumbnail_path(thumbs, &h).exists() {
-                    stale.push((e.abs.clone(), h));
+                    stale.push((e.abs.clone(), h.clone()));
+                }
+                if meta_v < META_VERSION {
+                    unprobed.push((e, h));
                 }
             }
             _ => todo.push(e),
         }
     }
-    // Hash everything, then decode once per distinct content: identical copies share one decode/thumbnail.
-    let hashed: Vec<(Entry, Result<ContentHash>)> = todo
+    // Hash everything (reading its metadata while the file is warm), then decode once per distinct content:
+    // identical copies share one decode/thumbnail.
+    let hashed: Vec<(Entry, Result<ContentHash>, Meta)> = todo
         .into_par_iter()
         .map(|e| {
             let h = if cancel.is_cancelled() { Err(Error::Cancelled) } else { ContentHash::from_file(&e.abs) };
-            (e, h)
+            let m = if h.is_ok() { meta::read(&e.abs) } else { Meta::default() };
+            (e, h, m)
         })
         .collect();
     cancel.check()?;
     let mut first: HashMap<&ContentHash, &Path> = HashMap::new();
-    for (e, h) in &hashed {
+    for (e, h, _) in &hashed {
         if let Ok(h) = h {
             first.entry(h).or_insert(&e.abs);
         }
@@ -123,7 +130,8 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     }
     let dims: HashMap<&ContentHash, std::result::Result<Size, String>> =
         checked.iter().map(|(h, r)| (*h, r.as_ref().map(|(d, _)| *d).map_err(Clone::clone))).collect();
-    for (e, h) in &hashed {
+    for (e, h, m) in &hashed {
+        cancel.check()?; // the source may have just been removed: its rows would fail their foreign key
         let h = match h {
             Ok(h) => h,
             Err(err) => {
@@ -149,6 +157,7 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
             width,
             height,
         })?;
+        store.set_meta(&source.id, &e.rel, h, m)?;
         if let Err(err) = d {
             report.failed += 1;
             let reason = format!("unreadable image {}: {err}", e.rel);
@@ -157,6 +166,7 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
             }
         }
     }
+    probe(store, source, &unprobed, cancel)?;
     if !source.path.is_dir() {
         // Unplugged mid-scan: unseen files are not missing, the drive is.
         store.set_source_online(&source.id, false)?;
@@ -167,4 +177,21 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     store.set_source_scanned(&source.id)?;
     tracing::info!(source = %source.name, added = report.added, missing = report.missing, failed = report.failed, "scan finished");
     Ok(report)
+}
+
+/// Reads metadata for unchanged files indexed by an older version. Their sizes and image vectors were taken
+/// before EXIF orientation was applied, so rotated photos get upright sizes and are analyzed again.
+fn probe(store: &Store, source: &Source, files: &[(Entry, ContentHash)], cancel: &CancelToken) -> Result<()> {
+    let read: Vec<(&Entry, &ContentHash, Meta)> = files.par_iter().map(|(e, h)| (e, h, meta::read(&e.abs))).collect();
+    for (e, h, m) in read {
+        cancel.check()?;
+        if m.facts.orientation != 1 {
+            if let Ok((w, ht)) = super::decode::dimensions(&e.abs) {
+                store.set_size(&source.id, &e.rel, w, ht)?;
+            }
+            store.redo_stage(Stage::ImageEmbed, h)?;
+        }
+        store.set_meta(&source.id, &e.rel, h, &m)?;
+    }
+    Ok(())
 }

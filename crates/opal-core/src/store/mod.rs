@@ -14,9 +14,16 @@ use rusqlite::{params, Connection, OptionalExtension};
 pub use fts::FtsQuery;
 
 use crate::error::{Error, Result};
+use crate::library::meta::{Facts, Meta};
 use crate::types::{ContentHash, ImageId, SourceId, Stage};
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql")];
+/// Bump when [`crate::library::meta`] learns something new: rows probed with an older version are read again.
+pub const META_VERSION: i64 = 1;
+
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql")];
+
+/// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
+pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
 
 /// Visible = image not deleted, source enabled and online.
 const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1";
@@ -65,6 +72,8 @@ pub struct ImageRow {
     /// Trimmed thumbnail size, when one has been written.
     pub thumb: Option<(u32, u32)>,
     pub favorite: bool,
+    /// When the photo was taken (EXIF or file name), if known; views fall back to `file.mtime`.
+    pub taken_at: Option<i64>,
 }
 
 /// Order of a page. `Shuffle` carries a seed so paging through one shuffle is consistent.
@@ -236,14 +245,63 @@ impl Store {
         Ok(ImageId(id))
     }
 
-    /// `(size, mtime, hash)` of a known, non-deleted file, for skip-unchanged scanning.
-    pub fn known_file(&self, source: &SourceId, rel_path: &str) -> Result<Option<(u64, i64, ContentHash)>> {
+    /// `(size, mtime, hash, metadata version)` of a known, non-deleted file, for skip-unchanged scanning.
+    pub fn known_file(&self, source: &SourceId, rel_path: &str) -> Result<Option<(u64, i64, ContentHash, i64)>> {
         Ok(self
             .conn()
             .query_row(
-                "SELECT size, mtime, content_hash FROM images WHERE source_id = ? AND rel_path = ? AND deleted_at IS NULL",
+                "SELECT size, mtime, content_hash, meta_v FROM images WHERE source_id = ? AND rel_path = ? AND deleted_at IS NULL",
                 params![source.0, rel_path],
-                |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, ContentHash(r.get(2)?))),
+                |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?, ContentHash(r.get(2)?), r.get(3)?)),
+            )
+            .optional()?)
+    }
+
+    /// Records what a file says about itself: its capture time (per file) and its facts (per content).
+    pub fn set_meta(&self, source: &SourceId, rel_path: &str, h: &ContentHash, m: &Meta) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE images SET taken_at = ?, taken_from = ?, meta_v = ? WHERE source_id = ? AND rel_path = ?",
+            params![m.taken_at, m.taken_from.map(|t| t.as_str()), META_VERSION, source.0, rel_path],
+        )?;
+        let f = &m.facts;
+        tx.execute(
+            "INSERT OR REPLACE INTO media (content_hash, make, model, lens, f_number, exposure, iso, focal_mm, lat, lon, orientation)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![h.0, f.make, f.model, f.lens, f.f_number, f.exposure, f.iso, f.focal_mm, f.lat, f.lon, f.orientation],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Corrects a file's pixel size (e.g. once its EXIF orientation is applied).
+    pub fn set_size(&self, source: &SourceId, rel_path: &str, width: u32, height: u32) -> Result<()> {
+        self.conn().execute("UPDATE images SET width = ?, height = ? WHERE source_id = ? AND rel_path = ?", params![width, height, source.0, rel_path])?;
+        Ok(())
+    }
+
+    /// Camera, exposure, place and orientation of a content, when it has been read.
+    pub fn facts(&self, h: &ContentHash) -> Result<Option<Facts>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT make, model, lens, f_number, exposure, iso, focal_mm, lat, lon, orientation FROM media WHERE content_hash = ?",
+                [&h.0],
+                |r| {
+                    Ok(Facts {
+                        make: r.get(0)?,
+                        model: r.get(1)?,
+                        lens: r.get(2)?,
+                        f_number: r.get(3)?,
+                        exposure: r.get(4)?,
+                        iso: r.get(5)?,
+                        focal_mm: r.get(6)?,
+                        lat: r.get(7)?,
+                        lon: r.get(8)?,
+                        orientation: r.get(9)?,
+                    })
+                },
             )
             .optional()?)
     }
@@ -272,7 +330,7 @@ impl Store {
         let conn = self.conn();
         let sql = format!(
             "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path,
-                    th.width, th.height, f.content_hash IS NOT NULL
+                    th.width, th.height, f.content_hash IS NOT NULL, i.taken_at
              FROM images i JOIN sources s ON s.id = i.source_id
              LEFT JOIN thumbs th ON th.content_hash = i.content_hash
              LEFT JOIN favorites f ON f.content_hash = i.content_hash
@@ -289,6 +347,7 @@ impl Store {
                     _ => None,
                 },
                 favorite: r.get(11)?,
+                taken_at: r.get(12)?,
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
                     rel_path: rel,
@@ -336,8 +395,9 @@ impl Store {
     }
 
     /// One page of a view: one row per distinct content (its lowest visible id; within a folder view,
-    /// the lowest id in that folder). `Newest` is each view's natural order (modified time; added-to-collection
-    /// time for Favorites and albums; added-to-library time for Recent); `Oldest` reverses it.
+    /// the lowest id in that folder). `Newest` is each view's natural order (capture time, else modified time,
+    /// for the library and folders; added-to-collection time for Favorites and albums; added-to-library time for
+    /// Recent); `Oldest` reverses it.
     pub fn page_sorted(&self, view: &View, sort: Sort, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
         let first = |scope: &str| {
             format!(
@@ -349,11 +409,11 @@ impl Store {
         let album_added = "(SELECT added_at FROM album_items WHERE album_id = ?2 AND content_hash = i.content_hash)";
         // (filter, natural order key); `?1` is the source id, `?2` the album id when the view needs them.
         let (filter, key): (String, &str) = match view {
-            View::All => (first(""), "i.mtime"),
+            View::All => (first(""), WHEN),
             View::Recent => (first(""), "i.added_at"),
             View::Favorites => (format!("{} AND f.content_hash IS NOT NULL", first("")), "f.added_at"),
             View::Album(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?2)", first("")), album_added),
-            View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), "i.mtime"),
+            View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), WHEN),
         };
         let order = match sort {
             Sort::Newest => format!("{key} DESC, i.id DESC"),
@@ -440,12 +500,14 @@ impl Store {
         } else {
             ""
         };
+        // `MIN(i.id)` is the only aggregate, so SQLite takes `s.path` and `i.rel_path` from that one row; a second
+        // aggregate (e.g. `MIN(i.rel_path)`) could pair one copy's folder with another copy's file name.
         let sql = format!(
-            "SELECT i.content_hash, s.path, MIN(i.rel_path) FROM images i JOIN sources s ON s.id = i.source_id
+            "SELECT i.content_hash, s.path, i.rel_path, MIN(i.id) AS first FROM images i JOIN sources s ON s.id = i.source_id
              WHERE {VISIBLE} AND NOT EXISTS (
                SELECT 1 FROM stage_status t WHERE t.content_hash = i.content_hash AND t.stage = ?1
                  AND (t.status = 'failed' OR t.model_id = ?2)) {needs_ocr}
-             GROUP BY i.content_hash ORDER BY MIN(i.id) LIMIT ?3"
+             GROUP BY i.content_hash ORDER BY first LIMIT ?3"
         );
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
@@ -485,6 +547,12 @@ impl Store {
 
     pub fn mark_failed(&self, stage: Stage, h: &ContentHash, reason: &str) -> Result<()> {
         self.set_stage(stage, h, "", "failed", Some(reason))
+    }
+
+    /// Forgets that `stage` was done for `h`, so the next run does it again.
+    pub fn redo_stage(&self, stage: Stage, h: &ContentHash) -> Result<()> {
+        self.conn().execute("DELETE FROM stage_status WHERE content_hash = ? AND stage = ?", params![h.0, stage.as_str()])?;
+        Ok(())
     }
 
     /// Clears one image's failures so it is retried on the next run.

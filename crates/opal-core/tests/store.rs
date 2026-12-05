@@ -62,6 +62,22 @@ fn failed_stage_is_not_pending_and_is_listed() {
 }
 
 #[test]
+fn pending_path_of_a_copy_in_two_folders_is_one_real_file() {
+    // Folder and file name must come from the same row: /a/z/x.png and /b/a.png hold the same content.
+    let (s, a) = store_with_source(std::path::Path::new("/a"));
+    let b = s.add_source("b", std::path::Path::new("/b")).unwrap();
+    seed(&s, &a, "z/x.png", b"same");
+    seed(&s, &b, "a.png", b"same");
+    let w = s.pending(Stage::Ocr, "fake", 10).unwrap();
+    assert_eq!(w.len(), 1);
+    assert!(
+        [std::path::Path::new("/a/z/x.png"), std::path::Path::new("/b/a.png")].contains(&w[0].abs_path.as_path()),
+        "{} is not a file in either folder",
+        w[0].abs_path.display()
+    );
+}
+
+#[test]
 fn offline_source_hidden_not_deleted() {
     let (s, src) = store_with_source(std::path::Path::new("/lib"));
     let h = seed(&s, &src, "a.png", b"a");

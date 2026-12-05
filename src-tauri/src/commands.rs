@@ -39,6 +39,8 @@ pub struct Card {
     full_width: u32,
     full_height: u32,
     mtime: i64,
+    /// When the photo was taken (EXIF or file name), Unix seconds; null when unknown.
+    taken: Option<i64>,
     favorite: bool,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
@@ -58,6 +60,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         full_width: r.file.width.unwrap_or(4),
         full_height: r.file.height.unwrap_or(5),
         mtime: r.file.mtime,
+        taken: r.taken_at,
         favorite: r.favorite,
         matched: vec![],
     }
@@ -248,6 +251,8 @@ pub struct Detail {
     size: u64,
     copies: Vec<String>,
     albums: Vec<i64>,
+    /// Camera, exposure and place, when the file carries them.
+    facts: Option<opal_core::library::meta::Facts>,
 }
 
 #[tauri::command]
@@ -260,7 +265,9 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
         let source = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id == row.file.source_id).map(|x| x.name).unwrap_or_default();
         let size = row.file.size;
         let albums = e.store.albums_for(&row.file.content_hash).map_err(s)?;
+        let facts = e.store.facts(&row.file.content_hash).map_err(s)?;
         Ok(Detail {
+            facts,
             copies: copies.into_iter().filter(|c| c.id != row.id).map(|c| c.abs_path.to_string_lossy().into_owned()).collect(),
             card: card(&e, row),
             text,
@@ -310,7 +317,8 @@ pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
 pub fn remove_source(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
     engine.stop_job();
     engine.store.remove_source(&SourceId(id)).map_err(s)?;
-    engine.rewatch(app);
+    engine.rewatch(app.clone());
+    engine.start_index(app); // the other folders' indexing was stopped above; carry on with it
     Ok(())
 }
 
@@ -353,11 +361,6 @@ pub fn reveal(path: String) -> Res<()> {
     #[cfg(windows)]
     std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn().map_err(s)?;
     Ok(())
-}
-
-#[tauri::command]
-pub fn copy_file(from: String, to: String) -> Res<()> {
-    std::fs::copy(from, to).map(|_| ()).map_err(s)
 }
 
 #[derive(Serialize)]

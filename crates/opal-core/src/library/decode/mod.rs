@@ -7,7 +7,8 @@ mod windows;
 
 use std::path::Path;
 
-use image::DynamicImage;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageReader};
 
 use crate::error::{Error, Result};
 
@@ -21,20 +22,31 @@ fn image_err(path: &Path, e: impl std::fmt::Display) -> Error {
     Error::Image(format!("{}: {e}", path.display()))
 }
 
-/// Decodes `path` upright (EXIF/HEIF orientation applied by the OS decoder).
+/// Decodes `path` upright: EXIF orientation is applied (by the OS decoder for HEIF/AVIF), so a portrait phone
+/// photo stored sideways comes out portrait.
 pub fn open(path: &Path) -> Result<DynamicImage> {
     if needs_os_decoder(path) {
         return os_open(path);
     }
-    image::open(path).map_err(|e| image_err(path, e))
+    let mut decoder = ImageReader::open(path).map_err(|e| image_err(path, e))?.into_decoder().map_err(|e| image_err(path, e))?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| image_err(path, e))?;
+    img.apply_orientation(orientation);
+    Ok(img)
 }
 
-/// Pixel size without decoding when the format allows it.
+/// Upright pixel size, without decoding pixels when the format allows it.
 pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
     if needs_os_decoder(path) {
         return os_open(path).map(|i| (i.width(), i.height()));
     }
-    image::image_dimensions(path).map_err(|e| image_err(path, e))
+    let mut decoder = ImageReader::open(path).map_err(|e| image_err(path, e))?.into_decoder().map_err(|e| image_err(path, e))?;
+    let (w, h) = decoder.dimensions();
+    let quarter_turn = matches!(
+        decoder.orientation().unwrap_or(Orientation::NoTransforms),
+        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+    );
+    Ok(if quarter_turn { (h, w) } else { (w, h) })
 }
 
 #[cfg(target_os = "macos")]

@@ -162,3 +162,77 @@ fn rescan_regenerates_missing_thumbnail() {
     scan(&store, &src);
     assert!(path.exists());
 }
+
+fn exif_lib() -> (tempfile::TempDir, Store, Source) {
+    use common::{ascii, short, write_jpeg_with_exif};
+    use exif::Tag;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    write_jpeg_with_exif(
+        &root.join("old.jpg"),
+        40,
+        20,
+        &[ascii(Tag::Model, "X100V"), ascii(Tag::DateTimeOriginal, "2011:02:03 04:05:06"), ascii(Tag::OffsetTimeOriginal, "+00:00"), short(Tag::Orientation, 6)],
+    );
+    write_png(&root.join("Screenshot 2015-06-07 at 08.09.10.png"), 8, 8, 1);
+    write_png(&root.join("plain.png"), 8, 8, 2);
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", &root).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    (dir, store, src)
+}
+
+#[test]
+fn timeline_orders_by_capture_time_then_modified_time() {
+    use opal_core::store::{Sort, View};
+    let (_d, store, src) = exif_lib();
+    scan(&store, &src);
+    let rows = store.page_sorted(&View::All, Sort::Newest, 0, 10).unwrap();
+    let names: Vec<&str> = rows.iter().map(|r| r.file.rel_path.as_str()).collect();
+    assert_eq!(names, ["plain.png", "Screenshot 2015-06-07 at 08.09.10.png", "old.jpg"], "plain.png has only today's modified time");
+    assert_eq!(rows[2].taken_at, Some(1_296_705_906));
+    assert_eq!(rows[0].taken_at, None);
+    let facts = store.facts(&rows[2].file.content_hash).unwrap().unwrap();
+    assert_eq!((facts.model.as_deref(), facts.orientation), (Some("X100V"), 6));
+}
+
+#[test]
+fn rotated_photos_get_upright_sizes_and_thumbnails() {
+    let (_d, store, src) = exif_lib();
+    scan(&store, &src);
+    let row = store.page_sorted(&opal_core::store::View::All, opal_core::store::Sort::Oldest, 0, 1).unwrap().remove(0);
+    assert_eq!(row.file.rel_path, "old.jpg");
+    assert_eq!((row.file.width, row.file.height), (Some(20), Some(40)));
+    let (tw, th) = row.thumb.unwrap();
+    assert!(th > tw, "thumbnail {tw}x{th} is not portrait");
+}
+
+#[test]
+fn rows_from_older_versions_are_probed_once_and_rotated_ones_reanalyzed() {
+    use opal_core::store::ImageFile;
+    use opal_core::types::ContentHash;
+    let (_d, store, src) = exif_lib();
+    // An older Opal indexed old.jpg (no metadata, sideways vectors) and the file has not changed since.
+    let p = src.path.join("old.jpg");
+    let meta = std::fs::metadata(&p).unwrap();
+    let mtime = meta.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let h = ContentHash::from_file(&p).unwrap();
+    store
+        .upsert_image(&ImageFile { source_id: src.id.clone(), rel_path: "old.jpg".into(), content_hash: h.clone(), size: meta.len(), mtime, width: Some(40), height: Some(20) })
+        .unwrap();
+    store.mark_done(Stage::ImageEmbed, &h, "siglip").unwrap();
+    store.mark_done(Stage::Ocr, &h, "vision").unwrap();
+
+    let r = scan(&store, &src);
+    assert_eq!(r.unchanged, 1);
+    let row = store.images_for_hash(&h).unwrap().remove(0);
+    assert_eq!(row.taken_at, Some(1_296_705_906));
+    assert_eq!((row.file.width, row.file.height), (Some(20), Some(40)), "upright size replaces the sideways one");
+    let pending = |stage| store.pending(stage, if stage == Stage::Ocr { "vision" } else { "siglip" }, 10).unwrap().iter().any(|w| w.content_hash == h);
+    assert!(pending(Stage::ImageEmbed), "sideways image vector is redone");
+    assert!(!pending(Stage::Ocr), "text reading already handled orientation");
+
+    store.mark_done(Stage::ImageEmbed, &h, "siglip").unwrap();
+    scan(&store, &src);
+    assert!(!pending(Stage::ImageEmbed), "probed once, not on every scan");
+}

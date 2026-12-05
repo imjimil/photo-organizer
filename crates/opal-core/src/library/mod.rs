@@ -2,6 +2,7 @@
 
 pub mod decode;
 pub mod dupes;
+pub mod meta;
 mod scan;
 mod thumbs;
 mod watch;

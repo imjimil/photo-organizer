@@ -1,5 +1,7 @@
-/** When the quote was saved: a date in the file name (most screenshot/export names carry one), else the file time. */
-export function dateOf(c: { name: string; mtime: number }): Date {
+/** When the photo was taken (read by the engine from EXIF or the file name); else a date in the file name
+ * (cards from older engines), else the file time. */
+export function dateOf(c: { name: string; mtime: number; taken?: number | null }): Date {
+  if (c.taken != null) return new Date(c.taken * 1000)
   const m = c.name.match(/(20\d{2}|19\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/)
   if (m) {
     const [y, mo, d] = [+m[1], +m[2], +m[3]]
@@ -23,7 +25,7 @@ export function dayLabel(d: Date, now = new Date()): string {
 export const longDate = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
 
 /** Newest first by the date shown in day headers (stable for equal days). */
-export function byDateDesc<T extends { name: string; mtime: number }>(items: T[]): T[] {
+export function byDateDesc<T extends { name: string; mtime: number; taken?: number | null }>(items: T[]): T[] {
   return items
     .map((c, i) => ({ c, i, t: dateOf(c).getTime() }))
     .sort((a, b) => b.t - a.t || a.i - b.i)
