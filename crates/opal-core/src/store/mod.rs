@@ -1,6 +1,7 @@
 //! SQLite store: sources, images, per-stage status, OCR text (FTS5 trigram) and vectors (sqlite-vec).
 
 mod collections;
+mod faces;
 mod fts;
 mod vectors;
 
@@ -11,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+pub use faces::{FaceRow, NewFace, Person};
 pub use fts::FtsQuery;
 
 use crate::error::{Error, Result};
@@ -21,7 +23,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";

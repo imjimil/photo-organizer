@@ -65,7 +65,21 @@ let failed = rows.slice(100, 103).map((r, i) => ({
   stage: (['reading', 'looking', 'looking'] as const)[i],
   reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
 }))
-const settings: Settings = { indexOnBattery: false, useGpu: false, indexSpeed: 'balanced' }
+const settings: Settings = { indexOnBattery: false, people: true, useGpu: false, indexSpeed: 'balanced' }
+/** Who is in which photo: person p is in every row whose index is a multiple of `every`. */
+const people = [
+  { id: 1, name: 'Maya' as string | null, hidden: false, every: 3 },
+  { id: 2, name: 'Sam Lee' as string | null, hidden: false, every: 5 },
+  { id: 3, name: null as string | null, hidden: false, every: 7 },
+  { id: 4, name: null as string | null, hidden: false, every: 11 },
+  { id: 5, name: null as string | null, hidden: true, every: 13 },
+]
+const notIn = new Set<string>()
+const personIn = (p: (typeof people)[number], i: number) => i % p.every === 0 && !notIn.has(`${p.id} ${rows[i]?.id}`)
+const peopleIn = (id: number) => {
+  const i = rows.findIndex((r) => r.id === id)
+  return people.filter((p) => !p.hidden && personIn(p, i)).map((p) => ({ id: p.id, name: p.name }))
+}
 
 export const mock: Api = {
   onMenu() {
@@ -189,6 +203,9 @@ export const mock: Api = {
   },
   async search(query, limit) {
     await wait(220)
+    const named = /^person:"([^"]+)"$/.exec(query.trim())?.[1]
+    const who = named && people.find((p) => p.name?.toLowerCase() === named.toLowerCase())
+    if (who) return { cards: rows.filter((_, i) => personIn(who, i)).slice(0, limit).map((r) => card(r)), exact: [], understood: [], elapsedMs: 3 }
     const exact = [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1])
     const words = query
       .replace(/"[^"]*"/g, ' ')
@@ -222,7 +239,7 @@ export const mock: Api = {
   },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
-    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [] }
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], people: peopleIn(id) }
   },
   async textLines(id) {
     // Mock lines stacked down the middle, enough to preview selecting text.
@@ -295,6 +312,36 @@ export const mock: Api = {
   },
   onImportProgress() {
     return () => {}
+  },
+  async people() {
+    await wait(60)
+    return people.map((p) => ({
+      id: p.id,
+      name: p.name,
+      hidden: p.hidden,
+      photos: rows.filter((_, i) => personIn(p, i)).length,
+      face: rows[p.every * 2] ? card(rows[p.every * 2]).thumb : '',
+    }))
+  },
+  async personPhotos(id) {
+    const p = people.find((x) => x.id === id)!
+    return rows.filter((_, i) => personIn(p, i)).map((r) => card(r))
+  },
+  async namePerson(id, name) {
+    const other = people.find((p) => p.id !== id && p.name?.toLowerCase() === name.toLowerCase())
+    if (other) {
+      const from = people.find((p) => p.id === id)!
+      people.splice(people.indexOf(from), 1)
+      return other.id
+    }
+    people.find((p) => p.id === id)!.name = name
+    return id
+  },
+  async hidePerson(id, hidden) {
+    people.find((p) => p.id === id)!.hidden = hidden
+  },
+  async removeFromPerson(person, ids) {
+    ids.forEach((i) => notIn.add(`${person} ${i}`))
   },
   async places() {
     await wait(80)

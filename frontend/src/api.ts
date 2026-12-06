@@ -59,6 +59,7 @@ export type View =
   | { kind: 'duplicates' }
   | { kind: 'places' }
   | { kind: 'memories' }
+  | { kind: 'people' }
 
 export type MediaType = 'video' | 'screenshot' | 'raw'
 
@@ -71,6 +72,17 @@ export interface ImportReport {
 }
 
 /** Geotagged photos in one city. */
+/** Someone found in the photos (faces grouped on this computer). */
+export interface Person {
+  id: number
+  /** Null until the user names them. */
+  name: string | null
+  hidden: boolean
+  photos: number
+  /** A small square picture of their clearest face. */
+  face: string
+}
+
 export interface City {
   city: string
   country: string
@@ -135,6 +147,8 @@ export interface Detail {
   albums: number[]
   facts?: Facts | null
   tags: string[]
+  /** The people in it, left to right; unnamed ones have no name. */
+  people: { id: number; name: string | null }[]
 }
 
 export interface DupGroup {
@@ -160,7 +174,7 @@ export interface Source {
 
 export interface IndexStatus {
   running: boolean
-  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking'
+  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking' | 'people'
   done: number
   total: number
   error: string | null
@@ -196,7 +210,7 @@ export interface Failure {
   name: string
   path: string
   thumb: string | null
-  stage: 'reading' | 'understanding' | 'looking'
+  stage: 'reading' | 'understanding' | 'looking' | 'people'
   reason: string
 }
 
@@ -204,6 +218,8 @@ export type IndexSpeed = 'gentle' | 'balanced' | 'full'
 
 export interface Settings {
   indexOnBattery: boolean
+  /** Find faces and group them into people. */
+  people: boolean
   useGpu: boolean
   indexSpeed: IndexSpeed
 }
@@ -310,6 +326,13 @@ export interface Api {
   /** How many videos, screenshots and RAW files the library holds (types it has none of are left out). */
   mediaTypes(): Promise<[MediaType, number][]>
   memories(): Promise<Memory[]>
+  people(): Promise<Person[]>
+  personPhotos(id: number): Promise<Card[]>
+  /** Names someone; a name someone else has merges the two. Returns the id of whoever has the name now. */
+  namePerson(id: number, name: string): Promise<number>
+  hidePerson(id: number, hidden: boolean): Promise<void>
+  /** "Not this person": takes them out of these photos for good. */
+  removeFromPerson(person: number, ids: number[]): Promise<void>
   /** Cards for these images, in order (gone ones left out). */
   cards(ids: number[]): Promise<Card[]>
   createSmartAlbum(name: string, query: string): Promise<number>
@@ -389,6 +412,11 @@ const tauri: Api = {
   places: () => invoke('places'),
   mediaTypes: () => invoke('media_types'),
   memories: () => invoke('memories'),
+  people: () => invoke('people'),
+  personPhotos: (id) => invoke('person_photos', { id }),
+  namePerson: (id, name) => invoke('name_person', { id, name }),
+  hidePerson: (id, hidden) => invoke('hide_person', { id, hidden }),
+  removeFromPerson: (person, ids) => invoke('remove_from_person', { person, ids }),
   cards: (ids) => invoke('cards', { ids }),
   createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
   renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),

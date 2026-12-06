@@ -842,3 +842,23 @@
   padding-right: 8px;
   border-right: 0.5px solid var(--sep);
 }
+
+/* The people in a photo, in a row like the tags: each opens their photos. */
+.person-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--label);
+  background: var(--fill);
+}
+
+.person-chip.unnamed {
+  color: var(--label-2);
+}
+
+.person-chip:hover {
+  background: var(--fill-2);
+}

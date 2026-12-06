@@ -34,6 +34,15 @@ const COMPACT_FILES: &[ModelFile] = &[
     f(SIGLIP_BASE, SIGLIP_BASE_REV, "onnx/vision_model.onnx", 372_975_112, "49ae4958b1098ca995e929d646f7be05a69c65e6344beae07d58c6598ffc5210"),
 ];
 
+const ZOO: &str = "opencv/opencv_zoo";
+const ZOO_REV: &str = "d4938dfc9d4ec5d098bfa33e98b3f3345a236586";
+
+/// People, whatever the search pack (~39 MB): YuNet finds faces (MIT), SFace tells who they are (Apache 2.0).
+pub const FACES: &[ModelFile] = &[
+    f(ZOO, ZOO_REV, "models/face_detection_yunet/face_detection_yunet_2023mar.onnx", 232_589, "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
+    f(ZOO, ZOO_REV, "models/face_recognition_sface/face_recognition_sface_2021dec.onnx", 38_696_353, "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
+];
+
 /// A set of search models the app can download and switch between. Measured in `eval/bakeoff-report.md`.
 #[derive(Debug, PartialEq)]
 pub struct Pack {

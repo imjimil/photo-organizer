@@ -6,6 +6,7 @@ const WHAT: Record<Failure['stage'], string> = {
   reading: 'Couldn’t read the words',
   understanding: 'Couldn’t learn the meaning',
   looking: 'Couldn’t analyze the image',
+  people: 'Couldn’t look for faces',
 }
 
 interface Props {

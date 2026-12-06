@@ -41,7 +41,7 @@ impl Lib {
         let src = store.list_sources().unwrap().remove(0);
         scan_source(&store, &src, &dir.path().join("t"), &CancelToken::new()).unwrap();
         let (text, image) = (FakeTextEmbedder { dim: 64 }, FakeImageEmbedder { dim: 64 });
-        Tier1 { store: &store, ocr: &FakeOcr(ocr), text: &text, image: &image, gate: &|| opal_core::jobs::Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
+        Tier1 { store: &store, ocr: &FakeOcr(ocr), text: &text, image: &image, faces: None, gate: &|| opal_core::jobs::Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
         Lib { _dir: dir, store, text, image }
     }
 

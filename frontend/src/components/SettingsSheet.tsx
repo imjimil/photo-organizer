@@ -300,6 +300,21 @@ function PerformancePage(p: Props) {
           </Row>
         </div>
       </Group>
+      <Group title="People" note={`Faces are found and grouped on this ${isMac ? 'Mac' : 'PC'}. Nothing about them is ever sent anywhere.`}>
+        <div className="list">
+          <Row title="Find people" detail="Groups faces into people you can name and search for. Turning it off forgets every face and name.">
+            <Switch
+              label="Find people"
+              checked={s?.people ?? true}
+              disabled={!s}
+              onChange={(on) => {
+                if (!on && !window.confirm('Turn off People? Opal forgets every face it found and every name you gave. Your photos are not touched.')) return
+                p.onSetting('people', on)
+              }}
+            />
+          </Row>
+        </div>
+      </Group>
     </>
   )
 }

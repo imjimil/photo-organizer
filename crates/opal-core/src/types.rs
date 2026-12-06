@@ -41,16 +41,18 @@ pub enum Stage {
     Ocr,
     TextEmbed,
     ImageEmbed,
+    Faces,
 }
 
 impl Stage {
-    pub const ALL: [Stage; 3] = [Stage::Ocr, Stage::TextEmbed, Stage::ImageEmbed];
+    pub const ALL: [Stage; 4] = [Stage::Ocr, Stage::TextEmbed, Stage::ImageEmbed, Stage::Faces];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Stage::Ocr => "ocr",
             Stage::TextEmbed => "text_embed",
             Stage::ImageEmbed => "image_embed",
+            Stage::Faces => "faces",
         }
     }
 }

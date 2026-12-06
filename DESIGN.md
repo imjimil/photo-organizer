@@ -104,6 +104,28 @@ name per edit (`<hash>-e<edit key>.jpg`) so the web view never shows a stale cac
 width and height. Text, its meaning and the look are queued again and read from a turned copy (a scratch folder
 removed when the run ends), so search and the selectable-text overlay match what is shown.
 
+## People
+
+Faces are found and grouped on the computer, as the last indexing stage (search comes first). YuNet (MIT)
+finds faces in the edited picture read at up to 1920 px (score ≥ 0.8, at least 40 px); each face is lined up on
+the ArcFace five-point template and read by SFace (Apache 2.0) into a unit 128-number vector. Both models
+(~39 MB, pinned in `models::FACES`) download on their own the first time indexing runs with People on.
+`examples/face_pairs` checks the pipeline on LFW: 99.1% pair accuracy at SFace's published 0.363.
+
+Grouping compares each new face with the *mean* of every person's faces and joins at cosine ≥ 0.5; faces that
+match no one start groups, which become people at three faces. Linking face to face (single linkage) chained
+different people together: strangers match at 0.5 about four times in a million pairs, and a family library has
+millions. Measured on LFW (people with 4+ photos among 3,000 one-photo strangers): 99.1% of same-person pairs
+end up together, 0.3% of grouped pairs are wrong. Grouping only adds: it never moves a placed face.
+
+The People view shows round faces (a 128 px crop saved per face in the cache) with names; clicking the name
+names them in place, and a name someone else has merges the two after a confirm. Hidden people fold away at the
+end and leave the photo info. A named person opens as `person:"Name"` (refinable like any search); plain names
+in a query are read too ("Maya at the beach", "Sam's birthday"), shown as a removable chip. Someone unnamed
+opens as a set. "Not This Person" (menu or selection bar) takes them out of those photos for good. The photo
+info lists the people in it, left to right. Settings ▸ People turns it off, which forgets every face and name
+after a confirm (and cancels a run in progress so nothing is written after).
+
 ## Crop
 
 Non-destructive like rotate: `marks.crop` holds `x y w h`, fractions of the turned picture, and turning a photo

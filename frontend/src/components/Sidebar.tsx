@@ -51,6 +51,7 @@ const PHASE: Record<IndexStatus['phase'], string> = {
   reading: 'Reading text',
   understanding: 'Learning meaning',
   looking: 'Analyzing images',
+  people: 'Finding people',
 }
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
@@ -115,6 +116,7 @@ export function Sidebar(p: Props) {
               {row({ kind: 'favorites' }, 'heart', 'Favorites')}
               {row({ kind: 'recent' }, 'clock', 'Recently Added')}
               {row({ kind: 'memories' }, 'calendar', 'Memories')}
+              {row({ kind: 'people' }, 'person', 'People')}
               {row({ kind: 'places' }, 'pin', 'Places')}
               {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
             </>

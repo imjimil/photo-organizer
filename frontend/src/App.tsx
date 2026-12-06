@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type MediaType, type Memory, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type MediaType, type Memory, type Person, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -19,6 +19,8 @@ import { Places } from './components/Places'
 import { Memories } from './components/Memories'
 import { memoryDates } from './lib/memories'
 import { placeQuery } from './lib/places'
+import { namedLike, personQuery } from './lib/people'
+import { People } from './components/People'
 import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
@@ -56,6 +58,7 @@ const KEY_COMMANDS: Record<string, MenuId> = {
   '4': 'view-duplicates',
   '5': 'view-places',
   '6': 'view-memories',
+  '7': 'view-people',
   '/': 'shortcuts',
   '[': 'rotate-left',
   ']': 'rotate-right',
@@ -147,8 +150,10 @@ export default function App() {
   /** The Places view's cities, or why they couldn't be read. */
   const [places, setPlaces] = useState<City[] | string | null>(null)
   const [memories, setMemories] = useState<Memory[] | string | null>(null)
+  const [people, setPeople] = useState<Person[] | string | null>(null)
   /** A set of photos shown in place of the view: similar to one photo, or a memory (with its own title). */
-  const [similarTo, setSimilarTo] = useState<{ cards: Card[]; title?: string; subtitle?: string } | null>(null)
+  /** Photos shown in place of the view: alike ones, a memory, or someone unnamed (`person`). */
+  const [similarTo, setSimilarTo] = useState<{ cards: Card[]; title?: string; subtitle?: string; person?: number } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
     progress: null,
@@ -260,6 +265,19 @@ export default function App() {
       setMemories(found)
       return
     }
+    if (v.kind === 'people') {
+      let found: Person[] | string
+      try {
+        found = await api.people()
+      } catch (e) {
+        found = String(e)
+      }
+      if (viewRef.current.kind !== 'people') return
+      setCards([])
+      setMore(false)
+      setPeople(found)
+      return
+    }
     if (v.kind === 'places') {
       let found: City[] | string
       try {
@@ -332,7 +350,7 @@ export default function App() {
     if (!status.running) return
     const t = window.setInterval(() => {
       api.overview().then(setOverview)
-      if (!searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories') load(view, true, 0, sort)
+      if (!searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories' && view.kind !== 'people') load(view, true, 0, sort)
     }, 10_000)
     return () => window.clearInterval(t)
   }, [status.running, searching, viewer, view, sort, load])
@@ -465,6 +483,7 @@ export default function App() {
     if (v.kind === 'duplicates') setDupes(null)
     if (v.kind === 'places') setPlaces(null)
     if (v.kind === 'memories') setMemories(null)
+    if (v.kind === 'people') setPeople(null)
     setQuery('')
     setSelection(new Set())
     setFilter('all')
@@ -627,6 +646,52 @@ export default function App() {
     toast(`Tagged ${ids.length === 1 ? '1 item' : `${ids.length} items`} ${add.map((t) => `“${t}”`).join(', ')}`)
   }
 
+  /** A named person's photos are a search the user can refine; someone unnamed shows as a set. */
+  const openPerson = async (p: { id: number; name: string | null }) => {
+    setViewer(null)
+    if (p.name) return openSmartAlbum({ id: -1, name: p.name, query: personQuery(p.name) })
+    const shown = await api.personPhotos(p.id)
+    setSelection(new Set())
+    setSimilarTo({ cards: shown, title: 'Unnamed person', subtitle: `${count(shown.length)} · Name them in People`, person: p.id })
+  }
+
+  const namePerson = async (p: Person, name: string) => {
+    const list = Array.isArray(people) ? people : []
+    const other = namedLike(list, p.id, name)
+    if (other && !window.confirm(`Someone is already called “${other.name}”. Are they the same person? Their photos will be together under one name.`)) return
+    try {
+      await api.namePerson(p.id, name)
+      setPeople(await api.people())
+    } catch (e) {
+      toast(String(e))
+    }
+  }
+
+  const personMenu = (p: Person, e: React.MouseEvent) =>
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      entries: [
+        { label: 'Show Photos', icon: 'photos', run: () => void openPerson(p) },
+        'separator',
+        {
+          label: p.hidden ? 'Show in People' : 'Hide from People',
+          icon: 'person',
+          run: () => void api.hidePerson(p.id, !p.hidden).then(async () => setPeople(await api.people())),
+        },
+      ],
+    })
+
+  const removeFromPerson = async (ids: number[]) => {
+    const person = openPersonId
+    if (person === null) return
+    await api.removeFromPerson(person, ids)
+    setSelection(new Set())
+    if (similarTo) setSimilarTo({ ...similarTo, cards: similarTo.cards.filter((c) => !ids.includes(c.id)) })
+    else setResult((r) => r && { ...r, cards: r.cards.filter((c) => !ids.includes(c.id)) })
+    toast(ids.length === 1 ? 'Removed from this person' : `Removed from ${ids.length} photos of this person`)
+  }
+
   const openMemory = async (m: Memory) => {
     const shown = await api.cards(m.ids)
     setSelection(new Set())
@@ -736,6 +801,7 @@ export default function App() {
             ]
           : []),
         ...(view.kind === 'album' && !searching ? [{ label: 'Remove from Album', icon: 'minus' as const, run: () => void removeFromAlbum(ids) }] : []),
+        ...(openPersonId !== null ? [{ label: 'Not This Person', icon: 'minus' as const, run: () => void removeFromPerson(ids) }] : []),
         'separator',
         ...(ids.length === 1 ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(c.path).catch((err) => toast(String(err))) }] : []),
       ],
@@ -803,6 +869,9 @@ export default function App() {
       case 'view-memories':
         nav({ kind: 'memories' })
         break
+      case 'view-people':
+        nav({ kind: 'people' })
+        break
       case 'shortcuts':
         setShortcuts(true)
         break
@@ -840,6 +909,7 @@ export default function App() {
       go('Duplicates', 'copy', { kind: 'duplicates' }, 'view-duplicates'),
       go('Places', 'pin', { kind: 'places' }, 'view-places'),
       go('Memories', 'calendar', { kind: 'memories' }, 'view-memories'),
+      go('People', 'person', { kind: 'people' }, 'view-people'),
       ...albums.map((a) => go(`Album: ${a.name}`, 'album', { kind: 'album', id: a.id })),
       ...(sources ?? []).map((s) => go(`Folder: ${s.name}`, 'folder', { kind: 'folder', id: s.id })),
       view('Justified Grid', layout === 'justified', () => chooseLayout('justified')),
@@ -915,13 +985,18 @@ export default function App() {
             ? 'Places'
             : view.kind === 'memories'
             ? 'Memories'
+            : view.kind === 'people'
+            ? 'People'
             : view.kind === 'album'
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   /** The city whose photos are showing (opened from Places). */
   const openCity = searching && Array.isArray(places) ? (places.find((c) => placeQuery(c) === query.trim()) ?? null) : null
+  /** The named person whose photos are showing (opened from People). */
+  const openNamed = searching && Array.isArray(people) ? (people.find((p) => p.name !== null && personQuery(p.name) === query.trim()) ?? null) : null
+  const openPersonId = similarTo ? (similarTo.person ?? null) : (openNamed?.id ?? null)
   const openType = searching ? (media.find(([t]) => MEDIA[t].query === query.trim())?.[0] ?? null) : null
-  const title = similarTo ? (similarTo.title ?? 'Similar') : openType ? MEDIA[openType].label : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : searching ? 'Results' : viewName
+  const title = similarTo ? (similarTo.title ?? 'Similar') : openType ? MEDIA[openType].label : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : openNamed ? (openNamed.name ?? 'Person') : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
     ? (similarTo.subtitle ?? `${count(similarTo.cards.length)} alike in look or meaning`)
@@ -929,7 +1004,7 @@ export default function App() {
     ? result
       ? openCity
         ? `${count(result.cards.length)} · ${openCity.country}`
-        : openSmart || openTagged || openType
+        : openSmart || openTagged || openType || openNamed
         ? count(result.cards.length)
         : `${count(result.cards.length)} for “${query.trim()}”`
       : 'Searching…'
@@ -942,6 +1017,10 @@ export default function App() {
       : view.kind === 'memories'
       ? Array.isArray(memories)
         ? `${memories.length.toLocaleString()} ${memories.length === 1 ? 'memory' : 'memories'}`
+        : ''
+      : view.kind === 'people'
+      ? Array.isArray(people)
+        ? `${people.filter((p) => !p.hidden).length.toLocaleString()} ${people.filter((p) => !p.hidden).length === 1 ? 'person' : 'people'}`
         : ''
       : view.kind === 'places'
       ? Array.isArray(places)
@@ -1064,7 +1143,7 @@ export default function App() {
           onQuery={onQuery}
           onBack={similarTo ? () => setSimilarTo(null) : undefined}
           onViewOptions={
-            searching || similarTo || view.kind === 'duplicates' || view.kind === 'places' || view.kind === 'memories'
+            searching || similarTo || view.kind === 'duplicates' || view.kind === 'places' || view.kind === 'memories' || view.kind === 'people'
               ? undefined
               : (r) => {
                   const pick = (label: string, next: Sort) => ({
@@ -1125,6 +1204,12 @@ export default function App() {
                 <button onClick={() => void removeFromAlbum(sel)}>
                   <Icon name="minus" />
                   Remove
+                </button>
+              )}
+              {openPersonId !== null && (
+                <button onClick={() => void removeFromPerson(sel)}>
+                  <Icon name="minus" />
+                  Not This Person
                 </button>
               )}
               {tagging ? (
@@ -1226,6 +1311,28 @@ export default function App() {
               </div>
             ) : (
               <Memories memories={memories} onOpen={(m) => void openMemory(m)} />
+            )
+          ) : view.kind === 'people' && !searching && !similarTo ? (
+            people === null ? (
+              <div className="nothing">
+                <p>Finding people…</p>
+              </div>
+            ) : typeof people === 'string' ? (
+              <div className="nothing">
+                <h2>Couldn’t gather people</h2>
+                <p>{people}</p>
+              </div>
+            ) : people.length === 0 ? (
+              <div className="nothing">
+                <h2>No people yet</h2>
+                <p>
+                  {status.running
+                    ? 'Faces are grouped into people as your photos are looked at. Someone shows up once they are in three or more photos.'
+                    : 'Someone shows up here once they are in three or more photos. Faces are found and grouped on this Mac or PC (People can be turned off in Settings).'}
+                </p>
+              </div>
+            ) : (
+              <People people={people} onOpen={(p) => void openPerson(p)} onName={(p, n) => void namePerson(p, n)} onMenu={personMenu} />
             )
           ) : view.kind === 'places' && !searching && !similarTo ? (
             places === null ? (
@@ -1362,6 +1469,7 @@ export default function App() {
           knownTags={tags.map(([t]) => t)}
           onTagsChanged={() => void api.allTags().then(setTags)}
           onOpenTag={openTag}
+          onOpenPerson={(who) => void openPerson(who)}
           onCopyText={(ids) => void doCopyText(ids)}
           onCopyImage={(c) => void doCopyImage(c)}
           onMenu={(x, y, entries) => setMenu({ x, y, entries })}

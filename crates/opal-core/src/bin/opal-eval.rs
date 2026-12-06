@@ -46,7 +46,7 @@ fn run() -> opal_core::error::Result<ExitCode> {
     let cancel = CancelToken::new();
     let scan = scan_source(&store, &src, &db.with_extension("thumbs"), &cancel)?;
     eprintln!("scan: {scan:?}");
-    let stats = Tier1 { store: &store, ocr: ocr.as_ref(), text: text.as_ref(), image: image.as_ref(), gate: &|| Gate::Go }.run(&cancel, &|p| {
+    let stats = Tier1 { store: &store, ocr: ocr.as_ref(), text: text.as_ref(), image: image.as_ref(), faces: None, gate: &|| Gate::Go }.run(&cancel, &|p| {
         if p.done == p.total {
             eprintln!("{:?}: {}/{} ({} failed) {:.1} img/s", p.stage, p.done, p.total, p.failed, p.images_per_sec);
         }

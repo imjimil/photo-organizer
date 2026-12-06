@@ -44,6 +44,8 @@ pub fn run() {
             let scope = app.asset_protocol_scope();
             scope.allow_directory(&engine.thumbs, true)?;
             scope.allow_directory(&engine.display, true)?;
+            let _ = std::fs::create_dir_all(&engine.faces);
+            scope.allow_directory(&engine.faces, true)?;
             for s in engine.store.list_sources()? {
                 scope.allow_directory(&s.path, true)?;
             }
@@ -94,6 +96,11 @@ pub fn run() {
             commands::places,
             commands::memories,
             commands::cards,
+            commands::people,
+            commands::person_photos,
+            commands::name_person,
+            commands::hide_person,
+            commands::remove_from_person,
             commands::create_smart_album,
             commands::rename_smart_album,
             commands::delete_smart_album,

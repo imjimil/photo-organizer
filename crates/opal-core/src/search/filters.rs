@@ -39,10 +39,13 @@ pub(crate) fn has_text(ocr: &str) -> bool {
 }
 
 /// Every non-ranking constraint of the plan, applied to one image row, its OCR text and (when the plan needs
-/// them) its facts and tags.
-pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>, tags: &[String]) -> bool {
+/// them) its facts, tags and the names of the people in it.
+pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>, tags: &[String], people: &[String]) -> bool {
     let rel = &row.file.rel_path;
     if !plan.tags.iter().all(|t| tags.iter().any(|have| have.to_lowercase() == t.to_lowercase())) {
+        return false;
+    }
+    if !plan.people.iter().all(|t| people.iter().any(|have| have.to_lowercase() == t.to_lowercase())) {
         return false;
     }
     if plan.min_rating.is_some_and(|n| row.rating < n) || plan.flag.is_some_and(|f| row.flag != f) {

@@ -4,7 +4,7 @@ pub mod custom;
 pub mod download;
 mod manifest;
 
-pub use manifest::{choose_pack, Pack, PACKS, TIER1};
+pub use manifest::{choose_pack, Pack, FACES, PACKS, TIER1};
 
 use std::path::Path;
 

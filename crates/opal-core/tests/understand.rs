@@ -141,3 +141,16 @@ fn media_types_count_what_the_library_holds() {
     }
     assert_eq!(kind_counts(&store).unwrap(), [(Kind::Video, 1), (Kind::Screenshot, 2), (Kind::Raw, 1)]);
 }
+
+#[test]
+fn names_of_people_are_read_as_people_and_the_rest_as_meaning() {
+    let people = ["Maya".to_string(), "Sam Lee".to_string()];
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+    let p = opal_core::search::parse_people("Maya and sam lee's birthday cake", today, &people);
+    assert_eq!(p.people, ["Maya", "Sam Lee"]);
+    assert_eq!(p.meaning_text, "and birthday cake");
+    assert_eq!(p.understood.iter().map(|u| (u.what.as_str(), u.text.as_str())).collect::<Vec<_>>(), [("person", "Maya"), ("person", "sam lee's")]);
+    let p = opal_core::search::parse_people("person:\"Sam Lee\" person:Ola", today, &[]);
+    assert_eq!(p.people, ["Sam Lee", "Ola"]);
+    assert_eq!(p.mode, opal_core::search::SearchMode::FilterOnly);
+}

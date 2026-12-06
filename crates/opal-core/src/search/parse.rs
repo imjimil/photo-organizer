@@ -46,6 +46,8 @@ pub struct SearchPlan {
     /// Every one of these tags (case-insensitive).
     pub tags: Vec<String>,
     pub place: Option<super::understand::PlaceFilter>,
+    /// Every one of these named people (case-insensitive).
+    pub people: Vec<String>,
     pub flag: Option<crate::store::Flag>,
     /// Plain-language filters read from the query, for the app to show (and let the user remove).
     pub understood: Vec<Understood>,
@@ -136,8 +138,29 @@ pub fn parse(raw: &str) -> SearchPlan {
     parse_at(raw, chrono::Local::now().date_naive())
 }
 
+/// [`parse`], also reading the names of `people` ("Maya at the beach").
+pub fn parse_knowing(raw: &str, people: &[String]) -> SearchPlan {
+    parse_people(raw, chrono::Local::now().date_naive(), people)
+}
+
+/// The longest run (up to four words) at the start of `clean` that is one of `people`'s names ("maya's" too).
+fn person_at(clean: &[String], people: &[String]) -> Option<(usize, String)> {
+    (1..=clean.len().min(4)).rev().find_map(|n| {
+        let mut said = clean[..n].join(" ");
+        if let Some(s) = said.strip_suffix("'s").or_else(|| said.strip_suffix("’s")) {
+            said = s.to_string();
+        }
+        people.iter().find(|p| p.to_lowercase() == said).map(|p| (n, p.clone()))
+    })
+}
+
 /// [`parse`] with "today" given, so relative dates ("last week") are testable.
 pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
+    parse_people(raw, today, &[])
+}
+
+/// [`parse_at`] knowing the names of `people`.
+pub fn parse_people(raw: &str, today: NaiveDate, people: &[String]) -> SearchPlan {
     let mut p = SearchPlan { raw: raw.trim().to_string(), ..Default::default() };
     let mut meaning = Vec::new();
     let tokens = tokenize(raw);
@@ -154,6 +177,13 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
         i += 1;
         let lower = word.to_lowercase();
         // `#"Road trip"` and `tag:"Road trip"`: a tag with spaces is the quoted phrase that follows.
+        if lower == "person:" {
+            if let Some(Token::Phrase(name)) = tokens.get(i) {
+                i += 1;
+                push_nonempty(&mut p.people, name);
+                continue;
+            }
+        }
         if lower == "place:" {
             if let Some(Token::Phrase(name)) = tokens.get(i) {
                 i += 1;
@@ -182,6 +212,14 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
         if !lower.contains(':') && !lower.starts_with(['+', '-']) {
             let run: Vec<String> = tokens[i - 1..].iter().map_while(|t| if let Token::Word(w) = t { Some(w.clone()) } else { None }).collect();
             let clean: Vec<String> = run.iter().map(|w| w.trim_matches(|c: char| ",.!?;".contains(c)).to_lowercase()).collect();
+            if let Some((n, name)) = person_at(&clean, people) {
+                p.understood.push(Understood { what: "person".into(), label: name.clone(), text: run[..n].join(" ") });
+                if !p.people.iter().any(|q| q.eq_ignore_ascii_case(&name)) {
+                    p.people.push(name);
+                }
+                i += n - 1;
+                continue;
+            }
             if let Some((n, reading)) = read(&clean, &run, today) {
                 let text = run[..n].join(" ");
                 let (what, label) = match reading {
@@ -254,6 +292,8 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
             };
         } else if lower.starts_with("place:") {
             p.place = crate::geo::find(&after("place:")).map(|q| super::understand::PlaceFilter::of(q).0).or(p.place.take());
+        } else if lower.starts_with("person:") {
+            push_nonempty(&mut p.people, &after("person:"));
         } else if lower.starts_with("tag:") {
             push_nonempty(&mut p.tags, &after("tag:"));
         } else if lower.starts_with("camera:") {

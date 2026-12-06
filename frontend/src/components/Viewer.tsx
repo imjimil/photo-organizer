@@ -37,6 +37,8 @@ interface Props {
   onTagsChanged: () => void
   /** Show every photo with this tag. */
   onOpenTag: (tag: string) => void
+  /** Show someone's photos. */
+  onOpenPerson: (person: { id: number; name: string | null }) => void
   onCopyText: (ids: number[]) => void
   onCopyImage: (card: Card) => void
   onMenu: (x: number, y: number, entries: MenuEntry[]) => void
@@ -607,6 +609,17 @@ export function Viewer(p: Props) {
               Reject
             </button>
           </div>
+
+          {detail && detail.people.length > 0 && (
+            <div className="tags" role="group" aria-label="People">
+              <Icon name="person" />
+              {detail.people.map((who) => (
+                <button key={who.id} className={who.name ? 'person-chip' : 'person-chip unnamed'} title="Show their photos" onClick={() => p.onOpenPerson(who)}>
+                  {who.name ?? 'Unnamed'}
+                </button>
+              ))}
+            </div>
+          )}
 
           {detail && (
             <Tags

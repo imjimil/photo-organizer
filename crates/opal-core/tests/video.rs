@@ -66,7 +66,7 @@ fn videos_are_scanned_and_indexed_without_reading_text() {
     // Text recognition is for still images: it must not be asked (this fake would fail) and must not block.
     let ocr = FakeOcr(HashMap::from([(clip, None)]));
     let (text, image) = (FakeTextEmbedder { dim: 8 }, FakeImageEmbedder { dim: 8 });
-    Tier1 { store: &store, ocr: &ocr, text: &text, image: &image, gate: &|| Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
+    Tier1 { store: &store, ocr: &ocr, text: &text, image: &image, faces: None, gate: &|| Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
     assert!(store.failures().unwrap().is_empty(), "{:?}", store.failures().unwrap());
     for (stage, model) in [(Stage::Ocr, "fake"), (Stage::TextEmbed, "fake-text"), (Stage::ImageEmbed, "fake-image")] {
         assert!(store.pending(stage, model, 10).unwrap().is_empty(), "{stage:?} still pending");

@@ -3,16 +3,18 @@ use std::time::{Duration, Instant};
 use rayon::prelude::*;
 
 use crate::embed::{ImageEmbedder, TextEmbedder};
+use crate::faces::FaceFinder;
 use crate::error::{Error, Result};
 use crate::library::CancelToken;
 use crate::ocr::Ocr;
-use crate::store::{Store, WorkItem};
+use crate::store::{NewFace, Store, WorkItem};
 use crate::types::{Stage, VecKind};
 
 const OCR_CHUNK: usize = 8;
 const EMBED_CHUNK: usize = 32;
 /// Smaller SigLIP batches bound activation memory; 8 measured the same 1.8 img/s as 32 on CPU.
 const IMAGE_CHUNK: usize = 8;
+const FACE_CHUNK: usize = 8;
 /// Texts shorter than this (non-space chars) are not worth a text vector.
 const MIN_TEXT_CHARS: usize = 3;
 /// How often a paused run re-checks its gate (and cancellation).
@@ -41,6 +43,7 @@ pub struct Tier1Stats {
     pub ocr: usize,
     pub text_embedded: usize,
     pub image_embedded: usize,
+    pub faces_read: usize,
     pub failed: usize,
 }
 
@@ -51,8 +54,16 @@ pub struct Tier1<'a> {
     pub ocr: &'a dyn Ocr,
     pub text: &'a dyn TextEmbedder,
     pub image: &'a dyn ImageEmbedder,
+    /// Finds people, last (search comes first); `None` when People is off or its models are missing.
+    pub faces: Option<FacePass<'a>>,
     /// Asked before every batch; the run sleeps while it says `Wait`.
     pub gate: &'a dyn Fn() -> Gate,
+}
+
+/// The face finder and the folder its small face pictures go in (`<face id>.jpg`).
+pub struct FacePass<'a> {
+    pub finder: &'a dyn FaceFinder,
+    pub crops: &'a std::path::Path,
 }
 
 struct Meter<'a> {
@@ -197,8 +208,58 @@ impl Tier1<'_> {
             stats.failed += bad;
             meter.tick(ok, bad);
         }
+        if let Some(pass) = &self.faces {
+            self.find_faces(pass, &pool, &scratch.0, cancel, on_progress, &mut stats)?;
+        }
         tracing::info!(?stats, degraded_ocr = self.ocr.degraded(), "tier 1 finished");
         Ok(stats)
+    }
+
+    /// Finds the faces in each photo, keeps them with a small picture of each, then groups them into people.
+    fn find_faces(&self, pass: &FacePass, pool: &rayon::ThreadPool, scratch: &std::path::Path, cancel: &CancelToken, on_progress: &dyn Fn(Progress), stats: &mut Tier1Stats) -> Result<()> {
+        let id = pass.finder.model_id();
+        let mut meter = self.meter(Stage::Faces, id, on_progress)?;
+        if meter.total == 0 {
+            return Ok(());
+        }
+        let _ = std::fs::create_dir_all(pass.crops);
+        for chunk in self.store.pending(Stage::Faces, id, usize::MAX)?.chunks(FACE_CHUNK) {
+            self.wait(cancel, &meter)?;
+            let (videos, chunk): (Vec<&WorkItem>, Vec<&WorkItem>) = chunk.iter().partition(|w| crate::library::is_video(&w.abs_path));
+            for w in &videos {
+                self.store.mark_done(Stage::Faces, &w.content_hash, id)?;
+            }
+            let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| upright(w, scratch).and_then(|p| pass.finder.find(&p))).collect());
+            let (mut ok, mut bad) = (videos.len(), 0);
+            for (w, r) in chunk.into_iter().zip(results) {
+                match r {
+                    Ok(found) => {
+                        let rows: Vec<NewFace> = found.iter().map(|f| NewFace { rect: f.rect, score: f.score, vector: &f.vector }).collect();
+                        let (ids, old) = self.store.put_faces(&w.content_hash, &rows)?;
+                        for o in old {
+                            let _ = std::fs::remove_file(pass.crops.join(format!("{o}.jpg")));
+                        }
+                        for (face, f) in ids.iter().zip(&found) {
+                            if let Err(e) = f.crop.save_with_format(pass.crops.join(format!("{face}.jpg")), image::ImageFormat::Jpeg) {
+                                tracing::warn!("saving a face picture failed: {e}");
+                            }
+                        }
+                        self.store.mark_done(Stage::Faces, &w.content_hash, id)?;
+                        stats.faces_read += 1;
+                        ok += 1;
+                    }
+                    Err(_) if !w.abs_path.exists() => {}
+                    Err(e) => {
+                        tracing::warn!(path = %w.abs_path.display(), "finding faces failed: {e}");
+                        self.store.mark_failed(Stage::Faces, &w.content_hash, &e.to_string())?;
+                        stats.failed += 1;
+                        bad += 1;
+                    }
+                }
+            }
+            meter.tick(ok, bad);
+        }
+        self.store.regroup_faces()
     }
 
     /// Blocks while the gate says `Wait`, reporting the reason; honours cancellation.

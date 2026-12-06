@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use opal_core::library::dupes::{duplicate_groups, files_to_trash, trash_plan, NEAR_DUP};
 use opal_core::library::thumbnail_path;
-use opal_core::search::{filter_only, parse, similar as similar_to, SearchEngine, SearchMode};
+use opal_core::search::{filter_only, similar as similar_to, SearchEngine, SearchMode};
 use opal_core::store::{ImageRow, LibraryStats, Sort, View};
 use opal_core::types::{ContentHash, ImageId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -407,7 +407,7 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
     let e = engine.inner().clone();
     blocking(move || {
         let start = std::time::Instant::now();
-        let plan = parse(&query);
+        let plan = opal_core::search::parse_knowing(&query, &e.store.person_names().map_err(s)?);
         // Filters alone ("videos from 2019") need no models, so they work before the download too.
         let hits = if plan.mode == SearchMode::FilterOnly {
             filter_only(&e.store, &plan, limit * 2).map_err(s)?
@@ -467,6 +467,8 @@ pub struct Detail {
     copies: Vec<String>,
     albums: Vec<i64>,
     tags: Vec<String>,
+    /// The people in it, left to right (unnamed ones too), each once.
+    people: Vec<PersonRef>,
     /// Camera, exposure and place, when the file carries them.
     facts: Option<opal_core::library::meta::Facts>,
 }
@@ -483,8 +485,15 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
         let albums = e.store.albums_for(&row.file.content_hash).map_err(s)?;
         let facts = e.store.facts(&row.file.content_hash).map_err(s)?;
         let tags = e.store.tags_for(&row.file.content_hash).map_err(s)?;
+        let mut people: Vec<PersonRef> = Vec::new();
+        for f in e.store.faces_in(&row.file.content_hash).map_err(s)?.into_iter().filter(|f| !f.hidden) {
+            if let Some(id) = f.person.filter(|p| !people.iter().any(|q| q.id == *p)) {
+                people.push(PersonRef { id, name: f.name });
+            }
+        }
         Ok(Detail {
             tags,
+            people,
             facts,
             copies: copies.into_iter().filter(|c| c.id != row.id).map(|c| c.abs_path.to_string_lossy().into_owned()).collect(),
             card: card(&e, row),
@@ -712,7 +721,10 @@ pub async fn memories(engine: Eng<'_>) -> Res<Vec<MemoryDto>> {
 /// The cards for these images, in this order (any no longer in the library are left out).
 #[tauri::command]
 pub async fn cards(engine: Eng<'_>, ids: Vec<i64>) -> Res<Vec<Card>> {
-    let e = engine.inner().clone();
+    cards_of(engine.inner().clone(), ids).await
+}
+
+async fn cards_of(e: Arc<Engine>, ids: Vec<i64>) -> Res<Vec<Card>> {
     blocking(move || {
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
@@ -723,6 +735,67 @@ pub async fn cards(engine: Eng<'_>, ids: Vec<i64>) -> Res<Vec<Card>> {
         Ok(out)
     })
     .await
+}
+
+#[derive(Serialize)]
+pub struct PersonRef {
+    id: i64,
+    name: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonDto {
+    id: i64,
+    name: Option<String>,
+    hidden: bool,
+    photos: usize,
+    /// A small square picture of their clearest face.
+    face: String,
+}
+
+/// Everyone found in the library (hidden people too, marked), named first.
+#[tauri::command]
+pub async fn people(engine: Eng<'_>) -> Res<Vec<PersonDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        Ok(e.store
+            .people()
+            .map_err(s)?
+            .into_iter()
+            .map(|p| PersonDto { id: p.id, name: p.name, hidden: p.hidden, photos: p.photos, face: e.faces.join(format!("{}.jpg", p.cover)).to_string_lossy().into_owned() })
+            .collect())
+    })
+    .await
+}
+
+/// The photos someone is in, newest first.
+#[tauri::command]
+pub async fn person_photos(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
+    let ids = engine.store.person_images(id).map_err(s)?.into_iter().map(|i| i.0).collect();
+    cards_of(engine.inner().clone(), ids).await
+}
+
+/// Names someone (empty: forgets the name). A name someone else has merges the two; returns who has the name.
+#[tauri::command]
+pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<i64> {
+    // Quotes would end a `person:"…"` search; one space between words, as typed names vary.
+    let name = name.replace(['"', '“', '”'], "").split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count() > 80 {
+        return Err("Names can be up to 80 characters".into());
+    }
+    engine.store.name_person(id, Some(&name)).map_err(s)
+}
+
+#[tauri::command]
+pub fn hide_person(engine: Eng<'_>, id: i64, hidden: bool) -> Res<()> {
+    engine.store.hide_person(id, hidden).map_err(s)
+}
+
+/// "Not this person": takes them out of these photos for good.
+#[tauri::command]
+pub fn remove_from_person(engine: Eng<'_>, person: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.remove_from_person(person, &hashes(&engine, &ids)?).map_err(s)
 }
 
 #[derive(Serialize)]
@@ -821,6 +894,7 @@ pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
                     opal_core::types::Stage::Ocr => "reading",
                     opal_core::types::Stage::TextEmbed => "understanding",
                     opal_core::types::Stage::ImageEmbed => "looking",
+                    opal_core::types::Stage::Faces => "people",
                 },
                 reason: f.reason,
             });
@@ -886,6 +960,7 @@ pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
 #[serde(rename_all = "camelCase")]
 pub struct SettingsDto {
     index_on_battery: bool,
+    people: bool,
     use_gpu: bool,
     /// "gentle" | "balanced" | "full"
     index_speed: &'static str,
@@ -896,6 +971,7 @@ pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
     let get = |k: &str| engine.store.setting(k).map_err(s);
     Ok(SettingsDto {
         index_on_battery: get(crate::engine::SETTING_INDEX_ON_BATTERY)?.as_deref() == Some("1"),
+        people: engine.people_enabled(),
         use_gpu: get(crate::engine::SETTING_USE_GPU)?.as_deref() == Some("1"),
         index_speed: opal_core::runtime::speed().as_str(),
     })
@@ -903,7 +979,7 @@ pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
 
 /// `value` is "true"/"false" for switches, or the option's name.
 #[tauri::command]
-pub fn set_setting(engine: Eng<'_>, key: String, value: String) -> Res<()> {
+pub fn set_setting(app: AppHandle, engine: Eng<'_>, key: String, value: String) -> Res<()> {
     let flag = || match value.as_str() {
         "true" => Ok("1"),
         "false" => Ok("0"),
@@ -911,6 +987,16 @@ pub fn set_setting(engine: Eng<'_>, key: String, value: String) -> Res<()> {
     };
     match key.as_str() {
         "indexOnBattery" => engine.store.set_setting(crate::engine::SETTING_INDEX_ON_BATTERY, flag()?).map_err(s),
+        "people" => {
+            let on = flag()?;
+            engine.store.set_setting(crate::engine::SETTING_PEOPLE, on).map_err(s)?;
+            if on == "1" {
+                engine.inner().clone().nudge(app);
+                Ok(())
+            } else {
+                engine.forget_people()
+            }
+        }
         "useGpu" => {
             engine.store.set_setting(crate::engine::SETTING_USE_GPU, flag()?).map_err(s)?;
             engine.apply_compute_settings();

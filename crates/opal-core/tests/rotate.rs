@@ -35,7 +35,7 @@ fn a_turned_photo_is_read_upright_again_and_its_file_is_untouched() {
     let src = store.list_sources().unwrap().remove(0);
     scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
     let (seen, text, image) = (Seen::default(), FakeTextEmbedder { dim: 8 }, FakeImageEmbedder { dim: 8 });
-    let index = || Tier1 { store: &store, ocr: &seen, text: &text, image: &image, gate: &|| Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
+    let index = || Tier1 { store: &store, ocr: &seen, text: &text, image: &image, faces: None, gate: &|| Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
     index();
     let h = store.recent_images(1).unwrap()[0].file.content_hash.clone();
 
@@ -62,7 +62,7 @@ fn a_crop_is_read_as_cut_and_turns_with_the_photo() {
     let src = store.list_sources().unwrap().remove(0);
     scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
     let (seen, text, image) = (Seen::default(), FakeTextEmbedder { dim: 8 }, FakeImageEmbedder { dim: 8 });
-    let index = || Tier1 { store: &store, ocr: &seen, text: &text, image: &image, gate: &|| Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
+    let index = || Tier1 { store: &store, ocr: &seen, text: &text, image: &image, faces: None, gate: &|| Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
     index();
     let h = store.recent_images(1).unwrap()[0].file.content_hash.clone();
 

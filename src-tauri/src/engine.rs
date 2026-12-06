@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use opal_core::embed::{ImageEmbedder, ImageTextEmbedder, TextEmbedder};
 use opal_core::error::Result as CoreResult;
-use opal_core::jobs::{Gate, Tier1};
+use opal_core::faces::{FaceFinder, FaceNets};
+use opal_core::jobs::{FacePass, Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken, Watcher};
 use opal_core::models::download::{download, missing, HttpFetch};
 use opal_core::models::custom::{check_custom, load_custom};
-use opal_core::models::{choose_pack, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig, Pack, PACKS};
+use opal_core::models::{choose_pack, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig, Pack, FACES, PACKS};
 use opal_core::ocr::native_ocr;
 use opal_core::store::Store;
 use opal_core::types::Stage;
@@ -32,6 +33,8 @@ pub const SETTING_INDEX_SPEED: &str = "index_speed";
 pub const SETTING_MODEL_PACK: &str = "model_pack";
 /// Folder of the user's own models (see `opal_core::models::custom`); empty or unset: a built-in pack.
 pub const SETTING_CUSTOM_MODELS: &str = "custom_models";
+/// "0": People is off (no faces are looked for or kept). Unset or "1": on.
+pub const SETTING_PEOPLE: &str = "people";
 
 /// The models in use: a built-in pack, or the user's own (`pack` None) loaded from `dir`.
 #[derive(Clone)]
@@ -116,6 +119,8 @@ pub struct Engine {
     /// JPEG copies for viewing formats the web view cannot show (RAW; HEIC and TIFF on Windows).
     // shortcut: grows with every such image viewed (~1-3 MB each), never pruned; add an LRU cap if libraries of RAW make it matter.
     pub display: PathBuf,
+    /// Small pictures of faces, `<face id>.jpg`.
+    pub faces: PathBuf,
     /// Where built-in packs live.
     builtin_dir: PathBuf,
     /// Swapped by [`Engine::set_pack`] and [`Engine::use_custom`].
@@ -138,6 +143,7 @@ fn phase(stage: Stage) -> &'static str {
         Stage::Ocr => "reading",
         Stage::TextEmbed => "understanding",
         Stage::ImageEmbed => "looking",
+        Stage::Faces => "people",
     }
 }
 
@@ -161,6 +167,7 @@ impl Engine {
             store: Arc::new(store),
             thumbs: cache_dir.join("thumbs-v3"),
             display: cache_dir.join("display-v1"),
+            faces: cache_dir.join("faces"),
             builtin_dir: models_dir,
             active: Mutex::new(active),
             text: Mutex::new(None),
@@ -336,6 +343,42 @@ impl Engine {
     }
 
     /// The text embedder (~1.2 GB), shared by search and indexing.
+    pub fn people_enabled(&self) -> bool {
+        self.store.setting(SETTING_PEOPLE).ok().flatten().as_deref() != Some("0")
+    }
+
+    /// The face models when People is on, downloading them first if needed (they are small). `None` when off,
+    /// offline or broken: indexing goes on without faces and tries again next run.
+    fn face_nets(&self, cancel: &CancelToken) -> Option<FaceNets> {
+        if !self.people_enabled() {
+            return None;
+        }
+        if let Err(e) = download(&self.builtin_dir, FACES, &HttpFetch::default(), cancel, &|_| {}) {
+            tracing::warn!("face models are not available yet: {e}");
+            return None;
+        }
+        let [det, rec] = [&FACES[0], &FACES[1]].map(|f| f.dest(&self.builtin_dir));
+        FaceNets::load(&det, &rec).inspect_err(|e| tracing::warn!("face models did not load: {e}")).ok()
+    }
+
+    /// Turns People off: forgets every face and person and their pictures. A run finding faces right now
+    /// stops and starts again without them, and clears what it wrote on its way out.
+    pub fn forget_people(&self) -> Result<(), String> {
+        if let Some(job) = self.job.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            self.rerun.store(true, Ordering::SeqCst);
+            job.cancel();
+        }
+        self.clear_people()
+    }
+
+    fn clear_people(&self) -> Result<(), String> {
+        self.store.clear_faces().map_err(|e| e.to_string())?;
+        if let Ok(files) = std::fs::read_dir(&self.faces) {
+            files.flatten().for_each(|f| drop(std::fs::remove_file(f.path())));
+        }
+        Ok(())
+    }
+
     fn text_model(&self) -> Result<Arc<dyn TextEmbedder>, String> {
         let mut slot = self.text.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(t) = slot.as_ref() {
@@ -499,6 +542,9 @@ impl Engine {
             opal_core::error::Error::Cancelled => "cancelled".to_string(),
             e => e.to_string(),
         };
+        if !self.people_enabled() {
+            self.clear_people()?;
+        }
         let sources = self.store.list_sources().map_err(err)?;
         for (i, s) in sources.iter().filter(|s| s.enabled).enumerate() {
             set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), ..Default::default() });
@@ -517,14 +563,20 @@ impl Engine {
             self.store.has_pending(&[(Stage::Ocr, ocr.engine_id())]).map_err(err)?
         };
         let stages = [(Stage::TextEmbed, text_id.as_str()), (Stage::ImageEmbed, image_id.as_str())];
-        if !ocr_work && !self.store.has_pending(&stages).map_err(err)? {
+        let faces = self.face_nets(cancel);
+        let face_work = match &faces {
+            Some(f) => self.store.has_pending(&[(Stage::Faces, f.model_id())]).map_err(err)?,
+            None => false,
+        };
+        if !ocr_work && !face_work && !self.store.has_pending(&stages).map_err(err)? {
             return Ok(()); // nothing new: don't load ~1.2 GB of models just to find that out
         }
         let text = self.text_model()?;
         let dir = self.models_dir();
         let vision = LazyVision { cfg: &cfg, dir: &dir, id: image_id.clone(), slot: Mutex::new(None) };
         let gate = || self.gate();
-        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, gate: &gate };
+        let faces = faces.as_ref().map(|f| FacePass { finder: f, crops: &self.faces });
+        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, faces, gate: &gate };
         tier1
             .run(cancel, &|p| {
                 set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) })

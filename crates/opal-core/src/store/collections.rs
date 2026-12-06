@@ -51,7 +51,7 @@ impl Store {
                 }
                 tx.execute("UPDATE marks SET crop = ? WHERE content_hash = ?", params![super::Edit::crop_column(Some(c)), h.0])?;
             }
-            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed')", [&h.0])?;
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed', 'faces')", [&h.0])?;
             out.push(turns as u8);
         }
         tx.commit()?;
@@ -69,7 +69,7 @@ impl Store {
                  ON CONFLICT (content_hash) DO UPDATE SET crop = ?2, updated_at = ?3",
                 params![h.0, super::Edit::crop_column(crop), now()],
             )?;
-            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed')", [&h.0])?;
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed', 'faces')", [&h.0])?;
         }
         tx.commit()?;
         Ok(())

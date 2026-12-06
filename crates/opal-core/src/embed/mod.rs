@@ -1,7 +1,7 @@
 //! Embedding models behind traits; ONNX Runtime implementations and deterministic fakes.
 
 mod fake;
-mod onnx;
+pub(crate) mod onnx;
 mod siglip;
 mod text_onnx;
 
