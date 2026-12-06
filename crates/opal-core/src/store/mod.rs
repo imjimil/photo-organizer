@@ -21,7 +21,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -96,6 +96,8 @@ pub struct ImageRow {
     pub flag: Flag,
     /// For the still of a Live Photo, its motion: the .MOV of the same name in the same folder.
     pub live: Option<PathBuf>,
+    /// Quarter turns clockwise the user gave it (0–3), applied to Opal's copies, never to the file.
+    pub turns: u8,
 }
 
 /// A pick or reject mark, as in Lightroom and Capture One (P / X / U).
@@ -173,6 +175,8 @@ pub struct SmartAlbum {
 pub struct WorkItem {
     pub content_hash: ContentHash,
     pub abs_path: PathBuf,
+    /// Quarter turns clockwise to apply before reading the pixels.
+    pub turns: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -447,7 +451,8 @@ impl Store {
                     COALESCE(k.rating, 0), COALESCE(k.flag, 0),
                     CASE WHEN i.rel_path LIKE '%.heic' OR i.rel_path LIKE '%.heif' OR i.rel_path LIKE '%.jpg' OR i.rel_path LIKE '%.jpeg'
                       THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
-                            AND v.deleted_at IS NULL AND v.rel_path LIKE '%.mov' LIMIT 1) END
+                            AND v.deleted_at IS NULL AND v.rel_path LIKE '%.mov' LIMIT 1) END,
+                    COALESCE(k.turns, 0)
              FROM images i JOIN sources s ON s.id = i.source_id
              LEFT JOIN marks k ON k.content_hash = i.content_hash
              LEFT JOIN media m ON m.content_hash = i.content_hash
@@ -472,6 +477,7 @@ impl Store {
                 rating: r.get::<_, i64>(14)?.clamp(0, 5) as u8,
                 flag: Flag::from_i64(r.get(15)?),
                 live: r.get::<_, Option<String>>(16)?.map(|v| root.join(v)),
+                turns: r.get::<_, i64>(17)?.rem_euclid(4) as u8,
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
                     rel_path: rel,
@@ -642,7 +648,9 @@ impl Store {
         // `MIN(i.id)` is the only aggregate, so SQLite takes `s.path` and `i.rel_path` from that one row; a second
         // aggregate (e.g. `MIN(i.rel_path)`) could pair one copy's folder with another copy's file name.
         let sql = format!(
-            "SELECT i.content_hash, s.path, i.rel_path, MIN(i.id) AS first FROM images i JOIN sources s ON s.id = i.source_id
+            "SELECT i.content_hash, s.path, i.rel_path, MIN(i.id) AS first,
+                    COALESCE((SELECT k.turns FROM marks k WHERE k.content_hash = i.content_hash), 0)
+             FROM images i JOIN sources s ON s.id = i.source_id
              WHERE {VISIBLE} AND NOT EXISTS (
                SELECT 1 FROM stage_status t WHERE t.content_hash = i.content_hash AND t.stage = ?1
                  AND (t.status = 'failed' OR t.model_id = ?2)) {needs_ocr}
@@ -654,6 +662,7 @@ impl Store {
             Ok(WorkItem {
                 content_hash: ContentHash(r.get(0)?),
                 abs_path: PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?),
+                turns: r.get::<_, i64>(4)?.rem_euclid(4) as u8,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

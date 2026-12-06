@@ -79,6 +79,7 @@ fn textless_near_dupes_need_tighter_match() {
 fn row(id: i64, path: &std::path::Path) -> opal_core::store::ImageRow {
     opal_core::store::ImageRow {
         live: None,
+        turns: 0,
         id: opal_core::types::ImageId(id),
         file: ImageFile { source_id: SourceId("s".into()), rel_path: format!("{id}"), content_hash: ContentHash::from_bytes(b"x"), size: 1, mtime: 1, width: None, height: None },
         abs_path: path.to_path_buf(),

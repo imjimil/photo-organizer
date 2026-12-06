@@ -7,6 +7,8 @@ export type MenuId =
   | 'zoom-in'
   | 'zoom-out'
   | 'info'
+  | 'rotate-left'
+  | 'rotate-right'
   | 'view-all'
   | 'view-favorites'
   | 'view-recent'
@@ -55,6 +57,8 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Viewer', keys: '1 – 5', label: 'Rate (the same number again clears)' },
   { context: 'Viewer', keys: 'P X U', label: 'Pick, reject, or clear the flag' },
   { context: 'Viewer', keys: 'Mod+I', label: 'Show Details', menu: 'info' },
+  { context: 'Library', keys: 'Mod+[', label: 'Rotate Left', menu: 'rotate-left' },
+  { context: 'Library', keys: 'Mod+]', label: 'Rotate Right', menu: 'rotate-right' },
   { context: 'Viewer', keys: '+ −', label: 'Zoom in or out (or pinch, or double-click)' },
   { context: 'Viewer', keys: '0', label: 'Fit to window' },
   { context: 'Viewer', keys: 'Esc', label: 'Zoom out, or close' },

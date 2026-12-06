@@ -29,6 +29,27 @@ impl Store {
         self.set_mark(hashes, "flag", flag.to_i64())
     }
 
+    /// Turns each photo by `quarters` (clockwise; negative is counter-clockwise) and queues what reads its
+    /// pixels (text, its meaning, its look) to run again on the turned picture. Returns the new turns.
+    pub fn turn(&self, hashes: &[ContentHash], quarters: i8) -> Result<Vec<u8>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut out = Vec::with_capacity(hashes.len());
+        for h in hashes {
+            let turns: i64 = tx.query_row(
+                "INSERT INTO marks (content_hash, turns, updated_at) VALUES (?1, (4 + ?2 % 4) % 4, ?3)
+                 ON CONFLICT (content_hash) DO UPDATE SET turns = (turns + 4 + ?2 % 4) % 4, updated_at = ?3
+                 RETURNING turns",
+                params![h.0, i64::from(quarters), now()],
+                |r| r.get(0),
+            )?;
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed')", [&h.0])?;
+            out.push(turns as u8);
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
     fn set_mark(&self, hashes: &[ContentHash], column: &str, value: i64) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;

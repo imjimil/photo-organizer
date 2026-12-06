@@ -84,11 +84,32 @@ impl Meter<'_> {
     }
 }
 
+/// Longest edge of the turned copy text recognition and image analysis read.
+const UPRIGHT_EDGE: u32 = 4096;
+
+/// A folder for this run's turned copies, removed when the run ends however it ends.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The file to read for `w`: the file itself, or a turned copy in `dir` when the user turned the photo.
+fn upright(w: &WorkItem, dir: &std::path::Path) -> Result<std::path::PathBuf> {
+    if w.turns == 0 {
+        return Ok(w.abs_path.clone());
+    }
+    crate::library::ensure_turned(dir, &w.content_hash, &w.abs_path, w.turns, UPRIGHT_EDGE, false)
+}
+
 impl Tier1<'_> {
     pub fn run(&self, cancel: &CancelToken, on_progress: &dyn Fn(Progress)) -> Result<Tier1Stats> {
         self.store.ensure_vec_table(VecKind::Image, self.image.model_id(), self.image.dim())?;
         self.store.ensure_vec_table(VecKind::TextQuote, self.text.model_id(), self.text.dim())?;
         let mut stats = Tier1Stats::default();
+        let scratch = Scratch(std::env::temp_dir().join(format!("opal-upright-{}", std::process::id())));
         let pool = rayon::ThreadPoolBuilder::new().num_threads(crate::runtime::ocr_threads()).build().map_err(|e| Error::Ocr(e.to_string()))?;
 
         let mut meter = self.meter(Stage::Ocr, self.ocr.engine_id(), on_progress)?;
@@ -116,7 +137,7 @@ impl Tier1<'_> {
                 self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
             }
             let skipped = size - chunk.len();
-            let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| self.ocr.recognize(&w.abs_path)).collect());
+            let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| upright(w, &scratch.0).and_then(|p| self.ocr.recognize(&p))).collect());
             let (mut ok, mut bad) = (0, 0);
             for (w, r) in chunk.into_iter().zip(results) {
                 match r {
@@ -152,7 +173,10 @@ impl Tier1<'_> {
         let mut meter = self.meter(Stage::ImageEmbed, self.image.model_id(), on_progress)?;
         for chunk in self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?.chunks(IMAGE_CHUNK) {
             self.wait(cancel, &meter)?;
-            let paths: Vec<_> = chunk.iter().map(|w| w.abs_path.as_path()).collect();
+            // A turned copy that cannot be made means pixels that cannot be decoded: the original then fails
+            // the same way and is reported as usual.
+            let files: Vec<_> = chunk.iter().map(|w| upright(w, &scratch.0).unwrap_or_else(|_| w.abs_path.clone())).collect();
+            let paths: Vec<_> = files.iter().map(|p| p.as_path()).collect();
             let (mut ok, mut bad) = (0, 0);
             for (w, r) in chunk.iter().zip(self.image.embed_images(&paths)) {
                 match r {

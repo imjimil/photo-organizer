@@ -87,6 +87,7 @@ pub fn run() {
             commands::add_tags,
             commands::remove_tag,
             commands::all_tags,
+            commands::rotate,
             commands::media_types,
             commands::places,
             commands::memories,

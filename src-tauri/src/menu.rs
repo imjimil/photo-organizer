@@ -75,6 +75,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &item(app, "zoom-out", "Smaller Thumbnails", Some("CmdOrCtrl+-"))?,
             &item(app, "info", "Show Details", Some("CmdOrCtrl+I"))?,
             &sep()?,
+            &item(app, "rotate-left", "Rotate Left", Some("CmdOrCtrl+["))?,
+            &item(app, "rotate-right", "Rotate Right", Some("CmdOrCtrl+]"))?,
+            &sep()?,
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],
     )?;

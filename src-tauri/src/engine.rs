@@ -427,9 +427,7 @@ impl Engine {
         let me = Arc::downgrade(self);
         let on_change = Box::new(move || {
             if let Some(e) = me.upgrade() {
-                if !e.paused.load(Ordering::SeqCst) {
-                    e.start_index(app.clone());
-                }
+                e.nudge(app.clone());
             }
         });
         let mut slot = self.watcher.lock().unwrap_or_else(|p| p.into_inner());
@@ -437,6 +435,13 @@ impl Engine {
         match Watcher::start(roots.clone(), WATCH_DEBOUNCE, on_change) {
             Ok(w) => *slot = Some((w, roots)),
             Err(e) => tracing::warn!("folder watching unavailable: {e}"),
+        }
+    }
+
+    /// Starts (or queues) an index run for new work, unless the user paused indexing.
+    pub fn nudge(self: &Arc<Self>, app: AppHandle) {
+        if !self.paused.load(Ordering::SeqCst) {
+            self.start_index(app);
         }
     }
 

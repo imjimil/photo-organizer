@@ -26,6 +26,8 @@ interface Props {
   onFavorite: (card: Card) => void
   /** Stars or a pick/reject flag for this photo. */
   onMark: (card: Card, mark: Mark) => void
+  /** Turn the photo a quarter (positive is clockwise). */
+  onRotate: (card: Card, quarters: number) => void
   /** Every tag in the library, for suggestions. */
   knownTags: string[]
   /** A tag was added or removed (the library's tag list may have changed). */
@@ -249,7 +251,7 @@ export function Viewer(p: Props) {
     return actual >= 1.6 ? Math.min(actual, MAX_ZOOM) : 2.5
   }
 
-  const { onIndex, onInfo, onFavorite, onMark, onCopyText, infoOpen, cards, index } = p
+  const { onIndex, onInfo, onFavorite, onMark, onRotate, onCopyText, infoOpen, cards, index } = p
   const closeRef = useRef(close)
   useEffect(() => {
     closeRef.current = close
@@ -266,6 +268,7 @@ export function Viewer(p: Props) {
       else if (e.key === 'ArrowRight' && index < cards.length - 1) onIndex(index + 1)
       else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
       else if (e.key === 'i' && cmd) onInfo(!infoOpen)
+      else if ((e.key === '[' || e.key === ']') && cmd) onRotate(cards[index], e.key === '[' ? -1 : 1)
       else if (e.key === 'c' && cmd && !window.getSelection()?.toString()) onCopyText([cards[index].id])
       else if ((e.key === '.' || e.key === 'f') && !cmd) onFavorite(cards[index])
       else if (!cmd && !e.altKey && markFor(e.key, cards[index].rating ?? 0)) onMark(cards[index], markFor(e.key, cards[index].rating ?? 0)!)
@@ -370,6 +373,12 @@ export function Viewer(p: Props) {
       { label: 'Copy Image', icon: 'image', run: () => p.onCopyImage(card) },
       { label: 'Show Similar', icon: 'photos', run: () => p.onShowSimilar(card) },
       { label: 'Add to Album', icon: 'album', submenu: p.albumEntries([card.id]) },
+      ...(card.video || card.unreadable
+        ? []
+        : [
+            { label: 'Rotate Left', icon: 'turnLeft' as const, run: () => p.onRotate(card, -1) },
+            { label: 'Rotate Right', icon: 'turnRight' as const, run: () => p.onRotate(card, 1) },
+          ]),
       'separator',
       { label: revealLabel, icon: 'reveal', run: () => api.reveal(card.path).catch((err) => p.toast(String(err))) },
     ])

@@ -19,7 +19,7 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
     "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl", "x3f", // RAW
     "mp4", "m4v", "mov", "3gp", // video (see `VIDEO_EXTENSIONS`): a poster frame stands in for the pixels
 ];
-const THUMB_EDGE: u32 = 512;
+pub const THUMB_EDGE: u32 = 512;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {

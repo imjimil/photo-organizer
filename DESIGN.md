@@ -85,6 +85,15 @@ reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`. Ratings already
 a reject; only while Opal has no mark for that content, so changes made in Opal win. Opal does not write
 files back (yet).
 
+## Rotate
+
+Non-destructive: quarter turns per content (`marks.turns`), never written to the file. ⌘[ and ⌘] (Ctrl on
+Windows), the right-click menu or the viewer's ⋯ menu turn the photo or the selection; videos are left as they
+are. Opal's copies follow: the grid thumbnail and the viewer's display copy are made turned, each under its own
+name per turn (`<hash>-t1.jpg`) so the web view never shows a cached unturned one, and a turned card swaps its
+width and height. Text, its meaning and the look are queued again and read from a turned copy (a scratch folder
+removed when the run ends), so search and the selectable-text overlay match what is shown.
+
 ## Live Photos
 
 A still (HEIC, HEIF, JPEG) and a .MOV with the same name in the same folder are one item, as iPhone exports

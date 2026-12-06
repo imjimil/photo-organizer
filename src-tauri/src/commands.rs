@@ -61,20 +61,30 @@ pub struct Card {
 fn card(e: &Engine, r: ImageRow) -> Card {
     let (folder, name) = r.file.rel_path.rsplit_once('/').map(|(f, n)| (f.to_string(), n.to_string())).unwrap_or_default();
     let name = if name.is_empty() { r.file.rel_path.clone() } else { name };
+    let video = opal_core::library::is_video(&r.abs_path);
+    let thumb = match r.turns {
+        0 => thumbnail_path(&e.thumbs, &r.file.content_hash),
+        // Made on first need; until it can be, the unturned thumbnail stands in.
+        t => opal_core::library::ensure_turned(&e.thumbs, &r.file.content_hash, &r.abs_path, t, opal_core::library::THUMB_EDGE, true)
+            .unwrap_or_else(|_| thumbnail_path(&e.thumbs, &r.file.content_hash)),
+    };
+    let side = r.turns % 2 == 1;
+    let (width, height) = (r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4), r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5));
+    let (full_width, full_height) = (r.file.width.unwrap_or(4), r.file.height.unwrap_or(5));
     Card {
         id: r.id.0,
-        thumb: thumbnail_path(&e.thumbs, &r.file.content_hash).to_string_lossy().into_owned(),
+        thumb: thumb.to_string_lossy().into_owned(),
         path: r.abs_path.to_string_lossy().into_owned(),
         name,
         folder,
-        width: r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4),
-        height: r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5),
-        full_width: r.file.width.unwrap_or(4),
-        full_height: r.file.height.unwrap_or(5),
+        width: if side { height } else { width },
+        height: if side { width } else { height },
+        full_width: if side { full_height } else { full_width },
+        full_height: if side { full_width } else { full_height },
         mtime: r.file.mtime,
         taken: r.taken_at,
-        web_safe: opal_core::library::decode::web_safe(&r.abs_path),
-        video: opal_core::library::is_video(&r.abs_path),
+        web_safe: r.turns == 0 && opal_core::library::decode::web_safe(&r.abs_path), // turned: view Opal's copy
+        video,
         duration: r.duration_ms,
         unreadable: r.file.width.is_none(),
         favorite: r.favorite,
@@ -156,6 +166,31 @@ pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
 #[tauri::command]
 pub fn set_rating(engine: Eng<'_>, ids: Vec<i64>, stars: u8) -> Res<()> {
     engine.store.set_rating(&hashes(&engine, &ids)?, stars).map_err(s)
+}
+
+/// Turns photos a quarter at a time (`quarters` > 0 clockwise) and returns their new cards. Videos are left as
+/// they are. Text and look are read again from the turned picture in the background.
+#[tauri::command]
+pub async fn rotate(app: AppHandle, engine: Eng<'_>, ids: Vec<i64>, quarters: i8) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    let cards = blocking({
+        let e = e.clone();
+        move || {
+            let rows: Vec<ImageRow> = ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).collect::<Result<_, _>>().map_err(s)?;
+            let rows: Vec<ImageRow> = rows.into_iter().filter(|r| !opal_core::library::is_video(&r.abs_path)).collect();
+            e.store.turn(&rows.iter().map(|r| r.file.content_hash.clone()).collect::<Vec<_>>(), quarters).map_err(s)?;
+            let mut out = Vec::with_capacity(rows.len());
+            for r in rows {
+                if let Some(r) = e.store.image(r.id).map_err(s)? {
+                    out.push(card(&e, r));
+                }
+            }
+            Ok::<_, String>(out)
+        }
+    })
+    .await?;
+    e.nudge(app);
+    Ok(cards)
 }
 
 #[tauri::command]
@@ -399,6 +434,10 @@ pub async fn display_image(engine: Eng<'_>, id: i64) -> Res<String> {
     let e = engine.inner().clone();
     blocking(move || {
         let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        if row.turns > 0 {
+            let out = opal_core::library::ensure_turned(&e.display, &row.file.content_hash, &row.abs_path, row.turns, DISPLAY_EDGE, false).map_err(s)?;
+            return Ok(out.to_string_lossy().into_owned());
+        }
         if opal_core::library::decode::web_safe(&row.abs_path) {
             return Ok(row.abs_path.to_string_lossy().into_owned());
         }

@@ -280,6 +280,8 @@ export interface Api {
   trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
   setRating(ids: number[], stars: number): Promise<void>
+  /** Turns photos a quarter at a time (positive is clockwise); returns their new cards. Videos stay as they are. */
+  rotate(ids: number[], quarters: number): Promise<Card[]>
   setFlag(ids: number[], flag: Flag): Promise<void>
   albums(): Promise<Album[]>
   createAlbum(name: string): Promise<number>
@@ -357,6 +359,7 @@ const tauri: Api = {
   trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
   setRating: (ids, stars) => invoke('set_rating', { ids, stars }),
+  rotate: (ids, quarters) => invoke('rotate', { ids, quarters }),
   setFlag: (ids, flag) => invoke('set_flag', { ids, flag }),
   albums: () => invoke('albums'),
   createAlbum: (name) => invoke('create_album', { name }),

@@ -20,6 +20,32 @@ pub fn ensure_display(cache_dir: &Path, h: &ContentHash, src: &Path, max_edge: u
     Ok(out)
 }
 
+/// `img` turned `turns` quarters clockwise.
+pub fn turned(img: DynamicImage, turns: u8) -> DynamicImage {
+    match turns % 4 {
+        1 => img.rotate90(),
+        2 => img.rotate180(),
+        3 => img.rotate270(),
+        _ => img,
+    }
+}
+
+/// Opal's turned copy of a photo in `cache_dir` (its own name per turn, so a view never shows a stale one):
+/// a trimmed thumbnail when `thumbnail`, else a display JPEG; longest edge at most `max_edge`, made once.
+pub fn ensure_turned(cache_dir: &Path, h: &ContentHash, src: &Path, turns: u8, max_edge: u32, thumbnail: bool) -> Result<PathBuf> {
+    let base = thumbnail_path(cache_dir, h);
+    let out = base.with_file_name(format!("{}-t{}.jpg", h.0, turns % 4));
+    if !out.exists() {
+        let img = turned(super::decode::open_max(src, max_edge)?, turns);
+        if thumbnail {
+            write_thumbnail(&img, &out, max_edge)?;
+        } else {
+            write_jpeg(&img, &out, 90)?;
+        }
+    }
+    Ok(out)
+}
+
 /// Writes a JPEG thumbnail whose longest edge is at most `max_edge`; no-op when it already exists.
 pub fn ensure_thumbnail(cache_dir: &Path, h: &ContentHash, src: &Path, max_edge: u32) -> Result<PathBuf> {
     let out = thumbnail_path(cache_dir, h);

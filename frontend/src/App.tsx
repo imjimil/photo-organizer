@@ -54,6 +54,8 @@ const KEY_COMMANDS: Record<string, MenuId> = {
   '5': 'view-places',
   '6': 'view-memories',
   '/': 'shortcuts',
+  '[': 'rotate-left',
+  ']': 'rotate-right',
 }
 /** Sidebar width bounds; dragging below SIDEBAR_SNAP collapses it (Finder, Photos). */
 const SIDEBAR_MIN = 190
@@ -489,6 +491,16 @@ export default function App() {
     return Number.isFinite(i) && shown[i] ? [shown[i]] : []
   }
 
+  const rotate = async (targets: Card[], quarters: number) => {
+    const ids = targets.filter((c) => !c.video).map((c) => c.id)
+    if (!ids.length) return
+    const turned = new Map((await api.rotate(ids, quarters)).map((c) => [c.id, c]))
+    const fix = (c: Card) => turned.get(c.id) ?? c
+    setCards((cs) => cs.map(fix))
+    setResult((r) => r && { ...r, cards: r.cards.map(fix) })
+    setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+  }
+
   const mark = async (ids: number[], m: Mark) => {
     if (!ids.length) return
     patchCards(ids, m)
@@ -689,6 +701,12 @@ export default function App() {
         'separator',
         { label: allFav ? 'Unfavorite' : 'Favorite', icon: 'heart', run: () => void setFavorite(ids, !allFav) },
         { label: 'Add to Album', icon: 'album', submenu: albumEntries(ids) },
+        ...(shown.some((x) => ids.includes(x.id) && !x.video)
+          ? [
+              { label: 'Rotate Left', icon: 'turnLeft' as const, run: () => void rotate(shown.filter((x) => ids.includes(x.id)), -1) },
+              { label: 'Rotate Right', icon: 'turnRight' as const, run: () => void rotate(shown.filter((x) => ids.includes(x.id)), 1) },
+            ]
+          : []),
         ...(view.kind === 'album' && !searching ? [{ label: 'Remove from Album', icon: 'minus' as const, run: () => void removeFromAlbum(ids) }] : []),
         'separator',
         ...(ids.length === 1 ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(c.path).catch((err) => toast(String(err))) }] : []),
@@ -725,6 +743,10 @@ export default function App() {
         break
       case 'zoom-out':
         setZoom(zoom - 1)
+        break
+      case 'rotate-left':
+      case 'rotate-right':
+        void rotate(viewer ? shown.slice(viewer.index, viewer.index + 1) : markTarget(), id === 'rotate-left' ? -1 : 1)
         break
       case 'info':
         setInfoOpen((o) => {
@@ -1297,6 +1319,7 @@ export default function App() {
           onClosed={() => setViewer(null)}
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
+          onRotate={(c, q) => void rotate([c], q)}
           knownTags={tags.map(([t]) => t)}
           onTagsChanged={() => void api.allTags().then(setTags)}
           onOpenTag={openTag}
