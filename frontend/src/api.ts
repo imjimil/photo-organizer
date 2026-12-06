@@ -32,6 +32,8 @@ export interface Card {
   matched: Matched[]
   /** For a Live Photo's still, its motion (a .MOV beside it). */
   live?: string | null
+  /** `[x, y, w, h]` of the turned picture, when cropped. */
+  crop?: [number, number, number, number] | null
 }
 
 /** What a photo file says about itself. */
@@ -272,7 +274,10 @@ export interface Api {
   imageDetail(id: number): Promise<Detail>
   textLines(id: number): Promise<TextLine[]>
   /** A path the web view can show for this image: the original, or a JPEG copy made on first use. */
-  displayImage(id: number): Promise<string>
+  /** With `whole`, an edited photo comes turned but not cropped (for changing the crop). */
+  displayImage(id: number, whole?: boolean): Promise<string>
+  /** Crops a photo (`[x, y, w, h]` of the turned picture) or shows it whole (`null`); returns its new card. */
+  setCrop(id: number, crop: [number, number, number, number] | null): Promise<Card>
   /** Opens the item in the system's default app. */
   openDefault(id: number): Promise<void>
   similar(id: number, limit: number): Promise<Card[]>
@@ -345,7 +350,8 @@ const tauri: Api = {
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
   textLines: (id) => invoke('text_lines', { id }),
-  displayImage: (id) => invoke('display_image', { id }),
+  displayImage: (id, whole) => invoke('display_image', { id, whole: whole ?? false }),
+  setCrop: (id, crop) => invoke('set_crop', { id, crop }),
   openDefault: (id) => invoke('open_default', { id }),
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),

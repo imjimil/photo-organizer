@@ -21,7 +21,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -96,8 +96,35 @@ pub struct ImageRow {
     pub flag: Flag,
     /// For the still of a Live Photo, its motion: the .MOV of the same name in the same folder.
     pub live: Option<PathBuf>,
-    /// Quarter turns clockwise the user gave it (0–3), applied to Opal's copies, never to the file.
+    pub edit: Edit,
+}
+
+/// The user's edits to a photo. They shape Opal's own copies (thumbnail, display copy, what the models read);
+/// the file itself is never changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edit {
+    /// Quarter turns clockwise, 0–3.
     pub turns: u8,
+    /// `[x, y, w, h]`, fractions of the picture after its turns.
+    pub crop: Option<[f32; 4]>,
+}
+
+impl Edit {
+    pub fn is_none(&self) -> bool {
+        self.turns == 0 && self.crop.is_none()
+    }
+
+    pub(crate) fn from_columns(turns: i64, crop: Option<String>) -> Edit {
+        let crop = crop.and_then(|c| {
+            let v: Vec<f32> = c.split(' ').filter_map(|n| n.parse().ok()).collect();
+            <[f32; 4]>::try_from(v).ok()
+        });
+        Edit { turns: turns.rem_euclid(4) as u8, crop }
+    }
+
+    pub(crate) fn crop_column(crop: Option<[f32; 4]>) -> Option<String> {
+        crop.map(|[x, y, w, h]| format!("{x} {y} {w} {h}"))
+    }
 }
 
 /// A pick or reject mark, as in Lightroom and Capture One (P / X / U).
@@ -175,8 +202,8 @@ pub struct SmartAlbum {
 pub struct WorkItem {
     pub content_hash: ContentHash,
     pub abs_path: PathBuf,
-    /// Quarter turns clockwise to apply before reading the pixels.
-    pub turns: u8,
+    /// Edits to apply before reading the pixels.
+    pub edit: Edit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -452,7 +479,7 @@ impl Store {
                     CASE WHEN i.rel_path LIKE '%.heic' OR i.rel_path LIKE '%.heif' OR i.rel_path LIKE '%.jpg' OR i.rel_path LIKE '%.jpeg'
                       THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
                             AND v.deleted_at IS NULL AND v.rel_path LIKE '%.mov' LIMIT 1) END,
-                    COALESCE(k.turns, 0)
+                    COALESCE(k.turns, 0), k.crop
              FROM images i JOIN sources s ON s.id = i.source_id
              LEFT JOIN marks k ON k.content_hash = i.content_hash
              LEFT JOIN media m ON m.content_hash = i.content_hash
@@ -477,7 +504,7 @@ impl Store {
                 rating: r.get::<_, i64>(14)?.clamp(0, 5) as u8,
                 flag: Flag::from_i64(r.get(15)?),
                 live: r.get::<_, Option<String>>(16)?.map(|v| root.join(v)),
-                turns: r.get::<_, i64>(17)?.rem_euclid(4) as u8,
+                edit: Edit::from_columns(r.get(17)?, r.get(18)?),
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
                     rel_path: rel,
@@ -649,7 +676,8 @@ impl Store {
         // aggregate (e.g. `MIN(i.rel_path)`) could pair one copy's folder with another copy's file name.
         let sql = format!(
             "SELECT i.content_hash, s.path, i.rel_path, MIN(i.id) AS first,
-                    COALESCE((SELECT k.turns FROM marks k WHERE k.content_hash = i.content_hash), 0)
+                    COALESCE((SELECT k.turns FROM marks k WHERE k.content_hash = i.content_hash), 0),
+                    (SELECT k.crop FROM marks k WHERE k.content_hash = i.content_hash)
              FROM images i JOIN sources s ON s.id = i.source_id
              WHERE {VISIBLE} AND NOT EXISTS (
                SELECT 1 FROM stage_status t WHERE t.content_hash = i.content_hash AND t.stage = ?1
@@ -662,7 +690,7 @@ impl Store {
             Ok(WorkItem {
                 content_hash: ContentHash(r.get(0)?),
                 abs_path: PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?),
-                turns: r.get::<_, i64>(4)?.rem_euclid(4) as u8,
+                edit: Edit::from_columns(r.get(4)?, r.get(5)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

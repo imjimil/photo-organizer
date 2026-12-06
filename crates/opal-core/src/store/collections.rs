@@ -36,18 +36,43 @@ impl Store {
         let tx = conn.transaction()?;
         let mut out = Vec::with_capacity(hashes.len());
         for h in hashes {
-            let turns: i64 = tx.query_row(
+            let (turns, crop): (i64, Option<String>) = tx.query_row(
                 "INSERT INTO marks (content_hash, turns, updated_at) VALUES (?1, (4 + ?2 % 4) % 4, ?3)
                  ON CONFLICT (content_hash) DO UPDATE SET turns = (turns + 4 + ?2 % 4) % 4, updated_at = ?3
-                 RETURNING turns",
+                 RETURNING turns, crop",
                 params![h.0, i64::from(quarters), now()],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
+            // The crop turns with the picture: a quarter clockwise maps (x, y) to (1 - y - h, x).
+            if let Some(mut c) = super::Edit::from_columns(0, crop).crop {
+                for _ in 0..i64::from(quarters).rem_euclid(4) {
+                    let [x, y, w, h] = c;
+                    c = [1.0 - y - h, x, h, w];
+                }
+                tx.execute("UPDATE marks SET crop = ? WHERE content_hash = ?", params![super::Edit::crop_column(Some(c)), h.0])?;
+            }
             tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed')", [&h.0])?;
             out.push(turns as u8);
         }
         tx.commit()?;
         Ok(out)
+    }
+
+    /// Crops each photo to `crop` (`[x, y, w, h]`, fractions of the turned picture; `None` shows it whole) and
+    /// queues what reads its pixels to run again.
+    pub fn set_crop(&self, hashes: &[ContentHash], crop: Option<[f32; 4]>) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute(
+                "INSERT INTO marks (content_hash, crop, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (content_hash) DO UPDATE SET crop = ?2, updated_at = ?3",
+                params![h.0, super::Edit::crop_column(crop), now()],
+            )?;
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed')", [&h.0])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     fn set_mark(&self, hashes: &[ContentHash], column: &str, value: i64) -> Result<()> {

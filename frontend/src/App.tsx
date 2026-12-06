@@ -1351,6 +1351,14 @@ export default function App() {
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
           onRotate={(c, q) => void rotate([c], q)}
+          onCrop={(c, crop) =>
+            void api.setCrop(c.id, crop).then((next) => {
+              const fix = (x: Card) => (x.id === next.id ? next : x)
+              setCards((cs) => cs.map(fix))
+              setResult((r) => r && { ...r, cards: r.cards.map(fix) })
+              setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+            }, (e) => toast(String(e)))
+          }
           knownTags={tags.map(([t]) => t)}
           onTagsChanged={() => void api.allTags().then(setTags)}
           onOpenTag={openTag}

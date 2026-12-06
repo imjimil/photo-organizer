@@ -52,6 +52,8 @@ pub struct Card {
     /// Stars 0–5, and "none" | "pick" | "reject".
     rating: u8,
     flag: opal_core::store::Flag,
+    /// `[x, y, w, h]` of the turned picture when cropped.
+    crop: Option<[f32; 4]>,
     /// For a Live Photo's still, the path of its motion.
     live: Option<String>,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
@@ -62,28 +64,37 @@ fn card(e: &Engine, r: ImageRow) -> Card {
     let (folder, name) = r.file.rel_path.rsplit_once('/').map(|(f, n)| (f.to_string(), n.to_string())).unwrap_or_default();
     let name = if name.is_empty() { r.file.rel_path.clone() } else { name };
     let video = opal_core::library::is_video(&r.abs_path);
-    let thumb = match r.turns {
-        0 => thumbnail_path(&e.thumbs, &r.file.content_hash),
-        // Made on first need; until it can be, the unturned thumbnail stands in.
-        t => opal_core::library::ensure_turned(&e.thumbs, &r.file.content_hash, &r.abs_path, t, opal_core::library::THUMB_EDGE, true)
-            .unwrap_or_else(|_| thumbnail_path(&e.thumbs, &r.file.content_hash)),
+    let thumb = if r.edit.is_none() {
+        thumbnail_path(&e.thumbs, &r.file.content_hash)
+    } else {
+        // Made on first need; until it can be, the unedited thumbnail stands in.
+        opal_core::library::ensure_edited(&e.thumbs, &r.file.content_hash, &r.abs_path, r.edit, opal_core::library::THUMB_EDGE, true)
+            .unwrap_or_else(|_| thumbnail_path(&e.thumbs, &r.file.content_hash))
     };
-    let side = r.turns % 2 == 1;
-    let (width, height) = (r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4), r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5));
-    let (full_width, full_height) = (r.file.width.unwrap_or(4), r.file.height.unwrap_or(5));
+    let (mut width, mut height) = (r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4), r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5));
+    let (mut full_width, mut full_height) = (r.file.width.unwrap_or(4), r.file.height.unwrap_or(5));
+    if r.edit.turns % 2 == 1 {
+        (width, height, full_width, full_height) = (height, width, full_height, full_width);
+    }
+    if let Some([_, _, cw, ch]) = r.edit.crop {
+        let cut = |n: u32, f: f32| ((n as f32 * f).round() as u32).max(1);
+        (full_width, full_height) = (cut(full_width, cw), cut(full_height, ch));
+        (width, height) = (full_width, full_height); // only the shape matters for layout
+    }
     Card {
         id: r.id.0,
         thumb: thumb.to_string_lossy().into_owned(),
         path: r.abs_path.to_string_lossy().into_owned(),
         name,
         folder,
-        width: if side { height } else { width },
-        height: if side { width } else { height },
-        full_width: if side { full_height } else { full_width },
-        full_height: if side { full_width } else { full_height },
+        width,
+        height,
+        full_width,
+        full_height,
+        crop: r.edit.crop,
         mtime: r.file.mtime,
         taken: r.taken_at,
-        web_safe: r.turns == 0 && opal_core::library::decode::web_safe(&r.abs_path), // turned: view Opal's copy
+        web_safe: r.edit.is_none() && opal_core::library::decode::web_safe(&r.abs_path), // edited: view Opal's copy
         video,
         duration: r.duration_ms,
         unreadable: r.file.width.is_none(),
@@ -191,6 +202,36 @@ pub async fn rotate(app: AppHandle, engine: Eng<'_>, ids: Vec<i64>, quarters: i8
     .await?;
     e.nudge(app);
     Ok(cards)
+}
+
+/// Crops a photo to `crop` (`[x, y, w, h]`, fractions of the turned picture), or shows it whole with `None`;
+/// returns its new card. Text and look are read again from the cropped picture in the background.
+#[tauri::command]
+pub async fn set_crop(app: AppHandle, engine: Eng<'_>, id: i64, crop: Option<[f32; 4]>) -> Res<Card> {
+    let crop = match crop {
+        Some([x, y, w, h]) => {
+            let fits = [x, y, w, h].iter().all(|v| v.is_finite()) && x >= 0.0 && y >= 0.0 && w >= 0.01 && h >= 0.01 && x + w <= 1.001 && y + h <= 1.001;
+            if !fits {
+                return Err("That crop is outside the photo".into());
+            }
+            // Within a hair of the whole picture is no crop at all.
+            (x > 0.002 || y > 0.002 || w < 0.998 || h < 0.998).then_some([x, y, w.min(1.0 - x), h.min(1.0 - y)])
+        }
+        None => None,
+    };
+    let e = engine.inner().clone();
+    let card = blocking({
+        let e = e.clone();
+        move || {
+            let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+            e.store.set_crop(std::slice::from_ref(&row.file.content_hash), crop).map_err(s)?;
+            let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+            Ok::<_, String>(card(&e, row))
+        }
+    })
+    .await?;
+    e.nudge(app);
+    Ok(card)
 }
 
 #[tauri::command]
@@ -471,14 +512,16 @@ pub async fn text_lines(engine: Eng<'_>, id: i64) -> Res<Vec<opal_core::ocr::Tex
 /// Longest edge of the JPEG copies made for viewing RAW (and HEIC/TIFF on Windows): sharp on a 5K display.
 const DISPLAY_EDGE: u32 = 4096;
 
-/// A path the web view can show for `id` at full size: the original, or a JPEG copy made on first use.
+/// A path the web view can show for `id` at full size: the original, or a JPEG copy made on first use. With
+/// `whole`, an edited photo is shown turned but not cropped (for changing the crop).
 #[tauri::command]
-pub async fn display_image(engine: Eng<'_>, id: i64) -> Res<String> {
+pub async fn display_image(engine: Eng<'_>, id: i64, whole: Option<bool>) -> Res<String> {
     let e = engine.inner().clone();
     blocking(move || {
         let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
-        if row.turns > 0 {
-            let out = opal_core::library::ensure_turned(&e.display, &row.file.content_hash, &row.abs_path, row.turns, DISPLAY_EDGE, false).map_err(s)?;
+        let edit = if whole == Some(true) { opal_core::store::Edit { crop: None, ..row.edit } } else { row.edit };
+        if !edit.is_none() {
+            let out = opal_core::library::ensure_edited(&e.display, &row.file.content_hash, &row.abs_path, edit, DISPLAY_EDGE, false).map_err(s)?;
             return Ok(out.to_string_lossy().into_owned());
         }
         if opal_core::library::decode::web_safe(&row.abs_path) {

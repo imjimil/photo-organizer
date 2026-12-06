@@ -100,9 +100,20 @@ from a folder inside the destination is refused.
 Non-destructive: quarter turns per content (`marks.turns`), never written to the file. ⌘[ and ⌘] (Ctrl on
 Windows), the right-click menu or the viewer's ⋯ menu turn the photo or the selection; videos are left as they
 are. Opal's copies follow: the grid thumbnail and the viewer's display copy are made turned, each under its own
-name per turn (`<hash>-t1.jpg`) so the web view never shows a cached unturned one, and a turned card swaps its
+name per edit (`<hash>-e<edit key>.jpg`) so the web view never shows a stale cached copy, and a turned card swaps its
 width and height. Text, its meaning and the look are queued again and read from a turned copy (a scratch folder
 removed when the run ends), so search and the selectable-text overlay match what is shown.
+
+## Crop
+
+Non-destructive like rotate: `marks.crop` holds `x y w h`, fractions of the turned picture, and turning a photo
+turns its crop with it. In the viewer, C or ⋯ ▸ Crop… opens the editor over the photo: the whole turned picture
+(`display_image` with `whole`), the crop lit and the rest dimmed, eight handles and a thirds grid while dragging.
+Shapes (Free, Original, Square, 4:3, 3:2, 16:9) keep proportions and turn to match the crop's orientation.
+Enter or Done keeps it, Escape or Cancel leaves the photo as it was, Reset shows it whole. All edits share one
+copy per edit (`<hash>-e<edit key>.jpg`) for the thumbnail and display copy, read larger before cutting so a
+crop stays sharp; the card takes the cropped shape, and text and look are read again from the cropped picture.
+The rectangle is validated at the command (finite, on the picture, at least 1% a side); a near-whole crop is none.
 
 ## Live Photos
 

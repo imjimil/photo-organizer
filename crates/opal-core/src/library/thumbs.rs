@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, RgbImage};
 
 use crate::error::{Error, Result};
+use crate::store::Edit;
 use crate::types::ContentHash;
 
 pub fn thumbnail_path(cache_dir: &Path, h: &ContentHash) -> PathBuf {
@@ -30,13 +31,28 @@ pub fn turned(img: DynamicImage, turns: u8) -> DynamicImage {
     }
 }
 
-/// Opal's turned copy of a photo in `cache_dir` (its own name per turn, so a view never shows a stale one):
+/// `img` cut to `crop` (fractions), at least one pixel each way.
+pub fn cropped(img: DynamicImage, crop: Option<[f32; 4]>) -> DynamicImage {
+    let Some([x, y, w, h]) = crop else { return img };
+    let (iw, ih) = (img.width() as f32, img.height() as f32);
+    let px = |f: f32, of: f32| (f.clamp(0.0, 1.0) * of).round() as u32;
+    let (left, top) = (px(x, iw).min(img.width() - 1), px(y, ih).min(img.height() - 1));
+    img.crop_imm(left, top, px(w, iw).clamp(1, img.width() - left), px(h, ih).clamp(1, img.height() - top))
+}
+
+/// Opal's edited copy of a photo in `cache_dir`, under its own name per edit (a view never shows a stale one):
 /// a trimmed thumbnail when `thumbnail`, else a display JPEG; longest edge at most `max_edge`, made once.
-pub fn ensure_turned(cache_dir: &Path, h: &ContentHash, src: &Path, turns: u8, max_edge: u32, thumbnail: bool) -> Result<PathBuf> {
+pub fn ensure_edited(cache_dir: &Path, h: &ContentHash, src: &Path, edit: Edit, max_edge: u32, thumbnail: bool) -> Result<PathBuf> {
     let base = thumbnail_path(cache_dir, h);
-    let out = base.with_file_name(format!("{}-t{}.jpg", h.0, turns % 4));
+    let key = format!("{} {:?}", edit.turns, edit.crop.map(|c| c.map(|v| (v * 10_000.0).round() as i32)));
+    let fnv = key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |a, b| (a ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    let out = base.with_file_name(format!("{}-e{fnv:016x}.jpg", h.0));
     if !out.exists() {
-        let img = turned(super::decode::open_max(src, max_edge)?, turns);
+        // A crop shows less of the picture: read it larger so the cut still fills `max_edge`.
+        let share = edit.crop.map_or(1.0, |[_, _, w, h]| w.max(h).clamp(0.05, 1.0));
+        let read = ((max_edge as f32 / share).ceil() as u32).min(max_edge.saturating_mul(8));
+        let img = cropped(turned(super::decode::open_max(src, read)?, edit.turns), edit.crop);
+        let img = if img.width().max(img.height()) > max_edge { img.resize(max_edge, max_edge, image::imageops::FilterType::Lanczos3) } else { img };
         if thumbnail {
             write_thumbnail(&img, &out, max_edge)?;
         } else {

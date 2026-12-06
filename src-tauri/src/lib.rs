@@ -89,6 +89,7 @@ pub fn run() {
             commands::all_tags,
             commands::import_folder,
             commands::rotate,
+            commands::set_crop,
             commands::media_types,
             commands::places,
             commands::memories,

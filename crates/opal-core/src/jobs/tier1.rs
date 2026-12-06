@@ -96,12 +96,12 @@ impl Drop for Scratch {
     }
 }
 
-/// The file to read for `w`: the file itself, or a turned copy in `dir` when the user turned the photo.
+/// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
 fn upright(w: &WorkItem, dir: &std::path::Path) -> Result<std::path::PathBuf> {
-    if w.turns == 0 {
+    if w.edit.is_none() {
         return Ok(w.abs_path.clone());
     }
-    crate::library::ensure_turned(dir, &w.content_hash, &w.abs_path, w.turns, UPRIGHT_EDGE, false)
+    crate::library::ensure_edited(dir, &w.content_hash, &w.abs_path, w.edit, UPRIGHT_EDGE, false)
 }
 
 impl Tier1<'_> {
