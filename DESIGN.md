@@ -73,7 +73,8 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 Follows the appearance; image fit with margin; opens and closes as a zoom from its tile (from the thumbnail in
 the list). Info panel: transcribed text, date taken, camera line (`FUJIFILM X100V`, plus the lens), exposure line
 (`ƒ/2 · 1/500 s · ISO 160 · 23 mm`), place (`48.8582° N, 2.2945° E`), file, folder, copies, albums, similar.
-Videos play with system controls on black; if the web view cannot play one: "This video can't play here" and
+Text in the photo is selectable where it sits (invisible until selected, accent highlight, like Live Text);
+⌘C copies the selection, or all the text when nothing is selected. Videos play with system controls on black; if the web view cannot play one: "This video can't play here" and
 Open in Default App. RAW and (on Windows) HEIC/TIFF show a 4096px JPEG display copy.
 
 ## Visual system
