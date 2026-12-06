@@ -72,3 +72,25 @@ export const SHORTCUTS: Shortcut[] = [
 export function keyLabel(keys: string, mac = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')): string {
   return mac ? keys.replace('Mod+', '⌘').replace('=', '+') : keys.replace('Mod+', 'Ctrl+').replace('Ctrl+=', 'Ctrl++')
 }
+
+/** ⌘/Ctrl + key → command; the macOS menu shows the same accelerators, and on Windows (no menu bar) this is the only way in. */
+export const KEY_COMMANDS: Record<string, MenuId> = {
+  f: 'find',
+  o: 'add-folder',
+  r: 'rescan',
+  ',': 'settings',
+  '=': 'zoom-in',
+  '+': 'zoom-in',
+  '-': 'zoom-out',
+  '1': 'view-all',
+  '2': 'view-favorites',
+  '3': 'view-recent',
+  '4': 'view-duplicates',
+  '5': 'view-places',
+  '6': 'view-memories',
+  '7': 'view-people',
+  I: 'import', // Mod+Shift+I: Shift makes the key a capital
+  '/': 'shortcuts',
+  '[': 'rotate-left',
+  ']': 'rotate-right',
+}

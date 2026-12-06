@@ -23,7 +23,7 @@ import { namedLike, personQuery } from './lib/people'
 import { People } from './components/People'
 import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
-import { keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
+import { KEY_COMMANDS, keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
 import { markFor, starsLabel, type Mark } from './lib/marks'
@@ -43,27 +43,6 @@ const PAGE = 400
 /** "1 item", "1,204 items" ("400+ items" while more may load). */
 const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
 
-/** ⌘/Ctrl + key → command; the macOS menu shows the same accelerators. */
-const KEY_COMMANDS: Record<string, MenuId> = {
-  f: 'find',
-  o: 'add-folder',
-  r: 'rescan',
-  ',': 'settings',
-  '=': 'zoom-in',
-  '+': 'zoom-in',
-  '-': 'zoom-out',
-  '1': 'view-all',
-  '2': 'view-favorites',
-  '3': 'view-recent',
-  '4': 'view-duplicates',
-  '5': 'view-places',
-  '6': 'view-memories',
-  '7': 'view-people',
-  I: 'import', // Mod+Shift+I: Shift makes the key a capital
-  '/': 'shortcuts',
-  '[': 'rotate-left',
-  ']': 'rotate-right',
-}
 /** Sidebar width bounds; dragging below SIDEBAR_SNAP collapses it (Finder, Photos). */
 const SIDEBAR_MIN = 190
 const SIDEBAR_MAX = 340
