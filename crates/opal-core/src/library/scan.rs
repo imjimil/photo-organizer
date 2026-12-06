@@ -101,7 +101,7 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
                     stale.push((e.abs.clone(), h.clone()));
                 }
                 if meta_v < META_VERSION {
-                    unprobed.push((e, h));
+                    unprobed.push((e, h, meta_v));
                 }
             }
             _ => todo.push(e),
@@ -185,13 +185,14 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     Ok(report)
 }
 
-/// Reads metadata for unchanged files indexed by an older version. Their sizes and image vectors were taken
-/// before EXIF orientation was applied, so rotated photos get upright sizes and are analyzed again.
-fn probe(store: &Store, source: &Source, files: &[(Entry, ContentHash)], cancel: &CancelToken) -> Result<()> {
-    let read: Vec<(&Entry, &ContentHash, Meta)> = files.par_iter().map(|(e, h)| (e, h, meta::read(&e.abs))).collect();
-    for (e, h, m) in read {
+/// Reads metadata again for unchanged files indexed by an older version. Before version 1, sizes and image
+/// vectors were taken before EXIF orientation was applied, so those rotated photos get upright sizes and are
+/// analyzed again; later versions only add fields (e.g. XMP ratings).
+fn probe(store: &Store, source: &Source, files: &[(Entry, ContentHash, i64)], cancel: &CancelToken) -> Result<()> {
+    let read: Vec<(&Entry, &ContentHash, i64, Meta)> = files.par_iter().map(|(e, h, v)| (e, h, *v, meta::read(&e.abs))).collect();
+    for (e, h, version, m) in read {
         cancel.check()?;
-        if m.facts.orientation != 1 {
+        if version < 1 && m.facts.orientation != 1 {
             if let Ok((w, ht)) = super::decode::dimensions(&e.abs) {
                 store.set_size(&source.id, &e.rel, w, ht)?;
             }

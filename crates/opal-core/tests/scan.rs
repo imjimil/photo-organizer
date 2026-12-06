@@ -249,3 +249,50 @@ fn timeline_months_count_each_month_newest_first() {
     assert_eq!(months.iter().map(|m| m.1).sum::<usize>(), store.stats().unwrap().images);
     assert_eq!(store.months(&View::Folder(src.id.clone())).unwrap(), months);
 }
+
+const XMP_ATTR: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description xmp:Rating="4" xmlns:xmp="http://ns.adobe.com/xap/1.0/"/></rdf:RDF></x:xmpmeta>"#;
+
+#[test]
+fn lightroom_ratings_come_in_from_sidecars_and_embedded_xmp() {
+    use opal_core::store::Flag;
+    let (dir, store, src) = setup();
+    // Sidecar named like Lightroom (photo.xmp) and like darktable (photo.png.xmp).
+    std::fs::write(src.path.join("q0.xmp"), XMP_ATTR).unwrap();
+    std::fs::write(src.path.join("q1.png.xmp"), XMP_ATTR.replace(r#"xmp:Rating="4""#, r#"xmp:Rating="-1""#)).unwrap();
+    // Embedded: a JPEG with an XMP APP1 segment right after its start marker.
+    let jpg = dir.path().join("plain.jpg");
+    common::write_jpeg_with_exif(&jpg, 8, 8, &[common::ascii(exif::Tag::Make, "X")]);
+    let bytes = std::fs::read(&jpg).unwrap();
+    let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+    payload.extend_from_slice(b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF><rdf:Description><xmp:Rating>2</xmp:Rating></rdf:Description></rdf:RDF></x:xmpmeta>");
+    let mut out = bytes[..2].to_vec();
+    out.extend_from_slice(&[0xFF, 0xE1]);
+    out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(&payload);
+    out.extend_from_slice(&bytes[2..]);
+    std::fs::write(src.path.join("q9.jpg"), out).unwrap();
+    scan(&store, &src);
+
+    let marks = |name: &str| {
+        let r = store.recent_images(10).unwrap().into_iter().find(|r| r.file.rel_path == name).unwrap();
+        (r.rating, r.flag)
+    };
+    assert_eq!(marks("q0.png"), (4, Flag::None));
+    assert_eq!(marks("q1.png"), (0, Flag::Reject), "Lightroom writes rejects as rating -1");
+    assert_eq!(marks("q9.jpg"), (2, Flag::None));
+    assert_eq!(marks("q2.png"), (0, Flag::None));
+
+    // What the user sets in Opal wins over the file on later scans.
+    let h = store.recent_images(10).unwrap().into_iter().find(|r| r.file.rel_path == "q0.png").unwrap().file.content_hash;
+    store.set_rating(&[h], 1).unwrap();
+    std::fs::write(src.path.join("q0.png"), std::fs::read(src.path.join("q0.png")).unwrap()).unwrap();
+    filetime_bump(&src.path.join("q0.png"));
+    scan(&store, &src);
+    assert_eq!(marks("q0.png").0, 1);
+}
+
+/// Moves a file's modified time forward so the next scan reads it again.
+fn filetime_bump(path: &std::path::Path) {
+    let f = std::fs::File::options().write(true).open(path).unwrap();
+    f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+}

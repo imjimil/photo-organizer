@@ -18,7 +18,8 @@ use crate::library::meta::{Facts, Meta};
 use crate::types::{ContentHash, ImageId, SourceId, Stage};
 
 /// Bump when [`crate::library::meta`] learns something new: rows probed with an older version are read again.
-pub const META_VERSION: i64 = 1;
+/// 1: EXIF orientation, camera and place. 2: XMP ratings.
+pub const META_VERSION: i64 = 2;
 
 const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql")];
 
@@ -315,6 +316,14 @@ impl Store {
             params![m.taken_at, m.taken_from.map(|t| t.as_str()), META_VERSION, source.0, rel_path],
         )?;
         let f = &m.facts;
+        // A rating from the file (Lightroom, darktable…) is taken only while Opal has none: edits here win.
+        if let Some(r) = m.xmp_rating {
+            let flag = if r < 0 { Flag::Reject } else { Flag::None };
+            tx.execute(
+                "INSERT OR IGNORE INTO marks (content_hash, rating, flag, updated_at) VALUES (?, ?, ?, ?)",
+                params![h.0, r.max(0), flag.to_i64(), now()],
+            )?;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO media (content_hash, make, model, lens, f_number, exposure, iso, focal_mm, lat, lon, orientation, duration_ms)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

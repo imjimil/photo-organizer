@@ -80,7 +80,10 @@ Stars 0–5 and a pick/reject flag, per content (all copies), as in Lightroom an
 selection or focused tile (the same number again clears; 0 stays "fit" in the viewer), P / X / U pick, reject,
 clear. Tiles show a small dark badge top right (flag glyph, stars); rejected tiles dim and desaturate; the list
 shows marks after the name. The info panel has five stars and Pick / Reject toggles above the facts. Search
-reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`.
+reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`. Ratings already in files come in on scan:
+`xmp:Rating` from a Lightroom (`IMG.xmp`) or darktable (`IMG.CR2.xmp`) sidecar or the file's own XMP, −1 as
+a reject; only while Opal has no mark for that content, so changes made in Opal win. Opal does not write
+files back (yet).
 
 ## Smart albums
 

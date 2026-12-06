@@ -56,20 +56,54 @@ pub struct Meta {
     pub taken_at: Option<i64>,
     pub taken_from: Option<TakenFrom>,
     pub facts: Facts,
+    /// `xmp:Rating` from a sidecar or the file's own XMP: 0–5 stars, −1 for a Lightroom reject.
+    pub xmp_rating: Option<i8>,
 }
 
 /// Everything known about `path`. Never fails: a file without readable metadata has none.
 pub fn read(path: &Path) -> Meta {
+    Meta { xmp_rating: xmp_rating(path), ..read_own(path) }
+}
+
+/// The rating in `<photo>.xmp` (Lightroom), `<photo>.<ext>.xmp` (darktable) or an XMP packet near the start of
+/// the file itself (JPEG APP1, PNG iTXt, TIFF/RAW tag 700, MP4 uuid box).
+fn xmp_rating(path: &Path) -> Option<i8> {
+    let sidecars = [path.with_extension("xmp"), path.with_extension(format!("{}.xmp", path.extension()?.to_str()?))];
+    for s in sidecars.iter().filter(|s| s.is_file()) {
+        if let Some(r) = std::fs::read(s).ok().and_then(|b| rating_in(&b)) {
+            return Some(r);
+        }
+    }
+    let mut head = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(File::open(path).ok()?, 512 * 1024), &mut head).ok()?;
+    let start = find(&head, b"<x:xmpmeta")?;
+    let end = find(&head[start..], b"</x:xmpmeta>").map_or(head.len(), |e| start + e);
+    rating_in(&head[start..end])
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// `xmp:Rating="4"` (attribute) or `<xmp:Rating>4</xmp:Rating>` (element).
+fn rating_in(xmp: &[u8]) -> Option<i8> {
+    let text = String::from_utf8_lossy(xmp);
+    let at = text.find("xmp:Rating")? + "xmp:Rating".len();
+    let value: String = text[at..].trim_start_matches(['=', '"', '\'', '>', ' ']).chars().take_while(|c| *c == '-' || c.is_ascii_digit()).collect();
+    value.parse::<i8>().ok().filter(|r| (-1..=5).contains(r))
+}
+
+fn read_own(path: &Path) -> Meta {
     if super::is_video(path) {
         return video(path);
     }
     let exif = File::open(path).ok().and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
     let facts = exif.as_ref().map(facts).unwrap_or_default();
     if let Some(t) = exif.as_ref().and_then(capture_time) {
-        return Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts };
+        return Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None };
     }
     let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-    Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts }
+    Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None }
 }
 
 /// QuickTime/MP4 metadata: creation time (UTC in the file), place (ISO 6709), camera, duration. Videos are
@@ -79,7 +113,7 @@ fn video(path: &Path) -> Meta {
     let info = MediaSource::open(path).ok().and_then(|ms| MediaParser::new().parse_track(ms).ok());
     let Some(info) = info else {
         let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-        return Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts: Facts::default() };
+        return Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts: Facts::default(), xmp_rating: None };
     };
     let text = |tag| info.get(tag).and_then(EntryValue::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     // An unset MP4 creation time decodes to 1904-01-01 (negative here): that means "unknown".
@@ -103,10 +137,10 @@ fn video(path: &Path) -> Meta {
         ..Facts::default()
     };
     match taken {
-        Some(t) => Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts },
+        Some(t) => Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None },
         None => {
             let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-            Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts }
+            Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None }
         }
     }
 }
