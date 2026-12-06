@@ -41,3 +41,8 @@ target/
 
 # dev-only design mock data
 frontend/src/dev/mock-data.json
+
+# Release builds (written by the release and store workflows)
+src-tauri/DirectML.dll
+src-tauri/embedded.provisionprofile
+src-tauri/tauri.appstore.ci.json

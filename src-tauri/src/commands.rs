@@ -621,6 +621,8 @@ pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
     if !p.is_dir() {
         return Err(format!("{path} is not a folder"));
     }
+    #[cfg(target_os = "macos")]
+    crate::bookmarks::remember(&app.path().app_data_dir().map_err(s)?, p);
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
     engine.store.add_source(&name, p).map_err(s)?;
     app.asset_protocol_scope().allow_directory(p, true).map_err(s)?;
@@ -722,6 +724,8 @@ pub fn set_model_pack(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
 /// Checks the user's own models in `dir` and switches to them; the error says what failed.
 #[tauri::command]
 pub async fn use_custom_models(app: AppHandle, engine: Eng<'_>, dir: String) -> Res<()> {
+    #[cfg(target_os = "macos")]
+    crate::bookmarks::remember(&app.path().app_data_dir().map_err(s)?, Path::new(&dir));
     let e = engine.inner().clone();
     blocking(move || e.use_custom(std::path::PathBuf::from(dir), app)).await
 }

@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod bookmarks;
 mod commands;
 mod engine;
 mod logging;
@@ -39,7 +41,11 @@ pub fn run() {
             if let Some(guard) = app.path().app_log_dir().ok().and_then(|d| logging::init(&d)) {
                 app.manage(LogGuard(std::sync::Mutex::new(Some(guard))));
             }
-            let engine = engine::Engine::open(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
+            let data_dir = app.path().app_data_dir()?;
+            // Before the engine: it reads the library's folders (and custom models) as it opens.
+            #[cfg(target_os = "macos")]
+            bookmarks::reopen(&data_dir);
+            let engine = engine::Engine::open(data_dir, app.path().app_cache_dir()?)?;
             // The webview may only load thumbnails and the user's own source folders.
             let scope = app.asset_protocol_scope();
             scope.allow_directory(&engine.thumbs, true)?;
