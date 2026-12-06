@@ -1,7 +1,7 @@
 mod common;
 use common::write_png;
 use opal_core::error::Error;
-use opal_core::library::{ensure_thumbnail, scan_source, CancelToken};
+use opal_core::library::{scan_source, CancelToken};
 use opal_core::store::{Source, Store};
 use opal_core::types::Stage;
 
@@ -105,14 +105,20 @@ fn cancel_stops_early() {
 #[test]
 fn thumbnail_is_cached_and_bounded() {
     let dir = tempfile::tempdir().unwrap();
-    let img = dir.path().join("big.png");
-    write_png(&img, 1200, 600, 7);
-    let h = opal_core::types::ContentHash::from_file(&img).unwrap();
-    let t = ensure_thumbnail(&dir.path().join("thumbs"), &h, &img, 512).unwrap();
-    assert_eq!(image::image_dimensions(&t).unwrap(), (512, 256));
+    let root = dir.path().join("lib");
+    write_png(&root.join("big.png"), 3000, 1500, 7);
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", &root).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    let thumbs = dir.path().join("thumbs");
+    scan_source(&store, &src, &thumbs, &CancelToken::new()).unwrap();
+    let h = opal_core::types::ContentHash::from_file(&root.join("big.png")).unwrap();
+    let t = opal_core::library::thumbnail_path(&thumbs, &h);
+    let edge = opal_core::library::THUMB_EDGE;
+    assert_eq!(image::image_dimensions(&t).unwrap(), (edge, edge / 2));
     let modified = std::fs::metadata(&t).unwrap().modified().unwrap();
-    let t2 = ensure_thumbnail(&dir.path().join("thumbs"), &h, &img, 512).unwrap();
-    assert_eq!((t2.clone(), std::fs::metadata(&t2).unwrap().modified().unwrap()), (t, modified));
+    scan_source(&store, &src, &thumbs, &CancelToken::new()).unwrap();
+    assert_eq!(std::fs::metadata(&t).unwrap().modified().unwrap(), modified, "made once");
 }
 
 #[cfg(unix)]
@@ -155,7 +161,7 @@ fn rescan_regenerates_missing_thumbnail() {
     let (_d, store, src) = setup();
     let thumbs = src.path.with_file_name("thumbs");
     scan(&store, &src);
-    let row = store.library_page(0, 1).unwrap().remove(0);
+    let row = store.page_sorted(&opal_core::store::View::All, opal_core::store::Sort::Newest, 0, 1).unwrap().remove(0);
     let path = opal_core::library::thumbnail_path(&thumbs, &row.file.content_hash);
     assert!(store.thumb_size(&row.file.content_hash).unwrap().is_some());
     std::fs::remove_file(&path).unwrap();

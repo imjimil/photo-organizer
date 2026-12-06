@@ -62,17 +62,6 @@ pub fn ensure_edited(cache_dir: &Path, h: &ContentHash, src: &Path, edit: Edit, 
     Ok(out)
 }
 
-/// Writes a JPEG thumbnail whose longest edge is at most `max_edge`; no-op when it already exists.
-pub fn ensure_thumbnail(cache_dir: &Path, h: &ContentHash, src: &Path, max_edge: u32) -> Result<PathBuf> {
-    let out = thumbnail_path(cache_dir, h);
-    if out.exists() {
-        return Ok(out);
-    }
-    let img = super::decode::open(src)?;
-    write_thumbnail(&img, &out, max_edge)?;
-    Ok(out)
-}
-
 /// Writes a letterbox-trimmed JPEG thumbnail; returns its dimensions.
 pub(crate) fn write_thumbnail(img: &DynamicImage, out: &Path, max_edge: u32) -> Result<(u32, u32)> {
     let thumb = if img.width().max(img.height()) > max_edge {

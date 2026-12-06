@@ -108,9 +108,9 @@ fn library_page_shows_each_content_once_newest_first() {
     let a = seed(&s, &src, "a.png", b"a");
     seed(&s, &src, "copy/a.png", b"a");
     seed(&s, &src, "b.png", b"b");
-    let page = s.library_page(0, 10).unwrap();
+    let page = s.page_sorted(&opal_core::store::View::All, opal_core::store::Sort::Newest, 0, 10).unwrap();
     assert_eq!(page.len(), 2);
-    assert_eq!(s.library_page(1, 10).unwrap().len(), 1);
+    assert_eq!(s.page_sorted(&opal_core::store::View::All, opal_core::store::Sort::Newest, 1, 10).unwrap().len(), 1);
     let first = s.image(page.iter().find(|r| r.file.content_hash == a).unwrap().id.clone()).unwrap().unwrap();
     assert_eq!(first.file.content_hash, a);
 }

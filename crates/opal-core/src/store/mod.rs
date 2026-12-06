@@ -544,16 +544,6 @@ impl Store {
         Ok(self.image_rows("i.id = ?", &[&id.0])?.pop())
     }
 
-    /// Library view (newest first); kept for eval and older callers.
-    pub fn library_page(&self, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
-        self.page(&View::All, offset, limit)
-    }
-
-    /// One page of a view in its natural order (see [`Store::page_sorted`]).
-    pub fn page(&self, view: &View, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
-        self.page_sorted(view, Sort::Newest, offset, limit)
-    }
-
     /// One page of a view: one row per distinct content (its lowest visible id; within a folder view,
     /// the lowest id in that folder). `Newest` is each view's natural order (capture time, else modified time,
     /// for the library and folders; added-to-collection time for Favorites and albums; added-to-library time for

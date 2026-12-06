@@ -1,6 +1,6 @@
 mod common;
 use common::{seed, store_with_source};
-use opal_core::store::View;
+use opal_core::store::{Sort, View};
 use std::path::Path;
 
 #[test]
@@ -11,12 +11,12 @@ fn favorite_is_per_content_and_idempotent() {
     seed(&s, &src, "b.png", b"b");
     s.set_favorite(std::slice::from_ref(&a), true).unwrap();
     s.set_favorite(std::slice::from_ref(&a), true).unwrap();
-    let favs = s.page(&View::Favorites, 0, 10).unwrap();
+    let favs = s.page_sorted(&View::Favorites, Sort::Newest, 0, 10).unwrap();
     assert_eq!(favs.len(), 1);
     assert!(favs[0].favorite);
-    assert!(s.page(&View::All, 0, 10).unwrap().iter().any(|r| r.favorite && r.file.content_hash == a));
+    assert!(s.page_sorted(&View::All, Sort::Newest, 0, 10).unwrap().iter().any(|r| r.favorite && r.file.content_hash == a));
     s.set_favorite(&[a], false).unwrap();
-    assert!(s.page(&View::Favorites, 0, 10).unwrap().is_empty());
+    assert!(s.page_sorted(&View::Favorites, Sort::Newest, 0, 10).unwrap().is_empty());
 }
 
 #[test]
@@ -31,9 +31,9 @@ fn album_lifecycle() {
     assert_eq!(s.albums_for(&a).unwrap(), vec![id]);
     s.rename_album(id, "Loss").unwrap();
     assert_eq!(s.albums().unwrap()[0].name, "Loss");
-    assert_eq!(s.page(&View::Album(id), 0, 10).unwrap().len(), 1);
+    assert_eq!(s.page_sorted(&View::Album(id), Sort::Newest, 0, 10).unwrap().len(), 1);
     s.remove_from_album(id, &[a]).unwrap();
-    assert!(s.page(&View::Album(id), 0, 10).unwrap().is_empty());
+    assert!(s.page_sorted(&View::Album(id), Sort::Newest, 0, 10).unwrap().is_empty());
     s.delete_album(id).unwrap();
     assert!(s.albums().unwrap().is_empty());
 }
@@ -44,9 +44,9 @@ fn views_filter_by_folder() {
     let other = s.add_source("other", Path::new("/other")).unwrap();
     seed(&s, &src, "a.png", b"a");
     seed(&s, &other, "b.png", b"b");
-    assert_eq!(s.page(&View::Folder(other.clone()), 0, 10).unwrap().len(), 1);
-    assert_eq!(s.page(&View::All, 0, 10).unwrap().len(), 2);
-    assert_eq!(s.page(&View::Recent, 0, 10).unwrap().len(), 2);
+    assert_eq!(s.page_sorted(&View::Folder(other.clone()), Sort::Newest, 0, 10).unwrap().len(), 1);
+    assert_eq!(s.page_sorted(&View::All, Sort::Newest, 0, 10).unwrap().len(), 2);
+    assert_eq!(s.page_sorted(&View::Recent, Sort::Newest, 0, 10).unwrap().len(), 2);
 }
 
 fn names(rows: Vec<opal_core::store::ImageRow>) -> Vec<String> {
@@ -72,7 +72,6 @@ fn dated(s: &opal_core::store::Store, src: &opal_core::types::SourceId, n: usize
 
 #[test]
 fn sort_oldest_reverses_newest() {
-    use opal_core::store::Sort;
     let (s, src) = store_with_source(Path::new("/lib"));
     dated(&s, &src, 5);
     let newest = names(s.page_sorted(&View::All, Sort::Newest, 0, 10).unwrap());
@@ -84,7 +83,6 @@ fn sort_oldest_reverses_newest() {
 
 #[test]
 fn shuffle_is_stable_per_seed_and_differs_across_seeds() {
-    use opal_core::store::Sort;
     let (s, src) = store_with_source(Path::new("/lib"));
     dated(&s, &src, 30);
     let pages = |seed| -> Vec<String> { (0..3).flat_map(|p| names(s.page_sorted(&View::All, Sort::Shuffle(seed), p * 10, 10).unwrap())).collect() };
@@ -97,7 +95,6 @@ fn shuffle_is_stable_per_seed_and_differs_across_seeds() {
 
 #[test]
 fn shuffle_works_for_large_seeds() {
-    use opal_core::store::Sort;
     let (s, src) = store_with_source(Path::new("/lib"));
     dated(&s, &src, 30);
     let by_id: Vec<String> = (0..30).map(|i| format!("{i:02}.png")).collect();

@@ -123,8 +123,9 @@ impl Tier1<'_> {
         let scratch = Scratch(std::env::temp_dir().join(format!("opal-upright-{}", std::process::id())));
         let pool = rayon::ThreadPoolBuilder::new().num_threads(crate::runtime::ocr_threads()).build().map_err(|e| Error::Ocr(e.to_string()))?;
 
-        let mut meter = self.meter(Stage::Ocr, self.ocr.engine_id(), on_progress)?;
-        for chunk in self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?.chunks(OCR_CHUNK) {
+        let work = self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?;
+        let mut meter = self.meter(Stage::Ocr, work.len(), on_progress);
+        for chunk in work.chunks(OCR_CHUNK) {
             self.wait(cancel, &meter)?;
             // With a degraded engine, text already read by its fallback is kept rather than read again.
             let fallback = format!("{}-fast", self.ocr.engine_id());
@@ -172,8 +173,9 @@ impl Tier1<'_> {
             meter.tick(ok + skipped, bad);
         }
 
-        let mut meter = self.meter(Stage::TextEmbed, self.text.model_id(), on_progress)?;
-        for chunk in self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?.chunks(EMBED_CHUNK) {
+        let work = self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?;
+        let mut meter = self.meter(Stage::TextEmbed, work.len(), on_progress);
+        for chunk in work.chunks(EMBED_CHUNK) {
             self.wait(cancel, &meter)?;
             let (ok, bad) = self.embed_text_chunk(chunk)?;
             stats.text_embedded += ok;
@@ -181,8 +183,9 @@ impl Tier1<'_> {
             meter.tick(chunk.len() - bad, bad);
         }
 
-        let mut meter = self.meter(Stage::ImageEmbed, self.image.model_id(), on_progress)?;
-        for chunk in self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?.chunks(IMAGE_CHUNK) {
+        let work = self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?;
+        let mut meter = self.meter(Stage::ImageEmbed, work.len(), on_progress);
+        for chunk in work.chunks(IMAGE_CHUNK) {
             self.wait(cancel, &meter)?;
             // A turned copy that cannot be made means pixels that cannot be decoded: the original then fails
             // the same way and is reported as usual.
@@ -218,12 +221,13 @@ impl Tier1<'_> {
     /// Finds the faces in each photo, keeps them with a small picture of each, then groups them into people.
     fn find_faces(&self, pass: &FacePass, pool: &rayon::ThreadPool, scratch: &std::path::Path, cancel: &CancelToken, on_progress: &dyn Fn(Progress), stats: &mut Tier1Stats) -> Result<()> {
         let id = pass.finder.model_id();
-        let mut meter = self.meter(Stage::Faces, id, on_progress)?;
+        let work = self.store.pending(Stage::Faces, id, usize::MAX)?;
+        let mut meter = self.meter(Stage::Faces, work.len(), on_progress);
         if meter.total == 0 {
             return Ok(());
         }
         let _ = std::fs::create_dir_all(pass.crops);
-        for chunk in self.store.pending(Stage::Faces, id, usize::MAX)?.chunks(FACE_CHUNK) {
+        for chunk in work.chunks(FACE_CHUNK) {
             self.wait(cancel, &meter)?;
             let (videos, chunk): (Vec<&WorkItem>, Vec<&WorkItem>) = chunk.iter().partition(|w| crate::library::is_video(&w.abs_path));
             for w in &videos {
@@ -276,9 +280,8 @@ impl Tier1<'_> {
         }
     }
 
-    fn meter<'p>(&self, stage: Stage, model_id: &str, on_progress: &'p dyn Fn(Progress)) -> Result<Meter<'p>> {
-        let total = self.store.pending(stage, model_id, usize::MAX)?.len();
-        Ok(Meter { stage, total, done: 0, failed: 0, start: Instant::now(), on_progress })
+    fn meter<'p>(&self, stage: Stage, total: usize, on_progress: &'p dyn Fn(Progress)) -> Meter<'p> {
+        Meter { stage, total, done: 0, failed: 0, start: Instant::now(), on_progress }
     }
 
     /// Embeds OCR text for the chunk; images without meaningful text are marked done without a vector.
