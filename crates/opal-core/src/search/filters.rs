@@ -32,6 +32,9 @@ pub(crate) fn has_text(ocr: &str) -> bool {
 /// camera) its facts.
 pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>) -> bool {
     let rel = &row.file.rel_path;
+    if plan.min_rating.is_some_and(|n| row.rating < n) || plan.flag.is_some_and(|f| row.flag != f) {
+        return false;
+    }
     if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| is_kind(rel, k)) {
         return false;
     }

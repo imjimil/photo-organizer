@@ -246,3 +246,21 @@ fn text_lines_are_kept_until_the_words_change() {
     s.put_ocr(&h, "vision", "stop").unwrap();
     assert_eq!(s.ocr_lines(&h).unwrap(), None, "new words: old boxes dropped");
 }
+
+#[test]
+fn ratings_and_flags_follow_the_content() {
+    use opal_core::store::Flag;
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"same");
+    let copy = seed(&s, &src, "b/a-copy.png", b"same");
+    assert_eq!(h, copy);
+    s.set_rating(std::slice::from_ref(&h), 4).unwrap();
+    s.set_flag(std::slice::from_ref(&h), Flag::Pick).unwrap();
+    for r in s.images_for_hash(&h).unwrap() {
+        assert_eq!((r.rating, r.flag), (4, Flag::Pick), "{}", r.file.rel_path);
+    }
+    s.set_rating(std::slice::from_ref(&h), 9).unwrap(); // clamped
+    s.set_flag(std::slice::from_ref(&h), Flag::None).unwrap();
+    let r = &s.images_for_hash(&h).unwrap()[0];
+    assert_eq!((r.rating, r.flag), (5, Flag::None));
+}

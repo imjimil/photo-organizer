@@ -213,3 +213,19 @@ fn line_boxes_for_older_photos_are_read_on_first_view() {
     let failing = FakeOcr([(row.abs_path.clone(), None)].into());
     assert!(lines_for(&lib.store, &failing, &h, &row.abs_path).unwrap().is_empty());
 }
+
+#[test]
+fn ratings_and_flags_filter_results() {
+    use opal_core::store::Flag;
+    let lib = Lib::new(&[("a.png", Some("sun")), ("b.png", Some("sun")), ("c.png", Some("sun"))]);
+    let hash = |name: &str| lib.store.recent_images(10).unwrap().into_iter().find(|r| r.file.rel_path == name).unwrap().file.content_hash;
+    lib.store.set_rating(&[hash("a.png")], 5).unwrap();
+    lib.store.set_rating(&[hash("b.png")], 3).unwrap();
+    lib.store.set_flag(&[hash("c.png")], Flag::Reject).unwrap();
+    let mut three = lib.search("3 stars");
+    three.sort();
+    assert_eq!(three, ["a.png", "b.png"]);
+    assert_eq!(lib.search("5 stars"), ["a.png"]);
+    assert_eq!(lib.search("rejected"), ["c.png"]);
+    assert_eq!(lib.search("\"sun\" flag:reject"), ["c.png"]);
+}

@@ -75,3 +75,19 @@ fn cameras_and_kinds() {
     assert_eq!(plan("photos of dogs").kinds, [Kind::Photo]);
     assert_eq!(plan("photos of dogs").meaning_text, "of dogs");
 }
+
+#[test]
+fn ratings_and_flags() {
+    use opal_core::store::Flag;
+    let p = plan("beach 4 stars");
+    assert_eq!((p.min_rating, p.meaning_text.as_str()), (Some(4), "beach"));
+    assert_eq!(p.understood[0].label, "★★★★ and up");
+    assert_eq!(plan("5 star").min_rating, Some(5));
+    assert_eq!(plan("rating:3").min_rating, Some(3));
+    assert_eq!(plan("picks").flag, Some(Flag::Pick));
+    assert_eq!(plan("rejected photos").flag, Some(Flag::Reject));
+    assert_eq!(plan("flag:reject").flag, Some(Flag::Reject));
+    assert_eq!(plan("4 stars").mode, SearchMode::FilterOnly);
+    // A number alone is just a word.
+    assert_eq!(plan("4 seasons").min_rating, None);
+}

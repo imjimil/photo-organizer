@@ -20,7 +20,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// Bump when [`crate::library::meta`] learns something new: rows probed with an older version are read again.
 pub const META_VERSION: i64 = 1;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -84,6 +84,37 @@ pub struct ImageRow {
     pub taken_at: Option<i64>,
     /// Length, for videos.
     pub duration_ms: Option<u64>,
+    /// Stars, 0 (unrated) to 5.
+    pub rating: u8,
+    pub flag: Flag,
+}
+
+/// A pick or reject mark, as in Lightroom and Capture One (P / X / U).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Flag {
+    #[default]
+    None,
+    Pick,
+    Reject,
+}
+
+impl Flag {
+    pub(crate) fn to_i64(self) -> i64 {
+        match self {
+            Flag::None => 0,
+            Flag::Pick => 1,
+            Flag::Reject => -1,
+        }
+    }
+
+    pub(crate) fn from_i64(v: i64) -> Flag {
+        match v {
+            1 => Flag::Pick,
+            -1 => Flag::Reject,
+            _ => Flag::None,
+        }
+    }
 }
 
 /// Order of a page. `Shuffle` carries a seed so paging through one shuffle is consistent.
@@ -341,8 +372,10 @@ impl Store {
         let conn = self.conn();
         let sql = format!(
             "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path,
-                    th.width, th.height, f.content_hash IS NOT NULL, i.taken_at, m.duration_ms
+                    th.width, th.height, f.content_hash IS NOT NULL, i.taken_at, m.duration_ms,
+                    COALESCE(k.rating, 0), COALESCE(k.flag, 0)
              FROM images i JOIN sources s ON s.id = i.source_id
+             LEFT JOIN marks k ON k.content_hash = i.content_hash
              LEFT JOIN media m ON m.content_hash = i.content_hash
              LEFT JOIN thumbs th ON th.content_hash = i.content_hash
              LEFT JOIN favorites f ON f.content_hash = i.content_hash
@@ -361,6 +394,8 @@ impl Store {
                 favorite: r.get(11)?,
                 taken_at: r.get(12)?,
                 duration_ms: r.get::<_, Option<i64>>(13)?.map(|d| d as u64),
+                rating: r.get::<_, i64>(14)?.clamp(0, 5) as u8,
+                flag: Flag::from_i64(r.get(15)?),
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
                     rel_path: rel,

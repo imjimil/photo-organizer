@@ -1,3 +1,4 @@
+import type { Flag } from './lib/marks'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { isMac } from './lib/platform'
@@ -25,6 +26,9 @@ export interface Card {
   /** The file could not be decoded; its reason is in the attention list. */
   unreadable?: boolean
   favorite: boolean
+  /** Stars 0–5. */
+  rating?: number
+  flag?: Flag
   matched: Matched[]
 }
 
@@ -54,7 +58,7 @@ export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } |
 
 /** A filter read from plain language ("last summer" → Summer 2026), shown as a removable chip. */
 export interface Understood {
-  what: 'date' | 'kind' | 'camera'
+  what: 'date' | 'kind' | 'camera' | 'rating' | 'flag'
   label: string
   /** The words of the query it came from. */
   text: string
@@ -238,6 +242,8 @@ export interface Api {
   window: NativeWindow
   trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
+  setRating(ids: number[], stars: number): Promise<void>
+  setFlag(ids: number[], flag: Flag): Promise<void>
   albums(): Promise<Album[]>
   createAlbum(name: string): Promise<number>
   renameAlbum(id: number, name: string): Promise<void>
@@ -298,6 +304,8 @@ const tauri: Api = {
   },
   trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
+  setRating: (ids, stars) => invoke('set_rating', { ids, stars }),
+  setFlag: (ids, flag) => invoke('set_flag', { ids, flag }),
   albums: () => invoke('albums'),
   createAlbum: (name) => invoke('create_album', { name }),
   renameAlbum: (id, name) => invoke('rename_album', { id, name }),

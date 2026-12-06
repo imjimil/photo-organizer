@@ -74,6 +74,14 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
   Settings ▸ Need attention. The viewer says "Opal can't open name" with Open in Default App.
 - Tiles fall back to the original file only when the web view can show it (not RAW, not video).
 
+## Ratings and flags
+
+Stars 0–5 and a pick/reject flag, per content (all copies), as in Lightroom and Capture One: 1–5 rate the
+selection or focused tile (the same number again clears; 0 stays "fit" in the viewer), P / X / U pick, reject,
+clear. Tiles show a small dark badge top right (flag glyph, stars); rejected tiles dim and desaturate; the list
+shows marks after the name. The info panel has five stars and Pick / Reject toggles above the facts. Search
+reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`.
+
 ## Viewer
 
 Follows the appearance; image fit with margin; opens and closes as a zoom from its tile (from the thumbnail in

@@ -2465,3 +2465,41 @@ button.stat {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+
+/* Stars and flags on tiles (top right) and after the name in the list. */
+.tile .marks {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 9px;
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: #fff;
+  background: rgb(0 0 0 / 38%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.tile .marks .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.tile.row .marks {
+  position: static;
+  margin-left: 8px;
+  color: var(--label-2);
+  background: none;
+  backdrop-filter: none;
+}
+
+.tile.rejected > img,
+.tile.rejected .row-thumb {
+  opacity: 0.4;
+  filter: grayscale(0.6);
+}

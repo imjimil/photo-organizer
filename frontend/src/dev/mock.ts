@@ -1,3 +1,4 @@
+import type { Flag } from '../lib/marks'
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
 // Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
@@ -13,6 +14,11 @@ const NOW = Math.floor(Date.now() / 1000)
 rows.forEach((r, i) => (r.taken = NOW - i * 6 * 86_400 - (i % 5) * 3_600))
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
+const ratings = new Map<number, number>(rows.slice(0, 12).map((r, i) => [r.id, (i % 5) + 1]))
+const flags = new Map<number, Flag>([
+  [rows[1].id, 'pick'],
+  [rows[4].id, 'reject'],
+])
 let albums: (Album & { ids: number[] })[] = [
   { id: 1, name: 'Grief', count: 0, cover: null, ids: rows.slice(10, 22).map((r) => r.id) },
   { id: 2, name: 'Courage', count: 0, cover: null, ids: rows.slice(40, 48).map((r) => r.id) },
@@ -21,7 +27,7 @@ let albums: (Album & { ids: number[] })[] = [
 const card = (r: Row, matched: Card['matched'] = []): Card => {
   const { text, ...c } = r
   void text
-  return { ...c, favorite: favs.has(r.id), matched }
+  return { ...c, favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', matched }
 }
 
 let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }
@@ -218,6 +224,12 @@ export const mock: Api = {
   },
   async setFavorite(ids, on) {
     ids.forEach((id) => (on ? favs.add(id) : favs.delete(id)))
+  },
+  async setRating(ids, stars) {
+    ids.forEach((id) => ratings.set(id, stars))
+  },
+  async setFlag(ids, flag) {
+    ids.forEach((id) => flags.set(id, flag))
   },
   async albums() {
     return albums.map((a) => {

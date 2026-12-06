@@ -386,7 +386,10 @@ const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOp
         <Thumb card={card} small loaded={loaded} onLoad={() => setLoaded(true)} />
         {card.video && <Icon name="play" filled className="row-play" />}
       </div>
-      <span className="row-name">{card.name}</span>
+      <span className="row-name">
+        {card.name}
+        <Marks card={card} />
+      </span>
       <span className="row-date">{dateOf(card).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
       <span className="row-kind">{kind}</span>
       <span className="row-folder">{card.folder}</span>
@@ -406,6 +409,20 @@ const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOp
     </div>
   )
 })
+
+/** Stars and the pick/reject flag, when set. */
+function Marks({ card }: { card: Card }) {
+  const stars = card.rating ?? 0
+  if (!stars && (card.flag ?? 'none') === 'none') return null
+  const flag = card.flag === 'pick' ? 'Pick' : card.flag === 'reject' ? 'Rejected' : null
+  return (
+    <span className="marks" aria-label={[stars && `${stars} of 5 stars`, flag].filter(Boolean).join(', ')}>
+      {card.flag === 'pick' && <Icon name="flag" filled />}
+      {card.flag === 'reject' && <Icon name="reject" />}
+      {stars > 0 && <span className="stars">{'★'.repeat(stars)}</span>}
+    </span>
+  )
+}
 
 interface TileProps {
   card: Card
@@ -429,7 +446,7 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
   const small = box.width < 120 || box.height < 90
   return (
     <div
-      className={['tile', selected && 'selected', hidden && 'hidden', feature && 'feature', small && 'small'].filter(Boolean).join(' ')}
+      className={['tile', selected && 'selected', hidden && 'hidden', feature && 'feature', small && 'small', card.flag === 'reject' && 'rejected'].filter(Boolean).join(' ')}
       style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
       tabIndex={0}
       role="button"
@@ -476,6 +493,7 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
         </button>
       )}
       {small && card.favorite && <Icon name="heart" filled className="fav-mark" />}
+      {!small && <Marks card={card} />}
       {card.video && (
         <span className="duration" aria-label={`Video, ${durationLabel(card.duration)}`}>
           <Icon name="play" filled />

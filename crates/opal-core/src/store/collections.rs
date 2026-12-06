@@ -1,7 +1,7 @@
 //! Favorites and albums, keyed by content so they survive renames, moves and copies.
 use rusqlite::{params, OptionalExtension};
 
-use super::{now, Album, Store};
+use super::{now, Album, Flag, Store};
 use crate::error::Result;
 use crate::types::ContentHash;
 
@@ -15,6 +15,29 @@ impl Store {
             } else {
                 tx.execute("DELETE FROM favorites WHERE content_hash = ?", [&h.0])?;
             }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stars for every copy of these contents; above 5 counts as 5.
+    pub fn set_rating(&self, hashes: &[ContentHash], stars: u8) -> Result<()> {
+        self.set_mark(hashes, "rating", i64::from(stars.min(5)))
+    }
+
+    pub fn set_flag(&self, hashes: &[ContentHash], flag: Flag) -> Result<()> {
+        self.set_mark(hashes, "flag", flag.to_i64())
+    }
+
+    fn set_mark(&self, hashes: &[ContentHash], column: &str, value: i64) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let sql = format!(
+            "INSERT INTO marks (content_hash, {column}, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (content_hash) DO UPDATE SET {column} = ?2, updated_at = ?3"
+        );
+        for h in hashes {
+            tx.execute(&sql, params![h.0, value, now()])?;
         }
         tx.commit()?;
         Ok(())

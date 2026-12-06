@@ -20,6 +20,7 @@ import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
+import { markFor, starsLabel, type Mark } from './lib/marks'
 import { withoutWords } from './lib/palette'
 import { monthStart, type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
@@ -428,6 +429,21 @@ export default function App() {
     toast(on ? (ids.length === 1 ? 'Added to Favorites' : `${ids.length} added to Favorites`) : 'Removed from Favorites')
   }
 
+  /** What a mark key applies to: the selection, else the focused tile. */
+  const markTarget = (): Card[] => {
+    if (selection.size) return shown.filter((c) => selection.has(c.id))
+    const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
+    return Number.isFinite(i) && shown[i] ? [shown[i]] : []
+  }
+
+  const mark = async (ids: number[], m: Mark) => {
+    if (!ids.length) return
+    patchCards(ids, m)
+    await ('rating' in m ? api.setRating(ids, m.rating) : api.setFlag(ids, m.flag))
+    const n = ids.length > 1 ? ` (${ids.length} items)` : ''
+    toast(('rating' in m ? starsLabel(m.rating) : m.flag === 'pick' ? 'Marked as pick' : m.flag === 'reject' ? 'Marked as rejected' : 'Flag cleared') + n)
+  }
+
   const addToAlbum = async (album: Album | 'new', ids: number[]) => {
     let id: number
     let name: string
@@ -697,6 +713,13 @@ export default function App() {
       else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
       else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
       else if (e.key === 'Escape' && similarTo && !typing) setSimilarTo(null)
+      else if (!cmd && !e.altKey && !typing && markTarget().length && markFor(e.key, markTarget()[0].rating ?? 0)) {
+        const targets = markTarget()
+        void mark(
+          targets.map((c) => c.id),
+          markFor(e.key, targets.every((c) => c.rating === targets[0].rating) ? (targets[0].rating ?? 0) : -1)!,
+        )
+      }
       else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
         const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
         if (Number.isFinite(i)) openAt(i)
@@ -909,7 +932,10 @@ export default function App() {
           <div className="filters" role="group" aria-label="Filter results">
             {result?.understood?.map((u) => (
               <span key={u.text} className="chip understood" title={`Understood “${u.text}”`}>
-                <Icon name={u.what === 'date' ? 'calendar' : u.what === 'camera' ? 'camera' : u.label === 'Videos' ? 'play' : 'image'} filled={u.label === 'Videos'} />
+                <Icon
+                  name={u.what === 'date' ? 'calendar' : u.what === 'camera' ? 'camera' : u.what === 'rating' ? 'star' : u.what === 'flag' ? (u.label === 'Picks' ? 'flag' : 'reject') : u.label === 'Videos' ? 'play' : 'image'}
+                  filled={u.label === 'Videos' || u.what === 'rating'}
+                />
                 {u.label}
                 <button aria-label={`Remove ${u.label}`} onClick={() => onQuery(withoutWords(query, u.text))}>
                   <Icon name="close" />
@@ -1049,6 +1075,7 @@ export default function App() {
           onIndex={(index) => setViewer((v) => v && { ...v, index })}
           onClosed={() => setViewer(null)}
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
+          onMark={(c, m) => void mark([c.id], m)}
           onCopyText={(ids) => void doCopyText(ids)}
           onCopyImage={(c) => void doCopyImage(c)}
           onMenu={(x, y, entries) => setMenu({ x, y, entries })}

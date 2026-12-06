@@ -41,6 +41,9 @@ pub struct SearchPlan {
     pub kinds: Vec<Kind>,
     /// Matched against the camera make and model.
     pub camera: Option<String>,
+    /// At least this many stars.
+    pub min_rating: Option<u8>,
+    pub flag: Option<crate::store::Flag>,
     /// Plain-language filters read from the query, for the app to show (and let the user remove).
     pub understood: Vec<Understood>,
     #[serde(rename = "match")]
@@ -170,6 +173,14 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
                         p.camera = Some(c);
                         ("camera", label)
                     }
+                    Reading::Rating(n) => {
+                        p.min_rating = Some(n);
+                        ("rating", super::understand::stars_label(n))
+                    }
+                    Reading::Flag(f, label) => {
+                        p.flag = Some(f);
+                        ("flag", label)
+                    }
                 };
                 p.understood.push(Understood { what: what.into(), label, text });
                 i += n - 1;
@@ -200,6 +211,15 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
                 "strict" => p.match_level = MatchLevel::Strict,
                 _ => {}
             }
+        } else if let Some(n) = lower.strip_prefix("rating:").and_then(|v| v.trim_end_matches('+').parse::<u8>().ok()) {
+            p.min_rating = Some(n.min(5));
+        } else if let Some(f) = lower.strip_prefix("flag:") {
+            p.flag = match f {
+                "pick" | "picks" | "picked" => Some(crate::store::Flag::Pick),
+                "reject" | "rejects" | "rejected" => Some(crate::store::Flag::Reject),
+                "none" => Some(crate::store::Flag::None),
+                _ => p.flag,
+            };
         } else if lower.starts_with("camera:") {
             p.camera = Some(after("camera:")).filter(|v| !v.is_empty()).or(p.camera.take());
         } else if lower == "has:text" {

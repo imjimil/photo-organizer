@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { markFor, type Mark } from '../lib/marks'
 import { api, fullPath, isMac, mod, revealLabel, type Album, type Card, type Detail, type TextLine } from '../api'
 import { dateOf, longDate } from '../lib/dates'
 import { cameraLine, exposureLine, placeLine } from '../lib/facts'
@@ -22,6 +23,8 @@ interface Props {
   onIndex: (i: number) => void
   onClosed: () => void
   onFavorite: (card: Card) => void
+  /** Stars or a pick/reject flag for this photo. */
+  onMark: (card: Card, mark: Mark) => void
   onCopyText: (ids: number[]) => void
   onCopyImage: (card: Card) => void
   onMenu: (x: number, y: number, entries: MenuEntry[]) => void
@@ -237,7 +240,7 @@ export function Viewer(p: Props) {
     return actual >= 1.6 ? Math.min(actual, MAX_ZOOM) : 2.5
   }
 
-  const { onIndex, onInfo, onFavorite, onCopyText, infoOpen, cards, index } = p
+  const { onIndex, onInfo, onFavorite, onMark, onCopyText, infoOpen, cards, index } = p
   const closeRef = useRef(close)
   useEffect(() => {
     closeRef.current = close
@@ -256,6 +259,7 @@ export function Viewer(p: Props) {
       else if (e.key === 'i' && cmd) onInfo(!infoOpen)
       else if (e.key === 'c' && cmd && !window.getSelection()?.toString()) onCopyText([cards[index].id])
       else if ((e.key === '.' || e.key === 'f') && !cmd) onFavorite(cards[index])
+      else if (!cmd && !e.altKey && markFor(e.key, cards[index].rating ?? 0)) onMark(cards[index], markFor(e.key, cards[index].rating ?? 0)!)
       else if ((e.key === '=' || e.key === '+') && !cmd) zoomAt(zoom.s * 1.6, cx, cy, true)
       else if (e.key === '-' && !cmd) zoomAt(zoom.s / 1.6, cx, cy, true)
       else if (e.key === '0' && !cmd) zoomAt(1, cx, cy, true)
@@ -528,6 +532,30 @@ export function Viewer(p: Props) {
               <p className="words-empty">No words in this image.</p>
             )}
           </section>
+
+          <div className="rate" role="group" aria-label="Rating and flag">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                className={n <= (card.rating ?? 0) ? 'star on' : 'star'}
+                aria-label={`${n} ${n === 1 ? 'star' : 'stars'}`}
+                aria-pressed={card.rating === n}
+                title={`${n} ${n === 1 ? 'star' : 'stars'} (${n})`}
+                onClick={() => p.onMark(card, { rating: card.rating === n ? 0 : n })}
+              >
+                <Icon name="star" filled={n <= (card.rating ?? 0)} />
+              </button>
+            ))}
+            <span className="rate-gap" />
+            <button className={card.flag === 'pick' ? 'flag on' : 'flag'} aria-pressed={card.flag === 'pick'} title="Pick (P)" onClick={() => p.onMark(card, { flag: card.flag === 'pick' ? 'none' : 'pick' })}>
+              <Icon name="flag" filled={card.flag === 'pick'} />
+              Pick
+            </button>
+            <button className={card.flag === 'reject' ? 'flag reject on' : 'flag reject'} aria-pressed={card.flag === 'reject'} title="Reject (X)" onClick={() => p.onMark(card, { flag: card.flag === 'reject' ? 'none' : 'reject' })}>
+              <Icon name="reject" />
+              Reject
+            </button>
+          </div>
 
           <ul className="facts">
             <li>

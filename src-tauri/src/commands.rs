@@ -49,6 +49,9 @@ pub struct Card {
     /// The file could not be decoded (no size was recorded); the reason is in the attention list.
     unreadable: bool,
     favorite: bool,
+    /// Stars 0–5, and "none" | "pick" | "reject".
+    rating: u8,
+    flag: opal_core::store::Flag,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
 }
@@ -73,6 +76,8 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         duration: r.duration_ms,
         unreadable: r.file.width.is_none(),
         favorite: r.favorite,
+        rating: r.rating,
+        flag: r.flag,
         matched: vec![],
     }
 }
@@ -143,6 +148,16 @@ fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
 #[tauri::command]
 pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
     engine.store.set_favorite(&hashes(&engine, &ids)?, on).map_err(s)
+}
+
+#[tauri::command]
+pub fn set_rating(engine: Eng<'_>, ids: Vec<i64>, stars: u8) -> Res<()> {
+    engine.store.set_rating(&hashes(&engine, &ids)?, stars).map_err(s)
+}
+
+#[tauri::command]
+pub fn set_flag(engine: Eng<'_>, ids: Vec<i64>, flag: opal_core::store::Flag) -> Res<()> {
+    engine.store.set_flag(&hashes(&engine, &ids)?, flag).map_err(s)
 }
 
 #[derive(Serialize)]

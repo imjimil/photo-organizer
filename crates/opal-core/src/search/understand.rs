@@ -27,6 +27,19 @@ pub(crate) enum Reading {
     Date(Option<NaiveDate>, Option<NaiveDate>, String),
     Kind(Kind, String),
     Camera(String),
+    /// At least this many stars.
+    Rating(u8),
+    Flag(crate::store::Flag, String),
+}
+
+/// "★★★ and up" (or "★★★★★" for five, which has no "up").
+pub(crate) fn stars_label(n: u8) -> String {
+    let stars = "★".repeat(n as usize);
+    if n >= 5 {
+        stars
+    } else {
+        format!("{stars} and up")
+    }
 }
 
 const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -104,6 +117,15 @@ pub(crate) fn read(w: &[String], original: &[String], today: NaiveDate) -> Optio
             }
             return span(i, Reading::Camera(original[start..i].join(" ")));
         }
+    }
+    // Ratings and flags: "4 stars", "5 star", "picks", "rejected".
+    if let (Ok(n @ 1..=5), Some("star" | "stars")) = (first.parse::<u8>(), at(1)) {
+        return span(2, Reading::Rating(n));
+    }
+    match first {
+        "picks" | "picked" => return span(1, Reading::Flag(crate::store::Flag::Pick, "Picks".into())),
+        "rejects" | "rejected" => return span(1, Reading::Flag(crate::store::Flag::Reject, "Rejected".into())),
+        _ => {}
     }
     // Kinds.
     let kind = match first {

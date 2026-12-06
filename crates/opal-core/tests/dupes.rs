@@ -85,6 +85,8 @@ fn row(id: i64, path: &std::path::Path) -> opal_core::store::ImageRow {
         favorite: false,
         taken_at: None,
         duration_ms: None,
+        rating: 0,
+        flag: Default::default(),
     }
 }
 
