@@ -8,7 +8,7 @@ venv/
 
 # Runtime data
 my_quote_library/
-data/
+/data/
 .cache/
 deleted_duplicates.json
 duplicates_report.json
