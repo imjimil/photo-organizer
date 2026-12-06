@@ -64,14 +64,11 @@ pub fn duplicate_groups(store: &Store, image_model: &str, threshold: f32) -> Res
         by_text.entry(words(&store.ocr_text(h)?.unwrap_or_default())).or_default().push((h.clone(), v));
     }
     let mut parent: HashMap<ContentHash, ContentHash> = HashMap::new();
-    for (text, bucket) in &by_text {
+    for (text, bucket) in by_text {
         let min = if text.is_empty() { NEAR_DUP_NO_TEXT.max(threshold) } else { threshold };
-        for (i, (a, va)) in bucket.iter().enumerate() {
-            for (b, vb) in &bucket[i + 1..] {
-                if cosine(va, vb) >= min {
-                    union(&mut parent, a, b);
-                }
-            }
+        let (hashes, vectors): (Vec<ContentHash>, Vec<Vec<f32>>) = bucket.into_iter().unzip();
+        for (i, j) in near_links(&vectors, min) {
+            union(&mut parent, &hashes[i], &hashes[j]);
         }
     }
     let mut groups: BTreeMap<ContentHash, Vec<ImageRow>> = BTreeMap::new();
@@ -83,6 +80,74 @@ pub fn duplicate_groups(store: &Store, image_model: &str, threshold: f32) -> Res
     let mut out: Vec<DupGroup> = groups.into_values().filter(|m| m.len() >= 2).map(|members| DupGroup { members }).collect();
     out.sort_by_key(|g| std::cmp::Reverse(g.members.len()));
     Ok(out)
+}
+
+/// Up to this many vectors every pair is compared; beyond, only those that share a hash band.
+const EXACT_UP_TO: usize = 1500;
+/// Random-hyperplane hashing: vectors whose bits agree in any one band are compared. At cosine 0.97 a bit
+/// differs 8% of the time, so a near copy shares at least one of 24 sixteen-bit bands with odds above 99.9%.
+const BANDS: usize = 24;
+const BAND_BITS: usize = 16;
+
+/// A standard normal number from a deterministic generator (splitmix64, Box–Muller).
+fn gaussian(seed: &mut u64) -> f32 {
+    let mut uniform = || {
+        *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (u, v) = (uniform().max(f64::MIN_POSITIVE), uniform());
+    ((-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()) as f32
+}
+
+/// Pairs `(i, j)`, `i < j`, that join every group of vectors with cosine at least `min` to each other (a
+/// spanning set: transitively, not every close pair). Small sets compare every pair; big ones only pairs that
+/// land in the same bucket of some band, so a 50,000-photo library is not 1.25 billion comparisons.
+fn near_links(vs: &[Vec<f32>], min: f32) -> Vec<(usize, usize)> {
+    let mut parent: Vec<usize> = (0..vs.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut links = Vec::new();
+    let mut link_all = |members: &[usize], parent: &mut Vec<usize>| {
+        for (a, &i) in members.iter().enumerate() {
+            for &j in &members[a + 1..] {
+                let (ri, rj) = (root(parent, i), root(parent, j));
+                if ri != rj && cosine(&vs[i], &vs[j]) >= min {
+                    parent[ri] = rj;
+                    links.push((i.min(j), i.max(j)));
+                }
+            }
+        }
+    };
+    if vs.len() <= EXACT_UP_TO {
+        link_all(&(0..vs.len()).collect::<Vec<_>>(), &mut parent);
+        return links;
+    }
+    // Centre first: image embeddings crowd one side of the sphere, and hyperplanes through the middle of
+    // the crowd split it far better than ones through the origin.
+    let dim = vs[0].len();
+    let mean: Vec<f32> = (0..dim).map(|d| vs.iter().map(|v| v[d]).sum::<f32>() / vs.len() as f32).collect();
+    let centred: Vec<Vec<f32>> = vs.iter().map(|v| v.iter().zip(&mean).map(|(x, m)| x - m).collect()).collect();
+    let mut seed = 0x5EED;
+    let planes: Vec<Vec<f32>> = (0..BANDS * BAND_BITS).map(|_| (0..dim).map(|_| gaussian(&mut seed)).collect()).collect();
+    for band in planes.chunks(BAND_BITS) {
+        let mut buckets: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (i, v) in centred.iter().enumerate() {
+            let key = band.iter().fold(0u32, |k, p| k << 1 | u32::from(v.iter().zip(p).map(|(x, w)| x * w).sum::<f32>() > 0.0));
+            buckets.entry(key).or_default().push(i);
+        }
+        for members in buckets.values().filter(|m| m.len() > 1) {
+            link_all(members, &mut parent);
+        }
+    }
+    links
 }
 
 /// Validates a "move to Trash" request against the current groups and returns the files to move.
@@ -129,4 +194,52 @@ pub fn trash_plan(store: &Store, group: &DupGroup) -> Result<Vec<ImageId>> {
         .or_else(|| group.members.iter().max_by(|a, b| area(a).cmp(&area(b)).then(b.file.mtime.cmp(&a.file.mtime))))
         .map(|m| m.id.clone());
     Ok(group.members.iter().map(|m| m.id.clone()).filter(|id| Some(id) != keep.as_ref()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Deterministic unit vectors; every tenth of the first 300 gets a near copy (cosine about 0.99).
+    fn library(n: usize, dim: usize) -> (Vec<Vec<f32>>, Vec<(usize, usize)>) {
+        let mut seed = 7u64;
+        let unit = |v: Vec<f32>| {
+            let len = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            v.into_iter().map(|x| x / len).collect::<Vec<f32>>()
+        };
+        let mut vs: Vec<Vec<f32>> = (0..n).map(|_| unit((0..dim).map(|_| gaussian(&mut seed)).collect())).collect();
+        let mut copies = Vec::new();
+        for i in (0..300).step_by(10) {
+            let copy = unit(vs[i].iter().map(|x| x + 0.012 * gaussian(&mut seed)).collect());
+            copies.push((i, vs.len()));
+            vs.push(copy);
+        }
+        (vs, copies)
+    }
+
+    fn found(vs: &[Vec<f32>]) -> HashSet<(usize, usize)> {
+        near_links(vs, NEAR_DUP).into_iter().collect()
+    }
+
+    #[test]
+    fn a_big_bucket_finds_every_near_copy_and_nothing_else() {
+        let (vs, copies) = library(4000, 96);
+        assert!(vs.len() > EXACT_UP_TO, "exercises the hashed path");
+        assert_eq!(found(&vs), copies.into_iter().collect());
+    }
+
+    #[test]
+    fn a_small_bucket_compares_every_pair() {
+        let (vs, copies) = library(400, 96);
+        assert_eq!(found(&vs), copies.into_iter().collect());
+    }
+
+    #[test]
+    fn many_identical_photos_link_into_one_group_quickly() {
+        let (mut vs, _) = library(EXACT_UP_TO + 100, 32);
+        let same = vs[0].clone();
+        vs.extend(std::iter::repeat_n(same, 3000));
+        let links = near_links(&vs, NEAR_DUP);
+        assert!(links.len() >= 3000 && links.len() < 3100, "a spanning set of links, not every pair: {}", links.len());
+    }
 }
