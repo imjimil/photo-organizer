@@ -82,6 +82,14 @@ clear. Tiles show a small dark badge top right (flag glyph, stars); rejected til
 shows marks after the name. The info panel has five stars and Pick / Reject toggles above the facts. Search
 reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`.
 
+## Smart albums
+
+A saved search in the sidebar (Smart Albums, sparkle glyph), run each time it opens, so it keeps up with new
+photos, ratings and indexing. "Save as Smart Album" in the filter row of any search; the name comes from the
+understood filters ("Summer 2026 · Screenshots") or the query, and is ready to edit in place. While open, the
+toolbar shows the album's name; editing the query turns it back into plain Results. Context menu: Rename,
+Delete Smart Album….
+
 ## Viewer
 
 Follows the appearance; image fit with margin; opens and closes as a zoom from its tile (from the thumbnail in

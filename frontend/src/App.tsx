@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -100,6 +100,8 @@ export default function App() {
   const [status, setStatus] = useState<IndexStatus>(IDLE)
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
   const [renaming, setRenaming] = useState<number | 'new' | null>(null)
+  const [smartAlbums, setSmartAlbums] = useState<SmartAlbum[]>([])
+  const [renamingSmart, setRenamingSmart] = useState<number | null>(null)
   const [settings, setSettings] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('library')
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
@@ -138,6 +140,8 @@ export default function App() {
   const seq = useRef(0)
 
   const searching = query.trim() !== ''
+  /** The smart album whose search is showing (its query, exactly). */
+  const openSmart = searching ? (smartAlbums.find((a) => a.query === query.trim()) ?? null) : null
   const grouped = !searching && !similarTo && sort.kind === 'newest' && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
   const shown = useMemo(
     () => (similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards),
@@ -203,11 +207,12 @@ export default function App() {
   // ---------- data ----------
 
   const refreshMeta = useCallback(async () => {
-    const [s, o, a] = await Promise.all([api.sources(), api.overview(), api.albums()])
+    const [s, o, a, sm] = await Promise.all([api.sources(), api.overview(), api.albums(), api.smartAlbums()])
     setSources(s)
     setOverview(o)
     setStatus(o.status)
     setAlbums(a)
+    setSmartAlbums(sm)
   }, [])
 
   const viewRef = useRef(view)
@@ -519,6 +524,38 @@ export default function App() {
     }
   }
 
+  const openSmartAlbum = (a: SmartAlbum) => {
+    setSimilarTo(null)
+    setSelection(new Set())
+    setFilter('all')
+    setFolderFilter(null)
+    setQuery(a.query)
+  }
+
+  const saveSmartAlbum = async () => {
+    const q = query.trim()
+    const words = result?.understood?.map((u) => u.label) ?? []
+    const name = words.length && words.join(' ').length >= q.length / 2 ? words.join(' · ') : q.charAt(0).toUpperCase() + q.slice(1)
+    const id = await api.createSmartAlbum(name.slice(0, 60), q)
+    setSmartAlbums(await api.smartAlbums())
+    setRenamingSmart(id) // name it right away, in place
+  }
+
+  const onRenameSmart = async (id: number | null, name?: string) => {
+    if (id !== null && name === undefined) return setRenamingSmart(id)
+    setRenamingSmart(null)
+    if (id === null || !name?.trim()) return
+    await api.renameSmartAlbum(id, name)
+    setSmartAlbums(await api.smartAlbums())
+  }
+
+  const deleteSmartAlbum = async (a: SmartAlbum) => {
+    if (!window.confirm(`Delete the smart album “${a.name}”? No photos are removed.`)) return
+    await api.deleteSmartAlbum(a.id)
+    setSmartAlbums(await api.smartAlbums())
+    toast(`${a.name} deleted`)
+  }
+
   const deleteAlbum = async (a: Album) => {
     if (!window.confirm(`Delete the album “${a.name}”? The photos stay in your library.`)) return
     await api.deleteAlbum(a.id)
@@ -747,7 +784,7 @@ export default function App() {
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
-  const title = similarTo ? 'Similar' : searching ? 'Results' : viewName
+  const title = similarTo ? 'Similar' : openSmart ? openSmart.name : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
     ? `${count(similarTo.cards.length)} alike in look or meaning`
@@ -796,6 +833,21 @@ export default function App() {
         renaming={renaming}
         onView={goTo}
         onRename={onRename}
+        smartAlbums={smartAlbums}
+        openSmart={similarTo ? null : (openSmart?.id ?? null)}
+        renamingSmart={renamingSmart}
+        onSmart={openSmartAlbum}
+        onRenameSmart={(id, name) => void onRenameSmart(id, name)}
+        onSmartMenu={(a, e) =>
+          setMenu({
+            x: e.clientX,
+            y: e.clientY,
+            entries: [
+              { label: 'Rename', icon: 'pencil', run: () => setRenamingSmart(a.id) },
+              { label: 'Delete Smart Album…', icon: 'trash', danger: true, run: () => void deleteSmartAlbum(a) },
+            ],
+          })
+        }
         onAlbumMenu={(a, e) =>
           setMenu({
             x: e.clientX,
@@ -948,6 +1000,12 @@ export default function App() {
                 {f === 'all' ? 'All' : f === 'words' ? 'With words' : 'Images only'}
               </button>
             ))}
+            {!openSmart && result && (
+              <button className="chip save-smart" onClick={() => void saveSmartAlbum()} title="Keep this search in the sidebar; it updates as photos change">
+                <Icon name="sparkle" />
+                Save as Smart Album
+              </button>
+            )}
             {(sources?.length ?? 0) > 1 &&
               sources!.map((s) => (
                 <button key={s.id} className="chip" aria-pressed={folderFilter === s.id} onClick={() => setFolderFilter((f) => (f === s.id ? null : s.id))}>

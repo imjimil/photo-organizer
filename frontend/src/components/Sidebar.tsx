@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react'
-import { isMac, type Album, type DownloadEvent, type IndexStatus, type Overview, type Source, type View } from '../api'
+import { isMac, type Album, type DownloadEvent, type IndexStatus, type Overview, type SmartAlbum, type Source, type View } from '../api'
 import { Icon, type IconName } from './Icon'
 
 interface Props {
@@ -13,6 +13,13 @@ interface Props {
   onView: (v: View) => void
   onRename: (id: number | 'new' | null, name?: string) => void
   onAlbumMenu: (a: Album, e: MouseEvent) => void
+  smartAlbums: SmartAlbum[]
+  /** The smart album whose search is showing. */
+  openSmart: number | null
+  renamingSmart: number | null
+  onSmart: (a: SmartAlbum) => void
+  onRenameSmart: (id: number | null, name?: string) => void
+  onSmartMenu: (a: SmartAlbum, e: MouseEvent) => void
   onFolderMenu: (s: Source, e: MouseEvent) => void
   onAddFolder: () => void
   onPause: () => void
@@ -88,6 +95,31 @@ export function Sidebar(p: Props) {
           {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
           {!p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
         </div>
+
+        {p.smartAlbums.length > 0 && (
+          <div className="side-section">
+            <div className="side-title">Smart Albums</div>
+            {p.smartAlbums.map((a) =>
+              p.renamingSmart === a.id ? (
+                <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRenameSmart(a.id, name)} />
+              ) : (
+                <div
+                  key={a.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    p.onSmartMenu(a, e)
+                  }}
+                  onDoubleClick={() => p.onRenameSmart(a.id)}
+                >
+                  <button className="side-row" aria-current={p.openSmart === a.id} onClick={() => p.onSmart(a)} title={p.compact ? a.name : a.query}>
+                    <Icon name="sparkle" />
+                    <span className="label">{a.name}</span>
+                  </button>
+                </div>
+              ),
+            )}
+          </div>
+        )}
 
         <div className="side-section">
           <div className="side-title">

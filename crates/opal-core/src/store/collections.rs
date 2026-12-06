@@ -1,7 +1,7 @@
 //! Favorites and albums, keyed by content so they survive renames, moves and copies.
 use rusqlite::{params, OptionalExtension};
 
-use super::{now, Album, Flag, Store};
+use super::{now, Album, Flag, SmartAlbum, Store};
 use crate::error::Result;
 use crate::types::ContentHash;
 
@@ -47,6 +47,30 @@ impl Store {
         let conn = self.conn();
         conn.execute("INSERT INTO albums (name, created_at) VALUES (?, ?)", params![name.trim(), now()])?;
         Ok(conn.last_insert_rowid())
+    }
+
+    pub fn create_smart_album(&self, name: &str, query: &str) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute("INSERT INTO smart_albums (name, query, created_at) VALUES (?, ?, ?)", params![name.trim(), query.trim(), now()])?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// By name, case-insensitively, like the sidebar's albums.
+    pub fn smart_albums(&self) -> Result<Vec<SmartAlbum>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, name, query FROM smart_albums ORDER BY name COLLATE NOCASE, id")?;
+        let rows = stmt.query_map([], |r| Ok(SmartAlbum { id: r.get(0)?, name: r.get(1)?, query: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn rename_smart_album(&self, id: i64, name: &str) -> Result<()> {
+        self.conn().execute("UPDATE smart_albums SET name = ? WHERE id = ?", params![name.trim(), id])?;
+        Ok(())
+    }
+
+    pub fn delete_smart_album(&self, id: i64) -> Result<()> {
+        self.conn().execute("DELETE FROM smart_albums WHERE id = ?", [id])?;
+        Ok(())
     }
 
     pub fn rename_album(&self, id: i64, name: &str) -> Result<()> {

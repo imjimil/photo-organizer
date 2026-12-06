@@ -20,7 +20,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// Bump when [`crate::library::meta`] learns something new: rows probed with an older version are read again.
 pub const META_VERSION: i64 = 1;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -142,6 +142,14 @@ pub struct Album {
     pub name: String,
     pub count: usize,
     pub cover: Option<ContentHash>,
+}
+
+/// A saved search shown as an album.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SmartAlbum {
+    pub id: i64,
+    pub name: String,
+    pub query: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]

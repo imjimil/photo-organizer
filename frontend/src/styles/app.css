@@ -2503,3 +2503,15 @@ button.stat {
   opacity: 0.4;
   filter: grayscale(0.6);
 }
+
+.chip.save-smart {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+}
+
+.chip.save-smart .icon {
+  width: 12px;
+  height: 12px;
+}

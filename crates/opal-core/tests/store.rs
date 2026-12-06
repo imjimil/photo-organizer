@@ -264,3 +264,16 @@ fn ratings_and_flags_follow_the_content() {
     let r = &s.images_for_hash(&h).unwrap()[0];
     assert_eq!((r.rating, r.flag), (5, Flag::None));
 }
+
+#[test]
+fn smart_albums_keep_their_query() {
+    let (s, _) = store_with_source(std::path::Path::new("/lib"));
+    let id = s.create_smart_album("Summer picks", "picks last summer").unwrap();
+    s.create_smart_album("Five stars", "5 stars").unwrap();
+    let all = s.smart_albums().unwrap();
+    assert_eq!(all.iter().map(|a| (a.name.as_str(), a.query.as_str())).collect::<Vec<_>>(), [("Five stars", "5 stars"), ("Summer picks", "picks last summer")]);
+    s.rename_smart_album(id, "Best of summer").unwrap();
+    s.delete_smart_album(all[0].id).unwrap();
+    let left = s.smart_albums().unwrap();
+    assert_eq!((left.len(), left[0].name.as_str()), (1, "Best of summer"));
+}

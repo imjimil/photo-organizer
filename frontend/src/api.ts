@@ -56,6 +56,13 @@ export type View =
 
 export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } | { kind: 'shuffle'; seed: number }
 
+/** A saved search shown as an album. */
+export interface SmartAlbum {
+  id: number
+  name: string
+  query: string
+}
+
 /** A filter read from plain language ("last summer" → Summer 2026), shown as a removable chip. */
 export interface Understood {
   what: 'date' | 'kind' | 'camera' | 'rating' | 'flag'
@@ -248,6 +255,10 @@ export interface Api {
   createAlbum(name: string): Promise<number>
   renameAlbum(id: number, name: string): Promise<void>
   deleteAlbum(id: number): Promise<void>
+  smartAlbums(): Promise<SmartAlbum[]>
+  createSmartAlbum(name: string, query: string): Promise<number>
+  renameSmartAlbum(id: number, name: string): Promise<void>
+  deleteSmartAlbum(id: number): Promise<void>
   addToAlbum(album: number, ids: number[]): Promise<void>
   removeFromAlbum(album: number, ids: number[]): Promise<void>
   sources(): Promise<Source[]>
@@ -310,6 +321,10 @@ const tauri: Api = {
   createAlbum: (name) => invoke('create_album', { name }),
   renameAlbum: (id, name) => invoke('rename_album', { id, name }),
   deleteAlbum: (id) => invoke('delete_album', { id }),
+  smartAlbums: () => invoke('smart_albums'),
+  createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
+  renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),
+  deleteSmartAlbum: (id) => invoke('delete_smart_album', { id }),
   addToAlbum: (album, ids) => invoke('add_to_album', { album, ids }),
   removeFromAlbum: (album, ids) => invoke('remove_from_album', { album, ids }),
   sources: () => invoke('sources'),

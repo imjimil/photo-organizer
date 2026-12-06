@@ -2,7 +2,7 @@ import type { Flag } from '../lib/marks'
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
 // Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
-import type { Album, Api, Card, DownloadEvent, IndexStatus, Settings } from '../api'
+import type { Album, Api, Card, DownloadEvent, IndexStatus, Settings, SmartAlbum } from '../api'
 import { isMac } from '../lib/platform'
 
 type Row = Omit<Card, 'matched'> & { text: string }
@@ -19,6 +19,7 @@ const flags = new Map<number, Flag>([
   [rows[1].id, 'pick'],
   [rows[4].id, 'reject'],
 ])
+let smart: SmartAlbum[] = [{ id: 1, name: 'Five stars', query: '5 stars' }]
 let albums: (Album & { ids: number[] })[] = [
   { id: 1, name: 'Grief', count: 0, cover: null, ids: rows.slice(10, 22).map((r) => r.id) },
   { id: 2, name: 'Courage', count: 0, cover: null, ids: rows.slice(40, 48).map((r) => r.id) },
@@ -247,6 +248,20 @@ export const mock: Api = {
   },
   async deleteAlbum(id) {
     albums = albums.filter((a) => a.id !== id)
+  },
+  async smartAlbums() {
+    return [...smart].sort((a, b) => a.name.localeCompare(b.name))
+  },
+  async createSmartAlbum(name, query) {
+    const id = Math.max(0, ...smart.map((a) => a.id)) + 1
+    smart.push({ id, name, query })
+    return id
+  },
+  async renameSmartAlbum(id, name) {
+    smart = smart.map((a) => (a.id === id ? { ...a, name } : a))
+  },
+  async deleteSmartAlbum(id) {
+    smart = smart.filter((a) => a.id !== id)
   },
   async addToAlbum(album, ids) {
     const a = albums.find((x) => x.id === album)!

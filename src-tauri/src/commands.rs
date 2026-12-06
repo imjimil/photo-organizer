@@ -208,6 +208,33 @@ pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
 }
 
 #[tauri::command]
+pub fn smart_albums(engine: Eng<'_>) -> Res<Vec<opal_core::store::SmartAlbum>> {
+    engine.store.smart_albums().map_err(s)
+}
+
+/// Saves `query` as a smart album.
+#[tauri::command]
+pub fn create_smart_album(engine: Eng<'_>, name: String, query: String) -> Res<i64> {
+    if name.trim().is_empty() || query.trim().is_empty() {
+        return Err("A smart album needs a name and a search".into());
+    }
+    engine.store.create_smart_album(&name, &query).map_err(s)
+}
+
+#[tauri::command]
+pub fn rename_smart_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
+    if name.trim().is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.rename_smart_album(id, &name).map_err(s)
+}
+
+#[tauri::command]
+pub fn delete_smart_album(engine: Eng<'_>, id: i64) -> Res<()> {
+    engine.store.delete_smart_album(id).map_err(s)
+}
+
+#[tauri::command]
 pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
     engine.store.add_to_album(album, &hashes(&engine, &ids)?).map_err(s)
 }
