@@ -103,6 +103,16 @@ weather" stays words); any city by `place:Nice` or `place:"Paris, US"`. The Plac
 city on a Natural Earth outline framed to the photos, then lists cities by country with a cover each; opening
 one searches `place:"City, CC"` and titles the window with the city.
 
+## Memories
+
+Built from capture time and GPS only, no models. "This week in 2024": photos within three days of today's
+date in each past year (the week may straddle New Year), one memory per year, newest first. Trips: home is
+the city with the most photos; a trip is a run of photos more than 50 km from it, broken by a photo at home
+or two days without an away photo, kept when it has five or more photos. Photos without GPS between two away
+photos belong to the trip. Named for its one city, else its one country, else up to three countries
+("France, Italy & Spain"). The Memories view (⌘6) shows cover tiles; opening one shows its photos in time
+order with the title and dates, Escape or Back returns.
+
 ## Smart albums
 
 A saved search in the sidebar (Smart Albums, sparkle glyph), run each time it opens, so it keeps up with new

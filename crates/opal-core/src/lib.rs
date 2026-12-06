@@ -4,6 +4,7 @@ pub mod store;
 pub mod library;
 pub mod ocr;
 pub mod geo;
+pub mod memories;
 pub mod search;
 pub mod embed;
 pub mod models;

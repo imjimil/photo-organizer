@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type Memory, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -16,6 +16,8 @@ import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
 import { Places } from './components/Places'
+import { Memories } from './components/Memories'
+import { memoryDates } from './lib/memories'
 import { placeQuery } from './lib/places'
 import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
@@ -49,6 +51,7 @@ const KEY_COMMANDS: Record<string, MenuId> = {
   '3': 'view-recent',
   '4': 'view-duplicates',
   '5': 'view-places',
+  '6': 'view-memories',
   '/': 'shortcuts',
 }
 /** Sidebar width bounds; dragging below SIDEBAR_SNAP collapses it (Finder, Photos). */
@@ -136,7 +139,9 @@ export default function App() {
   const [dupes, setDupes] = useState<DupGroup[] | string | null>(null)
   /** The Places view's cities, or why they couldn't be read. */
   const [places, setPlaces] = useState<City[] | string | null>(null)
-  const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
+  const [memories, setMemories] = useState<Memory[] | string | null>(null)
+  /** A set of photos shown in place of the view: similar to one photo, or a memory (with its own title). */
+  const [similarTo, setSimilarTo] = useState<{ cards: Card[]; title?: string; subtitle?: string } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
     progress: null,
@@ -234,6 +239,19 @@ export default function App() {
 
   const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort, limit = PAGE) => {
     if (loading.current && !reset) return
+    if (v.kind === 'memories') {
+      let found: Memory[] | string
+      try {
+        found = await api.memories()
+      } catch (e) {
+        found = String(e)
+      }
+      if (viewRef.current.kind !== 'memories') return
+      setCards([])
+      setMore(false)
+      setMemories(found)
+      return
+    }
     if (v.kind === 'places') {
       let found: City[] | string
       try {
@@ -306,7 +324,7 @@ export default function App() {
     if (!status.running) return
     const t = window.setInterval(() => {
       api.overview().then(setOverview)
-      if (!searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places') load(view, true, 0, sort)
+      if (!searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories') load(view, true, 0, sort)
     }, 10_000)
     return () => window.clearInterval(t)
   }, [status.running, searching, viewer, view, sort, load])
@@ -438,6 +456,7 @@ export default function App() {
     setSimilarTo(null)
     if (v.kind === 'duplicates') setDupes(null)
     if (v.kind === 'places') setPlaces(null)
+    if (v.kind === 'memories') setMemories(null)
     setQuery('')
     setSelection(new Set())
     setFilter('all')
@@ -563,6 +582,12 @@ export default function App() {
     await api.addTags(ids, add)
     setTags(await api.allTags())
     toast(`Tagged ${ids.length === 1 ? '1 item' : `${ids.length} items`} ${add.map((t) => `“${t}”`).join(', ')}`)
+  }
+
+  const openMemory = async (m: Memory) => {
+    const shown = await api.cards(m.ids)
+    setSelection(new Set())
+    setSimilarTo({ cards: shown, title: m.title, subtitle: `${memoryDates(m)} · ${count(shown.length)}` })
   }
 
   const openSmartAlbum = (a: SmartAlbum) => {
@@ -719,6 +744,9 @@ export default function App() {
       case 'view-places':
         nav({ kind: 'places' })
         break
+      case 'view-memories':
+        nav({ kind: 'memories' })
+        break
       case 'shortcuts':
         setShortcuts(true)
         break
@@ -755,6 +783,7 @@ export default function App() {
       go('Recently Added', 'clock', { kind: 'recent' }, 'view-recent'),
       go('Duplicates', 'copy', { kind: 'duplicates' }, 'view-duplicates'),
       go('Places', 'pin', { kind: 'places' }, 'view-places'),
+      go('Memories', 'calendar', { kind: 'memories' }, 'view-memories'),
       ...albums.map((a) => go(`Album: ${a.name}`, 'album', { kind: 'album', id: a.id })),
       ...(sources ?? []).map((s) => go(`Folder: ${s.name}`, 'folder', { kind: 'folder', id: s.id })),
       view('Justified Grid', layout === 'justified', () => chooseLayout('justified')),
@@ -827,16 +856,18 @@ export default function App() {
             ? 'Duplicates'
             : view.kind === 'places'
             ? 'Places'
+            : view.kind === 'memories'
+            ? 'Memories'
             : view.kind === 'album'
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
   /** The city whose photos are showing (opened from Places). */
   const openCity = searching && Array.isArray(places) ? (places.find((c) => placeQuery(c) === query.trim()) ?? null) : null
-  const title = similarTo ? 'Similar' : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : searching ? 'Results' : viewName
+  const title = similarTo ? (similarTo.title ?? 'Similar') : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
-    ? `${count(similarTo.cards.length)} alike in look or meaning`
+    ? (similarTo.subtitle ?? `${count(similarTo.cards.length)} alike in look or meaning`)
     : searching
     ? result
       ? openCity
@@ -851,6 +882,10 @@ export default function App() {
         : dupes === null
           ? 'Checking…'
           : ''
+      : view.kind === 'memories'
+      ? Array.isArray(memories)
+        ? `${memories.length.toLocaleString()} ${memories.length === 1 ? 'memory' : 'memories'}`
+        : ''
       : view.kind === 'places'
       ? Array.isArray(places)
         ? `${places.length.toLocaleString()} ${places.length === 1 ? 'place' : 'places'}`
@@ -969,7 +1004,7 @@ export default function App() {
           onQuery={onQuery}
           onBack={similarTo ? () => setSimilarTo(null) : undefined}
           onViewOptions={
-            searching || similarTo || view.kind === 'duplicates' || view.kind === 'places'
+            searching || similarTo || view.kind === 'duplicates' || view.kind === 'places' || view.kind === 'memories'
               ? undefined
               : (r) => {
                   const pick = (label: string, next: Sort) => ({
@@ -1114,6 +1149,24 @@ export default function App() {
               onDownload={startDownload}
               onCancel={() => void api.cancelDownload()}
             />
+          ) : view.kind === 'memories' && !searching && !similarTo ? (
+            memories === null ? (
+              <div className="nothing">
+                <p>Looking back…</p>
+              </div>
+            ) : typeof memories === 'string' ? (
+              <div className="nothing">
+                <h2>Couldn’t gather memories</h2>
+                <p>{memories}</p>
+              </div>
+            ) : memories.length === 0 ? (
+              <div className="nothing">
+                <h2>No memories yet</h2>
+                <p>Photos from this week in past years, and trips away from home, gather here. Opal reads when and where each photo was taken.</p>
+              </div>
+            ) : (
+              <Memories memories={memories} onOpen={(m) => void openMemory(m)} />
+            )
           ) : view.kind === 'places' && !searching && !similarTo ? (
             places === null ? (
               <div className="nothing">
@@ -1150,7 +1203,7 @@ export default function App() {
             ) : (
               <Duplicates key={dupes.map((g) => g.cards.map((c) => c.id).join()).join()} groups={dupes} onTrash={trashDuplicates} />
             )
-          ) : similarTo && similarTo.cards.length === 0 ? (
+          ) : similarTo && similarTo.cards.length === 0 && !similarTo.title ? (
             <div className="nothing">
               <h2>Nothing similar yet</h2>
               <p>Opal finds similar photos once their words and look have been analyzed.{status.running && ' Indexing is still running.'}</p>

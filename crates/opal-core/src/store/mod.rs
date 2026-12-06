@@ -145,6 +145,14 @@ pub struct Album {
     pub cover: Option<ContentHash>,
 }
 
+/// One photo on the timeline: when (capture time, Unix seconds) and where (latitude, longitude).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moment {
+    pub id: ImageId,
+    pub taken: Option<i64>,
+    pub at: Option<(f64, f64)>,
+}
+
 /// A saved search shown as an album.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SmartAlbum {
@@ -340,16 +348,25 @@ impl Store {
         Ok(())
     }
 
-    /// Every visible content with a GPS position: its first image, latitude and longitude.
-    pub fn geotagged(&self) -> Result<Vec<(ImageId, f64, f64)>> {
+    /// Every visible content with a capture time or a GPS position: its first image, when it was taken
+    /// (Unix seconds) and where, oldest first (undated last).
+    pub fn timeline(&self) -> Result<Vec<Moment>> {
         let conn = self.conn();
         let sql = format!(
-            "SELECT MIN(i.id), m.lat, m.lon FROM images i JOIN sources s ON s.id = i.source_id
-             JOIN media m ON m.content_hash = i.content_hash
-             WHERE {VISIBLE} AND m.lat IS NOT NULL AND m.lon IS NOT NULL GROUP BY i.content_hash"
+            "SELECT MIN(i.id), MIN(i.taken_at), m.lat, m.lon FROM images i JOIN sources s ON s.id = i.source_id
+             LEFT JOIN media m ON m.content_hash = i.content_hash
+             WHERE {VISIBLE} GROUP BY i.content_hash
+             HAVING MIN(i.taken_at) IS NOT NULL OR (m.lat IS NOT NULL AND m.lon IS NOT NULL)
+             ORDER BY MIN(i.taken_at) IS NULL, MIN(i.taken_at), MIN(i.id)"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([], |r| Ok((ImageId(r.get(0)?), r.get(1)?, r.get(2)?)))?;
+        let rows = stmt.query_map([], |r| {
+            let at = match (r.get::<_, Option<f64>>(2)?, r.get::<_, Option<f64>>(3)?) {
+                (Some(lat), Some(lon)) => Some((lat, lon)),
+                _ => None,
+            };
+            Ok(Moment { id: ImageId(r.get(0)?), taken: r.get(1)?, at })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

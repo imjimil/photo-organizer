@@ -261,6 +261,18 @@ export const mock: Api = {
     for (const list of tags.values()) list.forEach((t) => n.set(t, (n.get(t) ?? 0) + 1))
     return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   },
+  async memories() {
+    await wait(80)
+    const day = (s: string) => Date.parse(`${s}T12:00:00`) / 1000
+    const at = (kind: 'this_week' | 'trip', title: string, start: string, end: string, from: number, n: number) => {
+      const ids = rows.slice(from, from + n).map((r) => r.id)
+      return { kind, title, start: day(start), end: day(end), ids, coverCard: rows[from] ? card(rows[from]) : null }
+    }
+    return [at('this_week', 'This week in 2025', '2025-12-03', '2025-12-07', 30, 14), at('this_week', 'This week in 2023', '2023-12-05', '2023-12-05', 50, 3), at('trip', 'Japan', '2025-04-01', '2025-04-09', 60, 40), at('trip', 'Lisbon', '2024-09-12', '2024-09-15', 110, 22), at('trip', 'France, Italy & Spain', '2023-06-20', '2023-07-08', 140, 61)]
+  },
+  async cards(ids) {
+    return ids.map((id) => rows.find((r) => r.id === id)).filter((r) => r !== undefined).map(card)
+  },
   async places() {
     await wait(80)
     const at = (city: string, country: string, cc: string, count: number, lat: number, lon: number, i: number) => ({ city, country, cc, count, lat, lon, cover: rows[i] ? card(rows[i]) : null })

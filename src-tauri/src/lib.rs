@@ -88,6 +88,8 @@ pub fn run() {
             commands::remove_tag,
             commands::all_tags,
             commands::places,
+            commands::memories,
+            commands::cards,
             commands::create_smart_album,
             commands::rename_smart_album,
             commands::delete_smart_album,

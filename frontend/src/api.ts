@@ -54,6 +54,7 @@ export type View =
   | { kind: 'folder'; id: string }
   | { kind: 'duplicates' }
   | { kind: 'places' }
+  | { kind: 'memories' }
 
 /** Geotagged photos in one city. */
 export interface City {
@@ -65,6 +66,17 @@ export interface City {
   lat: number
   lon: number
   cover: Card | null
+}
+
+/** This week in a past year, or a trip away from home. */
+export interface Memory {
+  kind: 'this_week' | 'trip'
+  title: string
+  /** First and last capture time, Unix seconds. */
+  start: number
+  end: number
+  ids: number[]
+  coverCard: Card | null
 }
 
 export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } | { kind: 'shuffle'; seed: number }
@@ -276,6 +288,9 @@ export interface Api {
   allTags(): Promise<[string, number][]>
   /** Geotagged photos by city, most photos first. */
   places(): Promise<City[]>
+  memories(): Promise<Memory[]>
+  /** Cards for these images, in order (gone ones left out). */
+  cards(ids: number[]): Promise<Card[]>
   createSmartAlbum(name: string, query: string): Promise<number>
   renameSmartAlbum(id: number, name: string): Promise<void>
   deleteSmartAlbum(id: number): Promise<void>
@@ -346,6 +361,8 @@ const tauri: Api = {
   removeTag: (ids, tag) => invoke('remove_tag', { ids, tag }),
   allTags: () => invoke('all_tags'),
   places: () => invoke('places'),
+  memories: () => invoke('memories'),
+  cards: (ids) => invoke('cards', { ids }),
   createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
   renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),
   deleteSmartAlbum: (id) => invoke('delete_smart_album', { id }),

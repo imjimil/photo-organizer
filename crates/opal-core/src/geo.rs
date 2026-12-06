@@ -45,7 +45,7 @@ fn index() -> &'static Index {
     })
 }
 
-fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+pub(crate) fn km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
     let (dp, dl) = ((lat2 - lat1).to_radians(), (lon2 - lon1).to_radians());
     let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
@@ -168,7 +168,9 @@ pub struct CountryPhotos {
 /// The library's geotagged photos by country and city, most photos first. Photos far from any city are left out.
 pub fn places(store: &crate::store::Store) -> crate::error::Result<Vec<CountryPhotos>> {
     let mut by_city: HashMap<(&'static str, &'static str), (usize, f64, f64, i64)> = HashMap::new();
-    for (id, lat, lon) in store.geotagged()? {
+    for m in store.timeline()? {
+        let Some((lat, lon)) = m.at else { continue };
+        let id = m.id;
         if let Some(p) = nearest(lat, lon) {
             let e = by_city.entry((p.cc, p.city)).or_insert((0, 0.0, 0.0, id.0));
             *e = (e.0 + 1, e.1 + lat, e.2 + lon, e.3.max(id.0));

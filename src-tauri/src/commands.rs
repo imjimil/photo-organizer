@@ -551,6 +551,46 @@ pub struct DupGroupDto {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDto {
+    #[serde(flatten)]
+    memory: opal_core::memories::Memory,
+    cover_card: Option<Card>,
+}
+
+/// This week in past years, then trips.
+#[tauri::command]
+pub async fn memories(engine: Eng<'_>) -> Res<Vec<MemoryDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let found = opal_core::memories::memories(&e.store).map_err(s)?;
+        let mut out = Vec::with_capacity(found.len());
+        for memory in found {
+            let cover_card = e.store.image(ImageId(memory.cover)).map_err(s)?.map(|r| card(&e, r));
+            out.push(MemoryDto { memory, cover_card });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// The cards for these images, in this order (any no longer in the library are left out).
+#[tauri::command]
+pub async fn cards(engine: Eng<'_>, ids: Vec<i64>) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(r) = e.store.image(ImageId(id)).map_err(s)? {
+                out.push(card(&e, r));
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[derive(Serialize)]
 pub struct CityDto {
     city: String,
     country: String,
