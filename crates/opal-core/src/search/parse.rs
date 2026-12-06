@@ -43,6 +43,8 @@ pub struct SearchPlan {
     pub camera: Option<String>,
     /// At least this many stars.
     pub min_rating: Option<u8>,
+    /// Every one of these tags (case-insensitive).
+    pub tags: Vec<String>,
     pub flag: Option<crate::store::Flag>,
     /// Plain-language filters read from the query, for the app to show (and let the user remove).
     pub understood: Vec<Understood>,
@@ -150,6 +152,24 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
         };
         i += 1;
         let lower = word.to_lowercase();
+        // `#"Road trip"` and `tag:"Road trip"`: a tag with spaces is the quoted phrase that follows.
+        if lower == "#" || lower == "tag:" {
+            if let Some(Token::Phrase(tag)) = tokens.get(i) {
+                i += 1;
+                if !tag.is_empty() {
+                    p.tags.push(tag.clone());
+                    if lower == "#" {
+                        p.understood.push(Understood { what: "tag".into(), label: tag.clone(), text: format!("#\"{tag}\"") });
+                    }
+                }
+                continue;
+            }
+        }
+        if let Some(tag) = word.strip_prefix('#').map(|t| t.trim_end_matches(|c: char| ",.!?;".contains(c))).filter(|t| !t.is_empty()) {
+            p.tags.push(tag.to_string());
+            p.understood.push(Understood { what: "tag".into(), label: tag.to_string(), text: word.clone() });
+            continue;
+        }
         // Plain language first (operators contain ':' or start with '+'/'-'): read across the following words.
         if !lower.contains(':') && !lower.starts_with(['+', '-']) {
             let run: Vec<String> = tokens[i - 1..].iter().map_while(|t| if let Token::Word(w) = t { Some(w.clone()) } else { None }).collect();
@@ -220,6 +240,8 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
                 "none" => Some(crate::store::Flag::None),
                 _ => p.flag,
             };
+        } else if lower.starts_with("tag:") {
+            push_nonempty(&mut p.tags, &after("tag:"));
         } else if lower.starts_with("camera:") {
             p.camera = Some(after("camera:")).filter(|v| !v.is_empty()).or(p.camera.take());
         } else if lower == "has:text" {

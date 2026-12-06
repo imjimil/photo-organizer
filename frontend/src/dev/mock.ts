@@ -19,6 +19,7 @@ const flags = new Map<number, Flag>([
   [rows[1].id, 'pick'],
   [rows[4].id, 'reject'],
 ])
+const tags = new Map<number, string[]>([[rows[0].id, ['grief', 'poetry']], [rows[2].id, ['poetry']]])
 let smart: SmartAlbum[] = [{ id: 1, name: 'Five stars', query: '5 stars' }]
 let albums: (Album & { ids: number[] })[] = [
   { id: 1, name: 'Grief', count: 0, cover: null, ids: rows.slice(10, 22).map((r) => r.id) },
@@ -216,7 +217,7 @@ export const mock: Api = {
   },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
-    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id) }
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [] }
   },
   async textLines(id) {
     // Mock lines stacked down the middle, enough to preview selecting text.
@@ -248,6 +249,17 @@ export const mock: Api = {
   },
   async deleteAlbum(id) {
     albums = albums.filter((a) => a.id !== id)
+  },
+  async addTags(ids, add) {
+    ids.forEach((id) => tags.set(id, [...new Set([...(tags.get(id) ?? []), ...add])].sort()))
+  },
+  async removeTag(ids, tag) {
+    ids.forEach((id) => tags.set(id, (tags.get(id) ?? []).filter((t) => t.toLowerCase() !== tag.toLowerCase())))
+  },
+  async allTags() {
+    const n = new Map<string, number>()
+    for (const list of tags.values()) list.forEach((t) => n.set(t, (n.get(t) ?? 0) + 1))
+    return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   },
   async smartAlbums() {
     return [...smart].sort((a, b) => a.name.localeCompare(b.name))

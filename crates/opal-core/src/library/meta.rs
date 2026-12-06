@@ -58,27 +58,42 @@ pub struct Meta {
     pub facts: Facts,
     /// `xmp:Rating` from a sidecar or the file's own XMP: 0–5 stars, −1 for a Lightroom reject.
     pub xmp_rating: Option<i8>,
+    /// Keywords (`dc:subject`) from the same XMP.
+    pub xmp_keywords: Vec<String>,
 }
 
 /// Everything known about `path`. Never fails: a file without readable metadata has none.
 pub fn read(path: &Path) -> Meta {
-    Meta { xmp_rating: xmp_rating(path), ..read_own(path) }
+    let xmp = xmp_packet(path).unwrap_or_default();
+    Meta { xmp_rating: rating_in(&xmp), xmp_keywords: keywords_in(&xmp), ..read_own(path) }
 }
 
-/// The rating in `<photo>.xmp` (Lightroom), `<photo>.<ext>.xmp` (darktable) or an XMP packet near the start of
-/// the file itself (JPEG APP1, PNG iTXt, TIFF/RAW tag 700, MP4 uuid box).
-fn xmp_rating(path: &Path) -> Option<i8> {
+/// The XMP of `<photo>.xmp` (Lightroom), `<photo>.<ext>.xmp` (darktable), else the packet near the start of the
+/// file itself (JPEG APP1, PNG iTXt, TIFF/RAW tag 700, MP4 uuid box).
+fn xmp_packet(path: &Path) -> Option<Vec<u8>> {
     let sidecars = [path.with_extension("xmp"), path.with_extension(format!("{}.xmp", path.extension()?.to_str()?))];
-    for s in sidecars.iter().filter(|s| s.is_file()) {
-        if let Some(r) = std::fs::read(s).ok().and_then(|b| rating_in(&b)) {
-            return Some(r);
-        }
+    if let Some(bytes) = sidecars.iter().filter(|s| s.is_file()).find_map(|s| std::fs::read(s).ok()) {
+        return Some(bytes);
     }
     let mut head = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(File::open(path).ok()?, 512 * 1024), &mut head).ok()?;
     let start = find(&head, b"<x:xmpmeta")?;
     let end = find(&head[start..], b"</x:xmpmeta>").map_or(head.len(), |e| start + e);
-    rating_in(&head[start..end])
+    Some(head[start..end].to_vec())
+}
+
+/// The `rdf:li` items of `dc:subject`, XML entities decoded.
+fn keywords_in(xmp: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(xmp);
+    let Some(start) = text.find("<dc:subject") else { return vec![] };
+    let end = text[start..].find("</dc:subject>").map_or(text.len(), |e| start + e);
+    let unescape = |s: &str| s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+    text[start..end]
+        .split("<rdf:li")
+        .skip(1)
+        .filter_map(|item| Some(unescape(item.split_once('>')?.1.split("</rdf:li>").next()?.trim())))
+        .filter(|k| !k.is_empty())
+        .collect()
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -100,10 +115,10 @@ fn read_own(path: &Path) -> Meta {
     let exif = File::open(path).ok().and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
     let facts = exif.as_ref().map(facts).unwrap_or_default();
     if let Some(t) = exif.as_ref().and_then(capture_time) {
-        return Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None };
+        return Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None, xmp_keywords: vec![] };
     }
     let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-    Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None }
+    Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None, xmp_keywords: vec![] }
 }
 
 /// QuickTime/MP4 metadata: creation time (UTC in the file), place (ISO 6709), camera, duration. Videos are
@@ -113,7 +128,7 @@ fn video(path: &Path) -> Meta {
     let info = MediaSource::open(path).ok().and_then(|ms| MediaParser::new().parse_track(ms).ok());
     let Some(info) = info else {
         let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-        return Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts: Facts::default(), xmp_rating: None };
+        return Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts: Facts::default(), xmp_rating: None, xmp_keywords: vec![] };
     };
     let text = |tag| info.get(tag).and_then(EntryValue::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     // An unset MP4 creation time decodes to 1904-01-01 (negative here): that means "unknown".
@@ -137,10 +152,10 @@ fn video(path: &Path) -> Meta {
         ..Facts::default()
     };
     match taken {
-        Some(t) => Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None },
+        Some(t) => Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None, xmp_keywords: vec![] },
         None => {
             let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-            Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None }
+            Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None, xmp_keywords: vec![] }
         }
     }
 }

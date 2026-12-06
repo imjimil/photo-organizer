@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { markFor, type Mark } from '../lib/marks'
+import { Tags } from './Tags'
 import { api, fullPath, isMac, mod, revealLabel, type Album, type Card, type Detail, type TextLine } from '../api'
 import { dateOf, longDate } from '../lib/dates'
 import { cameraLine, exposureLine, placeLine } from '../lib/facts'
@@ -25,6 +26,12 @@ interface Props {
   onFavorite: (card: Card) => void
   /** Stars or a pick/reject flag for this photo. */
   onMark: (card: Card, mark: Mark) => void
+  /** Every tag in the library, for suggestions. */
+  knownTags: string[]
+  /** A tag was added or removed (the library's tag list may have changed). */
+  onTagsChanged: () => void
+  /** Show every photo with this tag. */
+  onOpenTag: (tag: string) => void
   onCopyText: (ids: number[]) => void
   onCopyImage: (card: Card) => void
   onMenu: (x: number, y: number, entries: MenuEntry[]) => void
@@ -556,6 +563,22 @@ export function Viewer(p: Props) {
               Reject
             </button>
           </div>
+
+          {detail && (
+            <Tags
+              tags={detail.tags}
+              known={p.knownTags}
+              onAdd={(add) => {
+                setDetail((d) => d && { ...d, tags: [...d.tags, ...add].sort((a, b) => a.localeCompare(b)) })
+                api.addTags([card.id], add).then(p.onTagsChanged, (e) => p.toast(String(e)))
+              }}
+              onRemove={(tag) => {
+                setDetail((d) => d && { ...d, tags: d.tags.filter((t) => t !== tag) })
+                api.removeTag([card.id], tag).then(p.onTagsChanged, (e) => p.toast(String(e)))
+              }}
+              onOpen={p.onOpenTag}
+            />
+          )}
 
           <ul className="facts">
             <li>

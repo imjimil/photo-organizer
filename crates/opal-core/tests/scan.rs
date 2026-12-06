@@ -296,3 +296,18 @@ fn filetime_bump(path: &std::path::Path) {
     let f = std::fs::File::options().write(true).open(path).unwrap();
     f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
 }
+
+#[test]
+fn keywords_come_in_from_xmp_unless_the_photo_has_tags() {
+    let (_d, store, src) = setup();
+    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description><dc:subject><rdf:Bag><rdf:li>Beach</rdf:li><rdf:li>Summer &amp; sun</rdf:li></rdf:Bag></dc:subject></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+    std::fs::write(src.path.join("q0.xmp"), xmp).unwrap();
+    scan(&store, &src);
+    let h = store.recent_images(10).unwrap().into_iter().find(|r| r.file.rel_path == "q0.png").unwrap().file.content_hash;
+    assert_eq!(store.tags_for(&h).unwrap(), ["Beach", "Summer & sun"]);
+    // Tags edited in Opal are not overwritten when the file is read again.
+    store.remove_tag(std::slice::from_ref(&h), "Beach").unwrap();
+    filetime_bump(&src.path.join("q0.png"));
+    scan(&store, &src);
+    assert_eq!(store.tags_for(&h).unwrap(), ["Summer & sun"]);
+}

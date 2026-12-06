@@ -85,6 +85,14 @@ reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`. Ratings already
 a reject; only while Opal has no mark for that content, so changes made in Opal win. Opal does not write
 files back (yet).
 
+## Tags
+
+Keywords per content, one spelling per tag (the first used). The info panel lists them as chips (click opens
+the tag, × removes) with a field that adds (Enter or comma, known tags suggested); the selection bar's Tag
+button opens the same field for many photos. The sidebar's Tags section lists every tag with its count;
+opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window with it. Keywords in XMP
+(`dc:subject`) come in on scan for content that has no tags yet.
+
 ## Smart albums
 
 A saved search in the sidebar (Smart Albums, sparkle glyph), run each time it opens, so it keeps up with new

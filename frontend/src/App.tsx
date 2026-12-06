@@ -21,6 +21,7 @@ import { keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
 import { markFor, starsLabel, type Mark } from './lib/marks'
+import { splitTags, tagQuery } from './lib/tags'
 import { withoutWords } from './lib/palette'
 import { monthStart, type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
@@ -101,6 +102,9 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
   const [renaming, setRenaming] = useState<number | 'new' | null>(null)
   const [smartAlbums, setSmartAlbums] = useState<SmartAlbum[]>([])
+  const [tags, setTags] = useState<[string, number][]>([])
+  /** The selection bar's tag field is open. */
+  const [tagging, setTagging] = useState(false)
   const [renamingSmart, setRenamingSmart] = useState<number | null>(null)
   const [settings, setSettings] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('library')
@@ -142,6 +146,8 @@ export default function App() {
   const searching = query.trim() !== ''
   /** The smart album whose search is showing (its query, exactly). */
   const openSmart = searching ? (smartAlbums.find((a) => a.query === query.trim()) ?? null) : null
+  /** The tag whose photos are showing (its query, exactly). */
+  const openTagged = searching ? (tags.find(([t]) => tagQuery(t) === query.trim())?.[0] ?? null) : null
   const grouped = !searching && !similarTo && sort.kind === 'newest' && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
   const shown = useMemo(
     () => (similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards),
@@ -207,7 +213,8 @@ export default function App() {
   // ---------- data ----------
 
   const refreshMeta = useCallback(async () => {
-    const [s, o, a, sm] = await Promise.all([api.sources(), api.overview(), api.albums(), api.smartAlbums()])
+    const [s, o, a, sm, t] = await Promise.all([api.sources(), api.overview(), api.albums(), api.smartAlbums(), api.allTags()])
+    setTags(t)
     setSources(s)
     setOverview(o)
     setStatus(o.status)
@@ -524,6 +531,21 @@ export default function App() {
     }
   }
 
+  /** Every photo with this tag, as a search the user can refine. */
+  const openTag = (tag: string) => {
+    setViewer(null)
+    openSmartAlbum({ id: -1, name: tag, query: tagQuery(tag) })
+  }
+
+  const tagSelection = async (ids: number[], text: string) => {
+    setTagging(false)
+    const add = splitTags(text)
+    if (!add.length) return
+    await api.addTags(ids, add)
+    setTags(await api.allTags())
+    toast(`Tagged ${ids.length === 1 ? '1 item' : `${ids.length} items`} ${add.map((t) => `“${t}”`).join(', ')}`)
+  }
+
   const openSmartAlbum = (a: SmartAlbum) => {
     setSimilarTo(null)
     setSelection(new Set())
@@ -784,13 +806,15 @@ export default function App() {
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
-  const title = similarTo ? 'Similar' : openSmart ? openSmart.name : searching ? 'Results' : viewName
+  const title = similarTo ? 'Similar' : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
     ? `${count(similarTo.cards.length)} alike in look or meaning`
     : searching
     ? result
-      ? `${count(result.cards.length)} for “${query.trim()}”`
+      ? openSmart || openTagged
+        ? count(result.cards.length)
+        : `${count(result.cards.length)} for “${query.trim()}”`
       : 'Searching…'
     : view.kind === 'duplicates'
       ? Array.isArray(dupes)
@@ -837,6 +861,9 @@ export default function App() {
         openSmart={similarTo ? null : (openSmart?.id ?? null)}
         renamingSmart={renamingSmart}
         onSmart={openSmartAlbum}
+        tags={tags}
+        openTag={similarTo ? null : openTagged}
+        onTag={openTag}
         onRenameSmart={(id, name) => void onRenameSmart(id, name)}
         onSmartMenu={(a, e) =>
           setMenu({
@@ -972,6 +999,31 @@ export default function App() {
                   Remove
                 </button>
               )}
+              {tagging ? (
+                <input
+                  className="sel-tag"
+                  autoFocus
+                  placeholder="Tags, separated by commas"
+                  aria-label="Tags for the selected items"
+                  list="all-tags"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void tagSelection(sel, e.currentTarget.value)
+                    if (e.key === 'Escape') setTagging(false)
+                    e.stopPropagation()
+                  }}
+                  onBlur={(e) => void tagSelection(sel, e.currentTarget.value)}
+                />
+              ) : (
+                <button onClick={() => setTagging(true)}>
+                  <Icon name="tag" />
+                  Tag
+                </button>
+              )}
+              <datalist id="all-tags">
+                {tags.map(([t]) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
               <button onClick={() => void doCopyText(sel)}>
                 <Icon name="copy" />
                 Copy Text
@@ -1059,7 +1111,7 @@ export default function App() {
             </div>
           ) : searching && result && result.cards.length === 0 && !busy ? (
             <div className="nothing">
-              <h2>No results for “{query.trim()}”</h2>
+              <h2>{openTagged ? `No photos tagged “${openTagged}”` : openSmart ? `Nothing in ${openSmart.name} yet` : `No results for “${query.trim()}”`}</h2>
               <p>
                 Try describing it another way, or put words you remember in quotes, like <code>"happy birthday"</code>.
                 {status.running && ' Some photos are still being indexed.'}
@@ -1134,6 +1186,9 @@ export default function App() {
           onClosed={() => setViewer(null)}
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
+          knownTags={tags.map(([t]) => t)}
+          onTagsChanged={() => void api.allTags().then(setTags)}
+          onOpenTag={openTag}
           onCopyText={(ids) => void doCopyText(ids)}
           onCopyImage={(c) => void doCopyImage(c)}
           onMenu={(x, y, entries) => setMenu({ x, y, entries })}

@@ -28,10 +28,13 @@ pub(crate) fn has_text(ocr: &str) -> bool {
     ocr.chars().filter(|c| !c.is_whitespace()).count() >= 3
 }
 
-/// Every non-ranking constraint of the plan, applied to one image row, its OCR text and (when the plan names a
-/// camera) its facts.
-pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>) -> bool {
+/// Every non-ranking constraint of the plan, applied to one image row, its OCR text and (when the plan needs
+/// them) its facts and tags.
+pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>, tags: &[String]) -> bool {
     let rel = &row.file.rel_path;
+    if !plan.tags.iter().all(|t| tags.iter().any(|have| have.to_lowercase() == t.to_lowercase())) {
+        return false;
+    }
     if plan.min_rating.is_some_and(|n| row.rating < n) || plan.flag.is_some_and(|f| row.flag != f) {
         return false;
     }

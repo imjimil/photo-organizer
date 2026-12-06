@@ -20,6 +20,11 @@ interface Props {
   onSmart: (a: SmartAlbum) => void
   onRenameSmart: (id: number | null, name?: string) => void
   onSmartMenu: (a: SmartAlbum, e: MouseEvent) => void
+  /** Every tag and how many photos carry it. */
+  tags: [string, number][]
+  /** The tag whose photos are showing. */
+  openTag: string | null
+  onTag: (tag: string) => void
   onFolderMenu: (s: Source, e: MouseEvent) => void
   onAddFolder: () => void
   onPause: () => void
@@ -118,6 +123,19 @@ export function Sidebar(p: Props) {
                 </div>
               ),
             )}
+          </div>
+        )}
+
+        {p.tags.length > 0 && (
+          <div className="side-section">
+            <div className="side-title">Tags</div>
+            {p.tags.map(([t, count]) => (
+              <button key={t} className="side-row" aria-current={p.openTag === t} onClick={() => p.onTag(t)} title={p.compact ? t : undefined}>
+                <Icon name="tag" />
+                <span className="label">{t}</span>
+                <span className="count">{n(count)}</span>
+              </button>
+            ))}
           </div>
         )}
 

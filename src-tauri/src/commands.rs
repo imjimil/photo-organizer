@@ -207,6 +207,24 @@ pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
     engine.store.delete_album(id).map_err(s)
 }
 
+/// Adds every tag to every image (comma-separated input is split by the app).
+#[tauri::command]
+pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<()> {
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    engine.store.add_tags(&hashes(&engine, &ids)?, &tags).map_err(s)
+}
+
+#[tauri::command]
+pub fn remove_tag(engine: Eng<'_>, ids: Vec<i64>, tag: String) -> Res<()> {
+    engine.store.remove_tag(&hashes(&engine, &ids)?, &tag).map_err(s)
+}
+
+/// Every tag and how many photos carry it.
+#[tauri::command]
+pub fn all_tags(engine: Eng<'_>) -> Res<Vec<(String, usize)>> {
+    engine.store.all_tags().map_err(s)
+}
+
 #[tauri::command]
 pub fn smart_albums(engine: Eng<'_>) -> Res<Vec<opal_core::store::SmartAlbum>> {
     engine.store.smart_albums().map_err(s)
@@ -319,6 +337,7 @@ pub struct Detail {
     size: u64,
     copies: Vec<String>,
     albums: Vec<i64>,
+    tags: Vec<String>,
     /// Camera, exposure and place, when the file carries them.
     facts: Option<opal_core::library::meta::Facts>,
 }
@@ -334,7 +353,9 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
         let size = row.file.size;
         let albums = e.store.albums_for(&row.file.content_hash).map_err(s)?;
         let facts = e.store.facts(&row.file.content_hash).map_err(s)?;
+        let tags = e.store.tags_for(&row.file.content_hash).map_err(s)?;
         Ok(Detail {
+            tags,
             facts,
             copies: copies.into_iter().filter(|c| c.id != row.id).map(|c| c.abs_path.to_string_lossy().into_owned()).collect(),
             card: card(&e, row),

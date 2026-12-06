@@ -49,6 +49,45 @@ impl Store {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Tags these contents; a tag already used keeps its first spelling ("Beach", not "beach").
+    pub fn add_tags(&self, hashes: &[ContentHash], tags: &[&str]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            let spelled: String = tx.query_row("SELECT tag FROM tags WHERE tag = ? LIMIT 1", [t], |r| r.get(0)).optional()?.unwrap_or_else(|| t.to_string());
+            for h in hashes {
+                tx.execute("INSERT OR IGNORE INTO tags (content_hash, tag, added_at) VALUES (?, ?, ?)", params![h.0, spelled, now()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_tag(&self, hashes: &[ContentHash], tag: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute("DELETE FROM tags WHERE content_hash = ? AND tag = ?", params![h.0, tag.trim()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn tags_for(&self, h: &ContentHash) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT tag FROM tags WHERE content_hash = ? ORDER BY tag")?;
+        let rows = stmt.query_map([&h.0], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every tag with how many contents carry it, by name.
+    pub fn all_tags(&self) -> Result<Vec<(String, usize)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT MIN(tag), COUNT(*) FROM tags GROUP BY tag ORDER BY tag")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn create_smart_album(&self, name: &str, query: &str) -> Result<i64> {
         let conn = self.conn();
         conn.execute("INSERT INTO smart_albums (name, query, created_at) VALUES (?, ?, ?)", params![name.trim(), query.trim(), now()])?;

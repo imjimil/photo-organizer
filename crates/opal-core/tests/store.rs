@@ -277,3 +277,17 @@ fn smart_albums_keep_their_query() {
     let left = s.smart_albums().unwrap();
     assert_eq!((left.len(), left[0].name.as_str()), (1, "Best of summer"));
 }
+
+#[test]
+fn tags_are_per_content_case_insensitive_and_counted() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    let b = seed(&s, &src, "b.png", b"b");
+    s.add_tags(&[a.clone(), b.clone()], &["Beach", " family "]).unwrap();
+    s.add_tags(std::slice::from_ref(&a), &["beach", ""]).unwrap(); // same tag, other case; blanks ignored
+    assert_eq!(s.tags_for(&a).unwrap(), ["Beach", "family"]);
+    assert_eq!(s.all_tags().unwrap(), [("Beach".to_string(), 2), ("family".to_string(), 2)]);
+    s.remove_tag(std::slice::from_ref(&b), "BEACH").unwrap();
+    assert_eq!(s.tags_for(&b).unwrap(), ["family"]);
+    assert_eq!(s.all_tags().unwrap()[0], ("Beach".to_string(), 1));
+}

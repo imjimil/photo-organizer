@@ -91,3 +91,21 @@ fn ratings_and_flags() {
     // A number alone is just a word.
     assert_eq!(plan("4 seasons").min_rating, None);
 }
+
+#[test]
+fn tags() {
+    let p = plan("#beach sunset tag:Family");
+    assert_eq!(p.tags, ["beach", "Family"]);
+    assert_eq!(p.meaning_text, "sunset");
+    assert_eq!((p.understood[0].what.as_str(), p.understood[0].label.as_str()), ("tag", "beach"));
+    assert_eq!(plan("#").tags, Vec::<String>::new());
+}
+
+#[test]
+fn tags_with_spaces_are_quoted() {
+    let p = plan(r#"#"Summer & sun" beach tag:"Road trip""#);
+    assert_eq!(p.tags, ["Summer & sun", "Road trip"]);
+    assert_eq!(p.meaning_text, "beach");
+    assert!(p.exact_phrases.is_empty());
+    assert_eq!(p.understood[0].text, r#"#"Summer & sun""#);
+}

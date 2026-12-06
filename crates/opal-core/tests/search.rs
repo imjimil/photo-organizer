@@ -229,3 +229,12 @@ fn ratings_and_flags_filter_results() {
     assert_eq!(lib.search("rejected"), ["c.png"]);
     assert_eq!(lib.search("\"sun\" flag:reject"), ["c.png"]);
 }
+
+#[test]
+fn tags_filter_results() {
+    let lib = Lib::new(&[("a.png", Some("sun")), ("b.png", Some("sun"))]);
+    let a = lib.store.recent_images(10).unwrap().into_iter().find(|r| r.file.rel_path == "a.png").unwrap().file.content_hash;
+    lib.store.add_tags(&[a], &["Beach"]).unwrap();
+    assert_eq!(lib.search("#beach"), ["a.png"]);
+    assert_eq!(lib.search("\"sun\" tag:BEACH"), ["a.png"]);
+}

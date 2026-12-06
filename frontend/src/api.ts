@@ -95,6 +95,7 @@ export interface Detail {
   copies: string[]
   albums: number[]
   facts?: Facts | null
+  tags: string[]
 }
 
 export interface DupGroup {
@@ -256,6 +257,10 @@ export interface Api {
   renameAlbum(id: number, name: string): Promise<void>
   deleteAlbum(id: number): Promise<void>
   smartAlbums(): Promise<SmartAlbum[]>
+  addTags(ids: number[], tags: string[]): Promise<void>
+  removeTag(ids: number[], tag: string): Promise<void>
+  /** Every tag with how many photos carry it. */
+  allTags(): Promise<[string, number][]>
   createSmartAlbum(name: string, query: string): Promise<number>
   renameSmartAlbum(id: number, name: string): Promise<void>
   deleteSmartAlbum(id: number): Promise<void>
@@ -322,6 +327,9 @@ const tauri: Api = {
   renameAlbum: (id, name) => invoke('rename_album', { id, name }),
   deleteAlbum: (id) => invoke('delete_album', { id }),
   smartAlbums: () => invoke('smart_albums'),
+  addTags: (ids, tags) => invoke('add_tags', { ids, tags }),
+  removeTag: (ids, tag) => invoke('remove_tag', { ids, tag }),
+  allTags: () => invoke('all_tags'),
   createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
   renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),
   deleteSmartAlbum: (id) => invoke('delete_smart_album', { id }),

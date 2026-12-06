@@ -18,10 +18,10 @@ use crate::library::meta::{Facts, Meta};
 use crate::types::{ContentHash, ImageId, SourceId, Stage};
 
 /// Bump when [`crate::library::meta`] learns something new: rows probed with an older version are read again.
-/// 1: EXIF orientation, camera and place. 2: XMP ratings.
+/// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -323,6 +323,13 @@ impl Store {
                 "INSERT OR IGNORE INTO marks (content_hash, rating, flag, updated_at) VALUES (?, ?, ?, ?)",
                 params![h.0, r.max(0), flag.to_i64(), now()],
             )?;
+        }
+        // Keywords likewise, only for content with no tags yet.
+        let tagged: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM tags WHERE content_hash = ?)", [&h.0], |r| r.get(0))?;
+        if !tagged {
+            for k in &m.xmp_keywords {
+                tx.execute("INSERT OR IGNORE INTO tags (content_hash, tag, added_at) VALUES (?, ?, ?)", params![h.0, k, now()])?;
+            }
         }
         tx.execute(
             "INSERT OR REPLACE INTO media (content_hash, make, model, lens, f_number, exposure, iso, focal_mm, lat, lon, orientation, duration_ms)
