@@ -245,3 +245,32 @@ fn degraded_ocr_does_not_redo_fallback_text() {
     run(&store, &again, &FakeTextEmbedder { dim: 16 }, &CancelToken::new(), None).unwrap();
     assert_eq!(again.1.load(Ordering::SeqCst), 0);
 }
+
+/// Fails if asked to read anything: stands for a text model that must not load.
+struct Untouchable;
+impl TextEmbedder for Untouchable {
+    fn model_id(&self) -> &str {
+        "untouchable"
+    }
+    fn dim(&self) -> usize {
+        16
+    }
+    fn embed_documents(&self, _: &[&str]) -> Result<Vec<Vec<f32>>> {
+        panic!("the text model was asked to read")
+    }
+    fn embed_query(&self, _: &str) -> Result<Vec<f32>> {
+        panic!("the text model was asked to read")
+    }
+}
+
+#[test]
+fn photos_without_words_never_wake_the_text_model() {
+    let (_d, store, _, _) = library();
+    let image = FakeImageEmbedder { dim: 16 };
+    let no_words = FakeOcr(HashMap::new());
+    let stats = Tier1 { store: &store, ocr: &no_words, text: &Untouchable, image: &image, faces: None, gate: &|| opal_core::jobs::Gate::Go }
+        .run(&CancelToken::new(), &|_| {})
+        .unwrap();
+    assert_eq!(stats.text_embedded, 0);
+    assert!(store.pending(Stage::TextEmbed, "untouchable", 10).unwrap().is_empty());
+}

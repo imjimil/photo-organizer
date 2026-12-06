@@ -78,6 +78,29 @@ impl ImageEmbedder for LazyVision<'_> {
     }
 }
 
+/// The text embedder for indexing, loaded on the first text it is given: a run with only faces (or images) to
+/// do never loads its ~1.2 GB.
+struct LazyText<'a> {
+    engine: &'a Engine,
+    id: String,
+    dim: usize,
+}
+
+impl TextEmbedder for LazyText<'_> {
+    fn model_id(&self) -> &str {
+        &self.id
+    }
+    fn dim(&self) -> usize {
+        self.dim
+    }
+    fn embed_documents(&self, texts: &[&str]) -> CoreResult<Vec<Vec<f32>>> {
+        self.engine.text_model().map_err(opal_core::error::Error::Model)?.embed_documents(texts)
+    }
+    fn embed_query(&self, q: &str) -> CoreResult<Vec<f32>> {
+        self.engine.text_model().map_err(opal_core::error::Error::Model)?.embed_query(q)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexStatus {
@@ -342,7 +365,6 @@ impl Engine {
         format!("Search models not found in {}: {e}", self.models_dir().display())
     }
 
-    /// The text embedder (~1.2 GB), shared by search and indexing.
     pub fn people_enabled(&self) -> bool {
         self.store.setting(SETTING_PEOPLE).ok().flatten().as_deref() != Some("0")
     }
@@ -379,6 +401,7 @@ impl Engine {
         Ok(())
     }
 
+    /// The text embedder (~1.2 GB), shared by search and indexing.
     fn text_model(&self) -> Result<Arc<dyn TextEmbedder>, String> {
         let mut slot = self.text.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(t) = slot.as_ref() {
@@ -571,12 +594,12 @@ impl Engine {
         if !ocr_work && !face_work && !self.store.has_pending(&stages).map_err(err)? {
             return Ok(()); // nothing new: don't load ~1.2 GB of models just to find that out
         }
-        let text = self.text_model()?;
+        let text = LazyText { engine: self, id: text_id.clone(), dim: cfg.text_embedder.dim };
         let dir = self.models_dir();
         let vision = LazyVision { cfg: &cfg, dir: &dir, id: image_id.clone(), slot: Mutex::new(None) };
         let gate = || self.gate();
         let faces = faces.as_ref().map(|f| FacePass { finder: f, crops: &self.faces });
-        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, faces, gate: &gate };
+        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: &text, image: &vision, faces, gate: &gate };
         tier1
             .run(cancel, &|p| {
                 set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) })

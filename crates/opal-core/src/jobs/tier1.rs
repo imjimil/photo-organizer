@@ -294,6 +294,9 @@ impl Tier1<'_> {
                 self.store.mark_done(Stage::TextEmbed, &w.content_hash, id)?;
             }
         }
+        if with_text.is_empty() {
+            return Ok((0, 0)); // nothing to read: the text model need not even load
+        }
         let texts: Vec<&str> = with_text.iter().map(|(_, t)| t.as_str()).collect();
         let vectors = match self.text.embed_documents(&texts) {
             Ok(v) => v,
