@@ -70,7 +70,10 @@ pub fn open(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage, String> 
 }
 
 fn file(path: &Path) -> windows::core::Result<StorageFile> {
-    StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.get()
+    use std::os::windows::ffi::OsStrExt;
+    // GetFileFromPathAsync rejects '/' (0x800700A1, bad path name), yet Rust paths can carry it.
+    let wide: Vec<u16> = path.as_os_str().encode_wide().map(|c| if c == u16::from(b'/') { u16::from(b'\\') } else { c }).collect();
+    StorageFile::GetFileFromPathAsync(&HSTRING::from_wide(&wide))?.get()
 }
 
 /// A video's upright frame size, from its properties (no decoding).
