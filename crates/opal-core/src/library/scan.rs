@@ -32,11 +32,11 @@ pub struct ScanReport {
     pub errors: Vec<(String, String)>,
 }
 
-struct Entry {
-    rel: String,
-    abs: PathBuf,
+pub(super) struct Entry {
+    pub(super) rel: String,
+    pub(super) abs: PathBuf,
     size: u64,
-    mtime: i64,
+    pub(super) mtime: i64,
 }
 
 fn is_hidden(e: &walkdir::DirEntry) -> bool {
@@ -49,7 +49,7 @@ fn is_image(p: &Path) -> bool {
         .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-fn list(root: &Path) -> Vec<Entry> {
+pub(super) fn list(root: &Path) -> Vec<Entry> {
     WalkDir::new(root)
         .into_iter()
         .filter_entry(|e| !is_hidden(e))

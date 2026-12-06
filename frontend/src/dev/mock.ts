@@ -282,6 +282,13 @@ export const mock: Api = {
   async mediaTypes() {
     return [['video', 3], ['screenshot', 41]]
   },
+  async importFolder() {
+    await wait(300)
+    return { copied: 12, already: 3, failed: [] }
+  },
+  onImportProgress() {
+    return () => {}
+  },
   async places() {
     await wait(80)
     const at = (city: string, country: string, cc: string, count: number, lat: number, lon: number, i: number) => ({ city, country, cc, count, lat, lon, cover: rows[i] ? card(rows[i]) : null })
@@ -330,7 +337,7 @@ export const mock: Api = {
   startIndex: async () => {},
   cancelIndex: async () => {},
   reveal: async () => {},
-  pickFolder: async (title) => (title?.includes('models') ? '/Users/me/my-models' : null),
+  pickFolder: async (title) => (title?.includes('models') ? '/Users/me/my-models' : title?.startsWith('Import') ? '/Volumes/EOS_DIGITAL' : null),
   onIndexStatus(cb) {
     listeners.add(cb)
     return () => listeners.delete(cb)

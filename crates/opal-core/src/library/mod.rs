@@ -2,6 +2,7 @@
 
 pub mod decode;
 pub mod dupes;
+mod import;
 pub mod meta;
 mod scan;
 mod thumbs;
@@ -10,6 +11,7 @@ mod watch;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+pub use import::{import, ImportReport};
 pub use scan::{scan_source, ScanReport, IMAGE_EXTENSIONS};
 pub use thumbs::{ensure_display, ensure_thumbnail, ensure_turned, thumbnail_path, trim_borders, turned};
 /// Longest edge of grid thumbnails.

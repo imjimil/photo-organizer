@@ -257,6 +257,49 @@ pub fn remove_tag(engine: Eng<'_>, ids: Vec<i64>, tag: String) -> Res<()> {
     engine.store.remove_tag(&hashes(&engine, &ids)?, &tag).map_err(s)
 }
 
+#[derive(Serialize)]
+pub struct ImportDto {
+    copied: usize,
+    already: usize,
+    /// "file: why" for each file that could not be copied.
+    failed: Vec<String>,
+}
+
+/// Copies new photos and videos from `from` (a camera card, phone, any folder) into the library folder
+/// `source`, by day; emits `import-progress` (`[done, total]`) along the way, then indexes what came in.
+#[tauri::command]
+pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source: String) -> Res<ImportDto> {
+    let e = engine.inner().clone();
+    let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
+    let from = std::path::PathBuf::from(from);
+    if !to.is_dir() {
+        return Err(format!("{} is not available", to.display()));
+    }
+    if from.starts_with(&to) {
+        return Err("That folder is already in the library".into());
+    }
+    let report = blocking({
+        let (e, app) = (e.clone(), app.clone());
+        move || {
+            let step = std::sync::atomic::AtomicUsize::new(0);
+            let progress = |done: usize, total: usize| {
+                // About a hundred updates for any size of import.
+                let at = done * 100 / total.max(1);
+                if done == total || at > step.swap(at, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = tauri::Emitter::emit(&app, "import-progress", (done, total));
+                }
+            };
+            opal_core::library::import(&e.store, &from, &to, &opal_core::library::CancelToken::new(), &progress).map_err(s)
+        }
+    })
+    .await?;
+    if report.copied > 0 {
+        e.nudge(app);
+    }
+    let failed = report.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.display())).collect();
+    Ok(ImportDto { copied: report.copied, already: report.already, failed })
+}
+
 /// Videos, screenshots and RAW files: how many of each the library holds (none-held types left out).
 #[tauri::command]
 pub async fn media_types(engine: Eng<'_>) -> Res<Vec<(opal_core::search::Kind, usize)>> {

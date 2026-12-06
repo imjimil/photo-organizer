@@ -85,6 +85,16 @@ reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`. Ratings already
 a reject; only while Opal has no mark for that content, so changes made in Opal win. Opal does not write
 files back (yet).
 
+## Import
+
+File ▸ Import… (⇧⌘I, also in the command palette) copies from a camera card, phone or any folder into a
+library folder (asked which when there are several), filed by capture day: `2023/2023-07-14/IMG_0001.JPG`, the
+file's date when it has none. The source is only read. Content the library already holds, or that an earlier
+import already copied, is skipped; a taken name gets " (2)"; nothing is overwritten. Each file is copied
+under a `.opal-part` name and renamed when whole, keeping its modified date. A Live Photo's motion goes beside
+its still under the same final name. Progress shows as toasts; indexing starts when anything came in. Importing
+from a folder inside the destination is refused.
+
 ## Rotate
 
 Non-destructive: quarter turns per content (`marks.turns`), never written to the file. ⌘[ and ⌘] (Ctrl on

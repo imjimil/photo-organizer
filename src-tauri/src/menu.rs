@@ -35,6 +35,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &item(app, "add-folder", "Add Folder…", Some("CmdOrCtrl+O"))?,
+            &item(app, "import", "Import…", Some("CmdOrCtrl+Shift+I"))?,
             &item(app, "rescan", "Rescan Folders", Some("CmdOrCtrl+R"))?,
             &sep()?,
             &PredefinedMenuItem::close_window(app, None)?,

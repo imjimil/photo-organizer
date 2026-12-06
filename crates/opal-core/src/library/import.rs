@@ -1,0 +1,98 @@
+//! Import: copies photos and videos from a camera card, phone or any folder into a library folder, filed by
+//! the day they were taken (`2023/2023-07-14/IMG_0001.JPG`). The source is only read.
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use chrono::{Local, TimeZone};
+
+use super::scan::{list, Entry};
+use super::{is_video, meta, CancelToken};
+use crate::error::Result;
+use crate::store::Store;
+use crate::types::ContentHash;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct ImportReport {
+    pub copied: usize,
+    /// Already in the library, or already copied by an earlier import.
+    pub already: usize,
+    /// Files that could not be copied, with why.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// Copies every photo and video under `from` that the library does not hold into `to`, by capture day (the
+/// file's date when it has none). A Live Photo's motion goes beside its still, under the same name. Names
+/// that are taken get " (2)", " (3)"…; nothing is overwritten. `progress(done, total)` follows along.
+pub fn import(store: &Store, from: &Path, to: &Path, cancel: &CancelToken, progress: &dyn Fn(usize, usize)) -> Result<ImportReport> {
+    let mut entries = list(from);
+    // Stills first, so a motion file can follow the still it belongs to.
+    entries.sort_by(|a, b| is_video(&a.abs).cmp(&is_video(&b.abs)).then_with(|| a.rel.cmp(&b.rel)));
+    let mut report = ImportReport::default();
+    let mut seen = HashSet::new();
+    // Where each still went, by its name on the card without extension (lowercased): "dcim/100apple/img_0001".
+    let mut stills: HashMap<String, PathBuf> = HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        cancel.check()?;
+        progress(i, entries.len());
+        match copy_in(store, e, to, &mut seen, &mut stills) {
+            Ok(true) => report.copied += 1,
+            Ok(false) => report.already += 1,
+            Err(err) => report.failed.push((e.abs.clone(), err.to_string())),
+        }
+    }
+    progress(entries.len(), entries.len());
+    Ok(report)
+}
+
+fn stem_key(rel: &str) -> String {
+    rel.rsplit_once('.').map_or(rel, |(s, _)| s).to_lowercase()
+}
+
+/// Copies one file; false when the library or the destination already has it.
+fn copy_in(store: &Store, e: &Entry, to: &Path, seen: &mut HashSet<ContentHash>, stills: &mut HashMap<String, PathBuf>) -> Result<bool> {
+    let h = ContentHash::from_file(&e.abs)?;
+    if store.hash_known(&h)? || !seen.insert(h.clone()) {
+        return Ok(false);
+    }
+    let name = e.abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), ""), |(s, x)| (s, x));
+    let base = match stills.get(&stem_key(&e.rel)).filter(|_| is_video(&e.abs)) {
+        Some(still) => still.clone(),
+        None => {
+            let secs = meta::read(&e.abs).taken_at.unwrap_or(e.mtime);
+            let day = Local.timestamp_opt(secs, 0).earliest().unwrap_or_else(|| Local.timestamp_opt(0, 0).unwrap());
+            to.join(day.format("%Y").to_string()).join(day.format("%Y-%m-%d").to_string()).join(stem)
+        }
+    };
+    let with_ext = |p: &Path| if ext.is_empty() { p.to_path_buf() } else { PathBuf::from(format!("{}.{ext}", p.display())) };
+    let mut n = 1;
+    let (dest, dest_base) = loop {
+        let candidate_base = if n == 1 { base.clone() } else { PathBuf::from(format!("{} ({n})", base.display())) };
+        let candidate = with_ext(&candidate_base);
+        if !candidate.exists() {
+            break (candidate, candidate_base);
+        }
+        if ContentHash::from_file(&candidate)? == h {
+            stills.insert(stem_key(&e.rel), candidate_base);
+            return Ok(false); // copied by an earlier import the library has not scanned yet
+        }
+        n += 1;
+    };
+    std::fs::create_dir_all(dest.parent().expect("a day folder"))?;
+    // Copy under a temporary name, then rename: an interrupted import never leaves a half file that looks whole.
+    let part = PathBuf::from(format!("{}.opal-part", dest.display()));
+    let copied = (|| {
+        std::fs::copy(&e.abs, &part)?;
+        std::fs::File::options().write(true).open(&part)?.set_modified(UNIX_EPOCH + Duration::from_secs(e.mtime.max(0) as u64))?;
+        std::fs::rename(&part, &dest)
+    })();
+    if let Err(err) = copied {
+        let _ = std::fs::remove_file(&part);
+        return Err(err.into());
+    }
+    if !is_video(&e.abs) {
+        stills.insert(stem_key(&e.rel), dest_base);
+    }
+    Ok(true)
+}

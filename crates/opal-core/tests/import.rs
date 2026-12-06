@@ -1,0 +1,70 @@
+//! Importing from a camera card or phone folder: copies filed by day, nothing the library holds twice, never
+//! an overwrite, and the card left as it was.
+mod common;
+use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
+
+use common::{ascii, write_jpeg_with_exif, write_png};
+use exif::Tag;
+use opal_core::library::{import, scan_source, CancelToken};
+use opal_core::store::Store;
+
+fn set_mtime(p: &Path, secs: u64) {
+    std::fs::File::options().write(true).open(p).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+}
+
+fn files(root: &Path) -> Vec<String> {
+    let mut out: Vec<String> = walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.path().strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_card_is_copied_in_by_day_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, card) = (dir.path().join("lib"), dir.path().join("card"));
+    write_png(&lib.join("old.png"), 8, 8, 1);
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", &lib).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+
+    std::fs::create_dir_all(card.join("DCIM/100APPLE")).unwrap();
+    std::fs::copy(lib.join("old.png"), card.join("DCIM/100APPLE/again.png")).unwrap(); // already in the library
+    let taken = [ascii(Tag::DateTimeOriginal, "2023:07:14 18:30:05")];
+    write_jpeg_with_exif(&card.join("DCIM/100APPLE/IMG_0001.JPG"), 8, 8, &taken);
+    std::fs::copy(env!("CARGO_MANIFEST_DIR").to_string() + "/tests/fixtures/clip.mp4", card.join("DCIM/100APPLE/IMG_0001.MOV")).unwrap();
+    write_png(&card.join("DCIM/100APPLE/scan.png"), 8, 8, 2);
+    set_mtime(&card.join("DCIM/100APPLE/scan.png"), 1_600_000_000); // 2020-09-13, no capture date inside
+    write_jpeg_with_exif(&card.join("DCIM/101APPLE/IMG_0001.JPG"), 9, 9, &taken); // same name, other picture
+    std::fs::write(card.join("DCIM/notes.txt"), "not a photo").unwrap();
+    let before = files(&card);
+
+    let report = import(&store, &card, &lib, &CancelToken::new(), &|_, _| {}).unwrap();
+    assert_eq!((report.copied, report.already), (4, 1), "{report:?}");
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let day = |y: &str, d: &str| format!("{y}/{d}");
+    let (summer, scan) = (day("2023", "2023-07-14"), day("2020", "2020-09-13"));
+    assert_eq!(
+        files(&lib),
+        [
+            format!("{scan}/scan.png"),
+            format!("{summer}/IMG_0001 (2).JPG"),
+            format!("{summer}/IMG_0001.JPG"),
+            format!("{summer}/IMG_0001.MOV"),
+            "old.png".to_string(),
+        ]
+    );
+    let copied = lib.join(&scan).join("scan.png");
+    assert_eq!(std::fs::metadata(&copied).unwrap().modified().unwrap(), UNIX_EPOCH + Duration::from_secs(1_600_000_000), "keeps the file's date");
+    assert_eq!(files(&card), before, "the card is left as it was");
+
+    // Again, before the library is rescanned: nothing new, nothing doubled.
+    let again = import(&store, &card, &lib, &CancelToken::new(), &|_, _| {}).unwrap();
+    assert_eq!((again.copied, again.already), (0, 5));
+}

@@ -2,6 +2,7 @@
 export type MenuId =
   | 'find'
   | 'add-folder'
+  | 'import'
   | 'rescan'
   | 'settings'
   | 'zoom-in'
@@ -34,6 +35,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+K', label: 'Command Palette', menu: 'palette' },
   { context: 'Library', keys: 'Mod+F', label: 'Search', menu: 'find' },
   { context: 'Library', keys: 'Mod+O', label: 'Add Folder…', menu: 'add-folder' },
+  { context: 'Library', keys: 'Mod+Shift+I', label: 'Import…', menu: 'import' },
   { context: 'Library', keys: 'Mod+R', label: 'Rescan Folders', menu: 'rescan' },
   { context: 'Library', keys: 'Mod+1', label: 'Library', menu: 'view-all' },
   { context: 'Library', keys: 'Mod+2', label: 'Favorites', menu: 'view-favorites' },

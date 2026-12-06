@@ -38,6 +38,9 @@ import { cssMs } from './lib/motion'
 
 const PAGE = 400
 
+/** "1 item", "1,204 items" ("400+ items" while more may load). */
+const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
+
 /** ⌘/Ctrl + key → command; the macOS menu shows the same accelerators. */
 const KEY_COMMANDS: Record<string, MenuId> = {
   f: 'find',
@@ -563,6 +566,31 @@ export default function App() {
     }
   }
 
+  /** Import: pick what to copy from, then (with several library folders) which one to copy into. */
+  const importFrom = async () => {
+    const into = (sources ?? []).filter((s) => s.online)
+    if (!into.length) return toast('Add a library folder first: imports are copied into one.')
+    const from = await api.pickFolder('Import from a camera card, phone or folder')
+    if (!from) return
+    const run = async (s: Source) => {
+      toast(`Importing into ${s.name}…`)
+      const off = api.onImportProgress((done, total) => done < total && toast(`Importing ${done.toLocaleString()} of ${total.toLocaleString()}…`))
+      try {
+        const r = await api.importFolder(from, s.id)
+        const parts = [`Imported ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
+        toast(parts.filter(Boolean).join(' · '))
+        if (r.failed.length) console.warn('Import failures', r.failed)
+        await refreshMeta()
+      } catch (e) {
+        toast(String(e))
+      } finally {
+        off()
+      }
+    }
+    if (into.length === 1) return run(into[0])
+    setMenu({ x: window.innerWidth / 2 - 110, y: 80, entries: into.map((s) => ({ label: `Into ${s.name}`, icon: 'folder' as const, run: () => void run(s) })) })
+  }
+
   const removeFolder = async (s: Source) => {
     await api.removeSource(s.id)
     if (view.kind === 'folder' && view.id === s.id) goTo({ kind: 'all' })
@@ -731,6 +759,9 @@ export default function App() {
       case 'add-folder':
         void addFolder()
         break
+      case 'import':
+        void importFrom()
+        break
       case 'rescan':
         api.startIndex()
         toast('Rescanning folders')
@@ -824,6 +855,7 @@ export default function App() {
       view('Dark Appearance', theme === 'dark', () => setTheme('dark')),
       view('Match System Appearance', theme === 'system', () => setTheme('system')),
       act('Add Folder…', 'plus', 'add-folder'),
+      act('Import from Camera or Folder…', 'download', 'import'),
       act('Rescan Folders', 'refresh', 'rescan'),
       ...(models && !models.ready && !download.running ? [{ label: 'Download Search Models', group: 'Library', icon: 'download' as const, run: startDownload }] : []),
       { ...act('Settings', 'gear', 'settings'), group: 'Opal' },
@@ -886,7 +918,6 @@ export default function App() {
             : view.kind === 'album'
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
-  const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
   /** The city whose photos are showing (opened from Places). */
   const openCity = searching && Array.isArray(places) ? (places.find((c) => placeQuery(c) === query.trim()) ?? null) : null
   const openType = searching ? (media.find(([t]) => MEDIA[t].query === query.trim())?.[0] ?? null) : null

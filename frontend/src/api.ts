@@ -60,6 +60,14 @@ export type View =
 
 export type MediaType = 'video' | 'screenshot' | 'raw'
 
+export interface ImportReport {
+  copied: number
+  /** Already in the library (or copied by an earlier import). */
+  already: number
+  /** "file: why" for each file that could not be copied. */
+  failed: string[]
+}
+
 /** Geotagged photos in one city. */
 export interface City {
   city: string
@@ -322,6 +330,9 @@ export interface Api {
   onModelDownload(cb: (e: DownloadEvent) => void): () => void
   pickFolder(title?: string): Promise<string | null>
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
+  /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
+  importFolder(from: string, source: string): Promise<ImportReport>
+  onImportProgress(cb: (done: number, total: number) => void): () => void
   onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
   /** Native menu commands (macOS menu bar); ids are `MenuId` in lib/shortcuts.ts. */
   onMenu(cb: (id: string) => void): () => void
@@ -399,6 +410,11 @@ const tauri: Api = {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const picked = await open({ directory: true, title })
     return typeof picked === 'string' ? picked : null
+  },
+  importFolder: (from, source) => invoke('import_folder', { from, source }),
+  onImportProgress(cb) {
+    const off = listen<[number, number]>('import-progress', (e) => cb(...e.payload))
+    return () => void off.then((f) => f())
   },
   onIndexStatus(cb) {
     const off = listen<IndexStatus>('index-status', (e) => cb(e.payload))
