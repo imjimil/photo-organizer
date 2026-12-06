@@ -139,6 +139,16 @@ copy per edit (`<hash>-e<edit key>.jpg`) for the thumbnail and display copy, rea
 crop stays sharp; the card takes the cropped shape, and text and look are read again from the cropped picture.
 The rectangle is validated at the command (finite, on the picture, at least 1% a side); a near-whole crop is none.
 
+## Light and color
+
+Four sliders, each −100 to 100 and stored as `marks.adjust` (`light contrast color warmth`, −1 to 1): Light is
+±1.5 stops in linear light, Warmth scales red up and blue down by up to 15%, Contrast pivots on middle grey, and
+Color mixes each channel with Rec. 709 luminance (all the way down is black and white). E or ⋯ ▸ Adjust Light &
+Color… opens the editor: the photo as cropped, previewed live by an SVG filter (`feComponentTransfer` tables, then
+`feColorMatrix`, in sRGB) built from the same formulas as `library::adjust`, which renders the saved copies, and
+both test suites check the same numbers. Hold Compare or M for the original; double-click a slider to zero it.
+The crop editor shows the adjustment too. Adjusting redoes no indexing: the models read the photo without it.
+
 ## Live Photos
 
 A still (HEIC, HEIF, JPEG) and a .MOV with the same name in the same folder are one item, as iPhone exports

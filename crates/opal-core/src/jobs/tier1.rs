@@ -108,11 +108,13 @@ impl Drop for Scratch {
 }
 
 /// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
+/// Light and color are left out: the models read what is in the photo, not how it is shown.
 fn upright(w: &WorkItem, dir: &std::path::Path) -> Result<std::path::PathBuf> {
-    if w.edit.is_none() {
+    let edit = crate::store::Edit { adjust: [0.0; 4], ..w.edit };
+    if edit.is_none() {
         return Ok(w.abs_path.clone());
     }
-    crate::library::ensure_edited(dir, &w.content_hash, &w.abs_path, w.edit, UPRIGHT_EDGE, false)
+    crate::library::ensure_edited(dir, &w.content_hash, &w.abs_path, edit, UPRIGHT_EDGE, false)
 }
 
 impl Tier1<'_> {

@@ -28,13 +28,15 @@ let albums: (Album & { ids: number[] })[] = [
 ]
 const turns = new Map<number, number>()
 const crops = new Map<number, [number, number, number, number] | null>()
+const adjusts = new Map<number, [number, number, number, number]>()
 const card = (r: Row, matched: Card['matched'] = []): Card => {
   const { text, ...c } = r
   void text
   if ((turns.get(r.id) ?? 0) % 2) Object.assign(c, { width: c.height, height: c.width, fullWidth: c.fullHeight, fullHeight: c.fullWidth })
   const crop = crops.get(r.id) ?? null
   if (crop) Object.assign(c, { width: Math.round(c.fullWidth * crop[2]), height: Math.round(c.fullHeight * crop[3]), fullWidth: Math.round(c.fullWidth * crop[2]), fullHeight: Math.round(c.fullHeight * crop[3]) })
-  return { ...c, crop, favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
+  const adjust = adjusts.get(r.id)
+  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
 let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }
@@ -253,6 +255,10 @@ export const mock: Api = {
   },
   async setRating(ids, stars) {
     ids.forEach((id) => ratings.set(id, stars))
+  },
+  async setAdjust(id, adjust) {
+    adjusts.set(id, adjust)
+    return card(rows.find((r) => r.id === id)!)
   },
   async setCrop(id, crop) {
     crops.set(id, crop)

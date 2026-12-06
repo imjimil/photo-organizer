@@ -34,6 +34,8 @@ export interface Card {
   live?: string | null
   /** `[x, y, w, h]` of the turned picture, when cropped. */
   crop?: [number, number, number, number] | null
+  /** `[light, contrast, color, warmth]`, each −1 to 1; absent when as taken. */
+  adjust?: [number, number, number, number]
 }
 
 /** What a photo file says about itself. */
@@ -296,6 +298,8 @@ export interface Api {
   displayImage(id: number, whole?: boolean): Promise<string>
   /** Crops a photo (`[x, y, w, h]` of the turned picture) or shows it whole (`null`); returns its new card. */
   setCrop(id: number, crop: [number, number, number, number] | null): Promise<Card>
+  /** Sets light and color (`[light, contrast, color, warmth]`, each −1 to 1); returns the new card. */
+  setAdjust(id: number, adjust: [number, number, number, number]): Promise<Card>
   /** Opens the item in the system's default app. */
   openDefault(id: number): Promise<void>
   similar(id: number, limit: number): Promise<Card[]>
@@ -379,6 +383,7 @@ const tauri: Api = {
   textLines: (id) => invoke('text_lines', { id }),
   displayImage: (id, whole) => invoke('display_image', { id, whole: whole ?? false }),
   setCrop: (id, crop) => invoke('set_crop', { id, crop }),
+  setAdjust: (id, adjust) => invoke('set_adjust', { id, adjust }),
   openDefault: (id) => invoke('open_default', { id }),
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),

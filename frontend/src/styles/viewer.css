@@ -862,3 +862,106 @@
 .person-chip:hover {
   background: var(--fill-2);
 }
+
+/* Light and color: the photo as cropped, sliders beside it. */
+.adjust-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.adjust-editor {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  gap: 16px;
+  padding: 24px 20px 20px 32px;
+  background: var(--viewer-bg, #000);
+}
+
+.adjust-frame {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+.adjust-view {
+  position: relative;
+  overflow: hidden;
+}
+
+.adjust-view img {
+  position: absolute;
+  max-width: none;
+  user-select: none;
+}
+
+.adjust-panel {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 248px;
+  padding: 16px;
+  border-radius: 14px;
+}
+
+.adjust-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 6px;
+  font-size: 13px;
+}
+
+.adjust-label {
+  font-weight: 500;
+}
+
+.adjust-value {
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.adjust-row input {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.adjust-compare,
+.adjust-actions button {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--fill);
+}
+
+.adjust-compare[aria-pressed='true'],
+.adjust-compare:hover,
+.adjust-actions button:hover:not(:disabled) {
+  background: var(--fill-2);
+}
+
+.adjust-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.adjust-actions button {
+  flex: 1;
+  padding: 0;
+}
+
+.adjust-actions .primary {
+  color: #fff;
+  background: var(--accent);
+}
+
+.adjust-actions .primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, #000);
+}

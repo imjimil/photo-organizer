@@ -44,7 +44,7 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             // The crop turns with the picture: a quarter clockwise maps (x, y) to (1 - y - h, x).
-            if let Some(mut c) = super::Edit::from_columns(0, crop).crop {
+            if let Some(mut c) = super::Edit::from_columns(0, crop, None).crop {
                 for _ in 0..i64::from(quarters).rem_euclid(4) {
                     let [x, y, w, h] = c;
                     c = [1.0 - y - h, x, h, w];
@@ -70,6 +70,23 @@ impl Store {
                 params![h.0, super::Edit::crop_column(crop), now()],
             )?;
             tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed', 'faces')", [&h.0])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets light and color (`[light, contrast, color, warmth]`, each −1 to 1); all 0 is as taken. What the
+    /// models read is left as is: the words and things in a photo do not change with its light.
+    pub fn set_adjust(&self, hashes: &[ContentHash], adjust: [f32; 4]) -> Result<()> {
+        let text = (adjust != [0.0; 4]).then(|| adjust.map(|v| v.clamp(-1.0, 1.0).to_string()).join(" "));
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute(
+                "INSERT INTO marks (content_hash, adjust, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (content_hash) DO UPDATE SET adjust = ?2, updated_at = ?3",
+                params![h.0, text, now()],
+            )?;
         }
         tx.commit()?;
         Ok(())

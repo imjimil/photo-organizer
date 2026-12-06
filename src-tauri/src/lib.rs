@@ -93,6 +93,7 @@ pub fn run() {
             commands::cancel_import,
             commands::rotate,
             commands::set_crop,
+            commands::set_adjust,
             commands::media_types,
             commands::places,
             commands::memories,

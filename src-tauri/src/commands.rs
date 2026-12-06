@@ -54,6 +54,9 @@ pub struct Card {
     flag: opal_core::store::Flag,
     /// `[x, y, w, h]` of the turned picture when cropped.
     crop: Option<[f32; 4]>,
+    /// `[light, contrast, color, warmth]`, each −1 to 1; absent when as taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adjust: Option<[f32; 4]>,
     /// For a Live Photo's still, the path of its motion.
     live: Option<String>,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
@@ -92,6 +95,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         full_width,
         full_height,
         crop: r.edit.crop,
+        adjust: (r.edit.adjust != [0.0; 4]).then_some(r.edit.adjust),
         mtime: r.file.mtime,
         taken: r.taken_at,
         web_safe: r.edit.is_none() && opal_core::library::decode::web_safe(&r.abs_path), // edited: view Opal's copy
@@ -232,6 +236,24 @@ pub async fn set_crop(app: AppHandle, engine: Eng<'_>, id: i64, crop: Option<[f3
     .await?;
     e.nudge(app);
     Ok(card)
+}
+
+/// Sets a photo's light and color (`[light, contrast, color, warmth]`, each −1 to 1); returns its new card.
+#[tauri::command]
+pub async fn set_adjust(engine: Eng<'_>, id: i64, adjust: [f32; 4]) -> Res<Card> {
+    if !adjust.iter().all(|v| v.is_finite()) {
+        return Err("Those adjustments are not numbers".into());
+    }
+    // Slider rest positions within a hair of zero are zero.
+    let adjust = adjust.map(|v| if v.abs() < 0.005 { 0.0 } else { v.clamp(-1.0, 1.0) });
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        e.store.set_adjust(std::slice::from_ref(&row.file.content_hash), adjust).map_err(s)?;
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        Ok(card(&e, row))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -557,7 +579,8 @@ pub async fn display_image(engine: Eng<'_>, id: i64, whole: Option<bool>) -> Res
     let e = engine.inner().clone();
     blocking(move || {
         let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
-        let edit = if whole == Some(true) { opal_core::store::Edit { crop: None, ..row.edit } } else { row.edit };
+        // Whole: turned only, for editing (the editors show their own crop and light over it).
+        let edit = if whole == Some(true) { opal_core::store::Edit { crop: None, adjust: [0.0; 4], ..row.edit } } else { row.edit };
         if !edit.is_none() {
             let out = opal_core::library::ensure_edited(&e.display, &row.file.content_hash, &row.abs_path, edit, DISPLAY_EDGE, false).map_err(s)?;
             return Ok(out.to_string_lossy().into_owned());

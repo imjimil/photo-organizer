@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, type Card } from '../api'
 import { drag, withAspect, type Handle, type Rect } from '../lib/crop'
+import { AdjustFilter } from './AdjustFilter'
 
 const WHOLE: Rect = [0, 0, 1, 1]
 const SHAPES: [string, number | 'picture' | null][] = [
@@ -88,6 +89,7 @@ export function CropEditor({ card, onDone, onCancel }: { card: Card; onDone: (cr
 
   return (
     <div className="crop-editor" role="dialog" aria-label="Crop">
+      {card.adjust && <AdjustFilter id="opal-crop-adjust" adjust={card.adjust} />}
       <div className="crop-frame" ref={frame}>
         {src && (
           <img
@@ -97,7 +99,7 @@ export function CropEditor({ card, onDone, onCancel }: { card: Card; onDone: (cr
             onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
             // No picture to show: the crop can still be set by the photo's known shape.
             onError={() => setSize({ w: card.fullWidth / (card.crop?.[2] ?? 1), h: card.fullHeight / (card.crop?.[3] ?? 1) })}
-            style={box ? { left: box.x, top: box.y, width: box.w, height: box.h } : { visibility: 'hidden' }}
+            style={box ? { left: box.x, top: box.y, width: box.w, height: box.h, filter: card.adjust ? 'url(#opal-crop-adjust)' : undefined } : { visibility: 'hidden' }}
           />
         )}
         {box && (

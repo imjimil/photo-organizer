@@ -23,7 +23,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -109,19 +109,22 @@ pub struct Edit {
     pub turns: u8,
     /// `[x, y, w, h]`, fractions of the picture after its turns.
     pub crop: Option<[f32; 4]>,
+    /// `[light, contrast, color, warmth]`, each −1 to 1; all 0 is as taken (see [`crate::library::adjust`]).
+    pub adjust: [f32; 4],
 }
 
 impl Edit {
     pub fn is_none(&self) -> bool {
-        self.turns == 0 && self.crop.is_none()
+        self.turns == 0 && self.crop.is_none() && self.adjust == [0.0; 4]
     }
 
-    pub(crate) fn from_columns(turns: i64, crop: Option<String>) -> Edit {
-        let crop = crop.and_then(|c| {
+    pub(crate) fn from_columns(turns: i64, crop: Option<String>, adjust: Option<String>) -> Edit {
+        let four = |c: String| {
             let v: Vec<f32> = c.split(' ').filter_map(|n| n.parse().ok()).collect();
             <[f32; 4]>::try_from(v).ok()
-        });
-        Edit { turns: turns.rem_euclid(4) as u8, crop }
+        };
+        let adjust = adjust.and_then(four).map_or([0.0; 4], |a| a.map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }));
+        Edit { turns: turns.rem_euclid(4) as u8, crop: crop.and_then(four), adjust }
     }
 
     pub(crate) fn crop_column(crop: Option<[f32; 4]>) -> Option<String> {
@@ -481,7 +484,7 @@ impl Store {
                     CASE WHEN i.rel_path LIKE '%.heic' OR i.rel_path LIKE '%.heif' OR i.rel_path LIKE '%.jpg' OR i.rel_path LIKE '%.jpeg'
                       THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
                             AND v.deleted_at IS NULL AND v.rel_path LIKE '%.mov' LIMIT 1) END,
-                    COALESCE(k.turns, 0), k.crop
+                    COALESCE(k.turns, 0), k.crop, k.adjust
              FROM images i JOIN sources s ON s.id = i.source_id
              LEFT JOIN marks k ON k.content_hash = i.content_hash
              LEFT JOIN media m ON m.content_hash = i.content_hash
@@ -506,7 +509,7 @@ impl Store {
                 rating: r.get::<_, i64>(14)?.clamp(0, 5) as u8,
                 flag: Flag::from_i64(r.get(15)?),
                 live: r.get::<_, Option<String>>(16)?.map(|v| root.join(v)),
-                edit: Edit::from_columns(r.get(17)?, r.get(18)?),
+                edit: Edit::from_columns(r.get(17)?, r.get(18)?, r.get(19)?),
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
                     rel_path: rel,
@@ -669,7 +672,8 @@ impl Store {
         let sql = format!(
             "SELECT i.content_hash, s.path, i.rel_path, MIN(i.id) AS first,
                     COALESCE((SELECT k.turns FROM marks k WHERE k.content_hash = i.content_hash), 0),
-                    (SELECT k.crop FROM marks k WHERE k.content_hash = i.content_hash)
+                    (SELECT k.crop FROM marks k WHERE k.content_hash = i.content_hash),
+                    (SELECT k.adjust FROM marks k WHERE k.content_hash = i.content_hash)
              FROM images i JOIN sources s ON s.id = i.source_id
              WHERE {VISIBLE} AND NOT EXISTS (
                SELECT 1 FROM stage_status t WHERE t.content_hash = i.content_hash AND t.stage = ?1
@@ -682,7 +686,7 @@ impl Store {
             Ok(WorkItem {
                 content_hash: ContentHash(r.get(0)?),
                 abs_path: PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?),
-                edit: Edit::from_columns(r.get(4)?, r.get(5)?),
+                edit: Edit::from_columns(r.get(4)?, r.get(5)?, r.get(6)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

@@ -676,6 +676,14 @@ export default function App() {
     toast(ids.length === 1 ? 'Removed from this person' : `Removed from ${ids.length} photos of this person`)
   }
 
+  /** Shows a photo's new card (after an edit) wherever it is listed. */
+  const replaceCard = (next: Card) => {
+    const fix = (x: Card) => (x.id === next.id ? next : x)
+    setCards((cs) => cs.map(fix))
+    setResult((r) => r && { ...r, cards: r.cards.map(fix) })
+    setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+  }
+
   const openMemory = async (m: Memory) => {
     const shown = await api.cards(m.ids)
     setSelection(new Set())
@@ -1442,14 +1450,8 @@ export default function App() {
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
           onRotate={(c, q) => void rotate([c], q)}
-          onCrop={(c, crop) =>
-            void api.setCrop(c.id, crop).then((next) => {
-              const fix = (x: Card) => (x.id === next.id ? next : x)
-              setCards((cs) => cs.map(fix))
-              setResult((r) => r && { ...r, cards: r.cards.map(fix) })
-              setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
-            }, (e) => toast(String(e)))
-          }
+          onCrop={(c, crop) => void api.setCrop(c.id, crop).then(replaceCard, (e) => toast(String(e)))}
+          onAdjust={(c, adjust) => void api.setAdjust(c.id, adjust).then(replaceCard, (e) => toast(String(e)))}
           knownTags={tags.map(([t]) => t)}
           onTagsChanged={() => void api.allTags().then(setTags)}
           onOpenTag={openTag}

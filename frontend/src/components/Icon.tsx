@@ -44,6 +44,7 @@ const paths = {
   minus: 'M4 8h8',
   warning: 'M8 2.5l6 10.5H2zM8 6.5v3M8 11.2v.1',
   crop: 'M4.5 1.5v10h10M1.5 4.5h10v10',
+  sliders: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11M5.5 3v3M10.5 6.5v3M7 10v3',
   turnLeft: 'M3.5 8a4.5 4.5 0 1 0 1.3-3.2M3.5 3v2.5H6',
   turnRight: 'M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10',
   refresh: 'M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.5H10',

@@ -45,6 +45,8 @@ pub fn cropped(img: DynamicImage, crop: Option<[f32; 4]>) -> DynamicImage {
 pub fn ensure_edited(cache_dir: &Path, h: &ContentHash, src: &Path, edit: Edit, max_edge: u32, thumbnail: bool) -> Result<PathBuf> {
     let base = thumbnail_path(cache_dir, h);
     let key = format!("{} {:?}", edit.turns, edit.crop.map(|c| c.map(|v| (v * 10_000.0).round() as i32)));
+    // Adjustments joined the key later: unadjusted copies keep the names they already have.
+    let key = if edit.adjust == [0.0; 4] { key } else { format!("{key} {:?}", edit.adjust.map(|v| (v * 1000.0).round() as i32)) };
     let fnv = key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |a, b| (a ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
     let out = base.with_file_name(format!("{}-e{fnv:016x}.jpg", h.0));
     if !out.exists() {
@@ -53,6 +55,7 @@ pub fn ensure_edited(cache_dir: &Path, h: &ContentHash, src: &Path, edit: Edit, 
         let read = ((max_edge as f32 / share).ceil() as u32).min(max_edge.saturating_mul(8));
         let img = cropped(turned(super::decode::open_max(src, read)?, edit.turns), edit.crop);
         let img = if img.width().max(img.height()) > max_edge { img.resize(max_edge, max_edge, image::imageops::FilterType::Lanczos3) } else { img };
+        let img = if edit.adjust == [0.0; 4] { img } else { super::adjust::apply(&img, edit.adjust) };
         if thumbnail {
             write_thumbnail(&img, &out, max_edge)?;
         } else {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Pointer
 import { markFor, type Mark } from '../lib/marks'
 import { Tags } from './Tags'
 import { CropEditor } from './CropEditor'
+import { AdjustEditor } from './AdjustEditor'
 import { api, fullPath, isMac, mod, revealLabel, type Album, type Card, type Detail, type TextLine } from '../api'
 import { dateOf, longDate } from '../lib/dates'
 import { cameraLine, exposureLine, placeLine } from '../lib/facts'
@@ -31,6 +32,8 @@ interface Props {
   onRotate: (card: Card, quarters: number) => void
   /** Crop the photo (`null`: show it whole). */
   onCrop: (card: Card, crop: [number, number, number, number] | null) => void
+  /** Set the photo's light and color. */
+  onAdjust: (card: Card, adjust: [number, number, number, number]) => void
   /** Every tag in the library, for suggestions. */
   knownTags: string[]
   /** A tag was added or removed (the library's tag list may have changed). */
@@ -113,6 +116,8 @@ export function Viewer(p: Props) {
   const [liveFor, setLiveFor] = useState<number | null>(null)
   /** The photo being cropped. */
   const [cropping, setCropping] = useState<number | null>(null)
+  /** The photo whose light and color are being adjusted. */
+  const [adjusting, setAdjusting] = useState<number | null>(null)
   useEffect(() => {
     if (card.video || card.unreadable) return // videos play from the original; unreadable files have no pixels
     let live = true
@@ -277,6 +282,7 @@ export function Viewer(p: Props) {
       else if (e.key === 'i' && cmd) onInfo(!infoOpen)
       else if ((e.key === '[' || e.key === ']') && cmd) onRotate(cards[index], e.key === '[' ? -1 : 1)
       else if (e.key === 'c' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) setCropping(cards[index].id)
+      else if (e.key === 'e' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) setAdjusting(cards[index].id)
       else if (e.key === 'c' && cmd && !window.getSelection()?.toString()) onCopyText([cards[index].id])
       else if ((e.key === '.' || e.key === 'f') && !cmd) onFavorite(cards[index])
       else if (!cmd && !e.altKey && markFor(e.key, cards[index].rating ?? 0)) onMark(cards[index], markFor(e.key, cards[index].rating ?? 0)!)
@@ -384,6 +390,7 @@ export function Viewer(p: Props) {
       ...(card.video || card.unreadable
         ? []
         : [
+            { label: 'Adjust Light & Color…', icon: 'sliders' as const, run: () => setAdjusting(card.id) },
             { label: 'Crop…', icon: 'crop' as const, run: () => setCropping(card.id) },
             { label: 'Rotate Left', icon: 'turnLeft' as const, run: () => p.onRotate(card, -1) },
             { label: 'Rotate Right', icon: 'turnRight' as const, run: () => p.onRotate(card, 1) },
@@ -533,6 +540,16 @@ export function Viewer(p: Props) {
             onDone={(crop) => {
               setCropping(null)
               p.onCrop(card, crop)
+            }}
+          />
+        )}
+        {adjusting === card.id && (
+          <AdjustEditor
+            card={card}
+            onCancel={() => setAdjusting(null)}
+            onDone={(adjust) => {
+              setAdjusting(null)
+              p.onAdjust(card, adjust)
             }}
           />
         )}
