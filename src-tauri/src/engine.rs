@@ -571,8 +571,8 @@ impl Engine {
         if !self.people_enabled() {
             self.clear_people()?;
         }
-        let sources = self.store.list_sources().map_err(err)?;
-        for (i, s) in sources.iter().filter(|s| s.enabled).enumerate() {
+        let sources: Vec<_> = self.store.list_sources().map_err(err)?.into_iter().filter(|s| s.enabled).collect();
+        for (i, s) in sources.iter().enumerate() {
             set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), ..Default::default() });
             opal_core::runtime::install(|| scan_source(&self.store, s, &self.thumbs, cancel)).map_err(err)?;
         }
