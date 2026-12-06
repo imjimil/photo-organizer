@@ -277,7 +277,7 @@ export const mock: Api = {
     return [at('this_week', 'This week in 2025', '2025-12-03', '2025-12-07', 30, 14), at('this_week', 'This week in 2023', '2023-12-05', '2023-12-05', 50, 3), at('trip', 'Japan', '2025-04-01', '2025-04-09', 60, 40), at('trip', 'Lisbon', '2024-09-12', '2024-09-15', 110, 22), at('trip', 'France, Italy & Spain', '2023-06-20', '2023-07-08', 140, 61)]
   },
   async cards(ids) {
-    return ids.map((id) => rows.find((r) => r.id === id)).filter((r) => r !== undefined).map(card)
+    return ids.map((id) => rows.find((r) => r.id === id)).filter((r) => r !== undefined).map((r) => card(r))
   },
   async mediaTypes() {
     return [['video', 3], ['screenshot', 41]]
