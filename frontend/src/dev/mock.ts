@@ -97,6 +97,7 @@ export const mock: Api = {
         { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 6_355_350_000, downloaded: true, onDisk: pack === 'best' ? 0 : 4_563_000_000, active: pack === 'best', recommended: true },
         { id: 'compact', name: 'Compact', summary: 'Lighter and about three times faster to index. Finds a little less by feeling.', bytes: 2_792_132_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false },
       ],
+      customModels: null,
       modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',
       ocr: isMac ? 'Apple Vision' : 'Windows OCR',
       accelerator: isMac ? 'Core ML' : 'DirectML',
@@ -136,6 +137,10 @@ export const mock: Api = {
   },
   async setModelPack(id) {
     pack = id
+  },
+  async useCustomModels() {
+    await wait(1500)
+    throw 'The image model did not match “red” first; it chose “blue”.'
   },
   async removeModelPack() {
     return 0
@@ -253,7 +258,7 @@ export const mock: Api = {
   startIndex: async () => {},
   cancelIndex: async () => {},
   reveal: async () => {},
-  pickFolder: async () => null,
+  pickFolder: async (title) => (title?.includes('models') ? '/Users/me/my-models' : null),
   onIndexStatus(cb) {
     listeners.add(cb)
     return () => listeners.delete(cb)

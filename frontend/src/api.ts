@@ -185,6 +185,8 @@ export interface SystemInfo {
   version: string
   models: ModelInfo[]
   packs: PackInfo[]
+  /** The folder of the user's own models, while those are in use. */
+  customModels: string | null
   modelsDir: string
   ocr: string
   /** "Core ML" / "DirectML", or null where none is built in. */
@@ -252,11 +254,13 @@ export interface Api {
   modelStatus(): Promise<ModelStatus>
   downloadModels(): Promise<void>
   setModelPack(id: string): Promise<void>
+  /** Checks the models in `dir` (loads them: seconds) and switches to them; rejects with what failed. */
+  useCustomModels(dir: string): Promise<void>
   /** Returns the bytes freed. */
   removeModelPack(id: string): Promise<number>
   cancelDownload(): Promise<void>
   onModelDownload(cb: (e: DownloadEvent) => void): () => void
-  pickFolder(): Promise<string | null>
+  pickFolder(title?: string): Promise<string | null>
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
   /** Native menu commands (macOS menu bar); ids are `MenuId` in lib/shortcuts.ts. */
@@ -310,15 +314,16 @@ const tauri: Api = {
   modelStatus: () => invoke('model_status'),
   downloadModels: () => invoke('download_models'),
   setModelPack: (id) => invoke('set_model_pack', { id }),
+  useCustomModels: (dir) => invoke('use_custom_models', { dir }),
   removeModelPack: (id) => invoke('remove_model_pack', { id }),
   cancelDownload: () => invoke('cancel_download'),
   onModelDownload(cb) {
     const off = listen<DownloadEvent>('model-download', (e) => cb(e.payload))
     return () => void off.then((f) => f())
   },
-  async pickFolder() {
+  async pickFolder(title = 'Choose a photo folder') {
     const { open } = await import('@tauri-apps/plugin-dialog')
-    const picked = await open({ directory: true, title: 'Choose a photo folder' })
+    const picked = await open({ directory: true, title })
     return typeof picked === 'string' ? picked : null
   },
   onIndexStatus(cb) {

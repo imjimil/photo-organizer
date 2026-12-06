@@ -1,5 +1,6 @@
 //! Model configuration (`eval/models.toml` format), loaders, and the pinned download manifest.
 
+pub mod custom;
 pub mod download;
 mod manifest;
 

@@ -80,6 +80,7 @@ pub fn run() {
             commands::text_lines,
             commands::set_model_pack,
             commands::remove_model_pack,
+            commands::use_custom_models,
             commands::model_status,
             commands::duplicates,
             commands::trash_duplicates,

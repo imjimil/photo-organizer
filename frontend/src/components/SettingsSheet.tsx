@@ -20,6 +20,8 @@ interface Props {
   /** A model download is running: packs can't be switched until it ends. */
   downloading: boolean
   onModelPack: (id: string) => void
+  /** Resolves once the folder's models passed the check and are in use; rejects with what failed. */
+  onCustomModels: () => Promise<void>
   onRemovePack: (id: string) => void
   onAddFolder: () => void
   onRemoveFolder: (s: Source) => void
@@ -307,6 +309,7 @@ function ModelsPage(p: Props) {
   if (!sys) return <p className="prefs-note">Loading…</p>
   const total = sys.models.reduce((a, m) => a + m.bytes, 0)
   const suggested = sys.packs.find((k) => k.recommended)
+  const custom = sys.customModels
   const unused = sys.packs.filter((k) => !k.active && k.onDisk > 0)
   return (
     <>
@@ -320,6 +323,7 @@ function ModelsPage(p: Props) {
       >
         <div className="speeds packs" role="radiogroup" aria-label="Search models">
           {sys.packs.map((k) => (
+            // While the user's own models are in use no pack is checked; picking one switches back.
             <button key={k.id} role="radio" aria-checked={k.active} className="speed" disabled={p.downloading && !k.active} onClick={() => !k.active && p.onModelPack(k.id)}>
               <b>
                 {k.name}
@@ -331,6 +335,7 @@ function ModelsPage(p: Props) {
           ))}
         </div>
       </Group>
+      <CustomModels {...p} custom={custom} suggested={suggested?.id ?? 'best'} />
       <Group note="Everything runs on this computer. Your photos and searches never leave it.">
         <div className="list models">
           <Row title="Text recognition" detail="Reads the words in each image">
@@ -366,6 +371,43 @@ function ModelsPage(p: Props) {
         </div>
       </Group>
     </>
+  )
+}
+
+/** Bring your own ONNX models: checked before Opal switches to them. */
+function CustomModels(p: Props & { custom: string | null; suggested: string }) {
+  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const choose = () => {
+    setError(null)
+    setChecking(true)
+    p.onCustomModels()
+      .catch((e) => setError(String(e)))
+      .finally(() => setChecking(false))
+  }
+  return (
+    <Group
+      title="Your own models"
+      note={
+        error ? <span className="warn" role="alert">{error}</span> : 'A folder with opal-models.toml (the format of eval/models.toml) and the ONNX files it names. Opal loads them and checks that they find obvious matches before switching.'
+      }
+    >
+      <div className="list">
+        {p.custom ? (
+          <Row title="In use" detail={<span title={p.custom}>{p.custom}</span>}>
+            <button className="btn" onClick={() => p.onModelPack(p.suggested)}>
+              Stop Using
+            </button>
+          </Row>
+        ) : (
+          <Row title="Use your own models" detail={checking ? 'Loading and checking the models…' : 'Text and image models in ONNX format'}>
+            <button className="btn" disabled={checking || p.downloading} onClick={choose}>
+              {checking ? 'Checking…' : 'Choose Folder…'}
+            </button>
+          </Row>
+        )}
+      </div>
+    </Group>
   )
 }
 

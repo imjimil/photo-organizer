@@ -1099,6 +1099,13 @@ export default function App() {
               .then(() => Promise.all([api.systemInfo().then(setSystem), api.modelStatus().then(setModels)]))
               .catch((e) => toast(String(e)))
           }}
+          onCustomModels={async () => {
+            const dir = await api.pickFolder('Choose a folder of models')
+            if (!dir) return
+            await api.useCustomModels(dir)
+            toast('Now searching with your own models')
+            await Promise.all([api.systemInfo().then(setSystem), api.modelStatus().then(setModels)])
+          }}
           onRemovePack={(id) => {
             api
               .removeModelPack(id)

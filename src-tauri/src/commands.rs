@@ -460,6 +460,13 @@ pub fn set_model_pack(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
     engine.set_pack(&id, app)
 }
 
+/// Checks the user's own models in `dir` and switches to them; the error says what failed.
+#[tauri::command]
+pub async fn use_custom_models(app: AppHandle, engine: Eng<'_>, dir: String) -> Res<()> {
+    let e = engine.inner().clone();
+    blocking(move || e.use_custom(std::path::PathBuf::from(dir), app)).await
+}
+
 /// Deletes a pack that is not in use; returns the bytes freed.
 #[tauri::command]
 pub async fn remove_model_pack(engine: Eng<'_>, id: String) -> Res<u64> {
@@ -674,6 +681,8 @@ pub struct SystemInfo {
     models: Vec<ModelInfo>,
     /// The model sets search can use, best first.
     packs: Vec<PackInfo>,
+    /// The folder of the user's own models, while those are in use.
+    custom_models: Option<String>,
     models_dir: String,
     /// Built-in text recognition this platform provides.
     ocr: &'static str,
@@ -712,40 +721,51 @@ fn model_name(repo: &str) -> String {
     }
 }
 
+/// Bytes of every file under `path`.
+fn dir_bytes(path: &std::path::Path) -> u64 {
+    std::fs::read_dir(path)
+        .map(|rd| rd.flatten().map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_bytes(&e.path()),
+            _ => e.metadata().map(|m| m.len()).unwrap_or(0),
+        }).sum())
+        .unwrap_or(0)
+}
+
 #[tauri::command]
 pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
+    use opal_core::models::download::missing as missing_in;
     let cfg = engine.config();
     let dir = engine.models_dir();
+    let builtin = engine.builtin_dir();
     let active = engine.pack();
-    let missing = opal_core::models::download::missing(dir, active.files);
+    let active_files = active.map_or(&[][..], |p| p.files);
+    let missing = missing_in(builtin, active_files);
     let memory = opal_core::sys::total_memory();
     let recommended = opal_core::models::choose_pack(None, |_| false, memory).id;
     let packs = opal_core::models::PACKS
         .iter()
         .map(|p| {
-            let own = p.files.iter().filter(|f| !active.files.iter().any(|a| a.repo == f.repo && a.path == f.path));
+            let is_active = active.is_some_and(|a| a.id == p.id);
+            let own = p.files.iter().filter(|f| !active_files.iter().any(|a| a.repo == f.repo && a.path == f.path));
             PackInfo {
                 id: p.id,
                 name: p.name,
                 summary: p.summary,
                 bytes: p.bytes(),
-                downloaded: opal_core::models::download::missing(dir, p.files).is_empty(),
-                on_disk: if p.id == active.id { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(dir)).ok()).map(|m| m.len()).sum() },
-                active: p.id == active.id,
+                downloaded: missing_in(builtin, p.files).is_empty(),
+                on_disk: if is_active { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(builtin)).ok()).map(|m| m.len()).sum() },
+                active: is_active,
                 recommended: p.id == recommended,
             }
         })
         .collect();
-    let model = |title: &'static str, role: &'static str, repo: &str| {
-        let files = active.files.iter().filter(|f| f.repo == repo);
-        ModelInfo {
-            title,
-            role,
-            name: model_name(repo),
-            repo: repo.to_string(),
-            bytes: files.map(|f| f.size).sum(),
-            ready: !missing.iter().any(|f| f.repo == repo),
-        }
+    let model = |title: &'static str, role: &'static str, repo: &str| ModelInfo {
+        title,
+        role,
+        name: model_name(repo),
+        repo: repo.to_string(),
+        bytes: if active.is_some() { active_files.iter().filter(|f| f.repo == repo).map(|f| f.size).sum() } else { dir_bytes(&dir.join(repo)) },
+        ready: !missing.iter().any(|f| f.repo == repo),
     };
     SystemInfo {
         version: app.package_info().version.to_string(),
@@ -754,6 +774,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
             model("Visual search", "Finds images by what they show", &cfg.image_embedder.hf_repo),
         ],
         packs,
+        custom_models: active.is_none().then(|| dir.display().to_string()),
         models_dir: dir.display().to_string(),
         ocr: if cfg!(target_os = "macos") { "Apple Vision" } else { "Windows OCR" },
         accelerator: opal_core::runtime::accelerator(),

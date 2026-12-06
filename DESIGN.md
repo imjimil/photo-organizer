@@ -45,7 +45,9 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 
 - **Search models** (Settings ▸ Models): two packs as radio cards, Best (6.4 GB) and Compact (2.8 GB), the one
   this machine's memory suits marked "Suggested"; switching downloads if needed and looks at photos again with
-  the new image model. A pack not in use offers Remove.
+  the new image model. A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
+  and ONNX files, loaded and checked (obvious sentence and colour matches must rank first) before switching;
+  a failed check says what failed under the row.
 
 ## Layouts (View Options and palette; remembered)
 
