@@ -219,6 +219,13 @@ pub fn remove_tag(engine: Eng<'_>, ids: Vec<i64>, tag: String) -> Res<()> {
     engine.store.remove_tag(&hashes(&engine, &ids)?, &tag).map_err(s)
 }
 
+/// Videos, screenshots and RAW files: how many of each the library holds (none-held types left out).
+#[tauri::command]
+pub async fn media_types(engine: Eng<'_>) -> Res<Vec<(opal_core::search::Kind, usize)>> {
+    let e = engine.inner().clone();
+    blocking(move || opal_core::search::kind_counts(&e.store).map_err(s)).await
+}
+
 /// Every tag and how many photos carry it.
 #[tauri::command]
 pub fn all_tags(engine: Eng<'_>) -> Res<Vec<(String, usize)>> {

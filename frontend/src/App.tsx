@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type Memory, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type MediaType, type Memory, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -26,6 +26,7 @@ import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
 import { markFor, starsLabel, type Mark } from './lib/marks'
 import { splitTags, tagQuery } from './lib/tags'
+import { MEDIA } from './lib/media'
 import { withoutWords } from './lib/palette'
 import { monthStart, type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
@@ -109,6 +110,7 @@ export default function App() {
   const [renaming, setRenaming] = useState<number | 'new' | null>(null)
   const [smartAlbums, setSmartAlbums] = useState<SmartAlbum[]>([])
   const [tags, setTags] = useState<[string, number][]>([])
+  const [media, setMedia] = useState<[MediaType, number][]>([])
   /** The selection bar's tag field is open. */
   const [tagging, setTagging] = useState(false)
   const [renamingSmart, setRenamingSmart] = useState<number | null>(null)
@@ -223,8 +225,9 @@ export default function App() {
   // ---------- data ----------
 
   const refreshMeta = useCallback(async () => {
-    const [s, o, a, sm, t] = await Promise.all([api.sources(), api.overview(), api.albums(), api.smartAlbums(), api.allTags()])
+    const [s, o, a, sm, t, m] = await Promise.all([api.sources(), api.overview(), api.albums(), api.smartAlbums(), api.allTags(), api.mediaTypes()])
     setTags(t)
+    setMedia(m)
     setSources(s)
     setOverview(o)
     setStatus(o.status)
@@ -864,7 +867,8 @@ export default function App() {
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
   /** The city whose photos are showing (opened from Places). */
   const openCity = searching && Array.isArray(places) ? (places.find((c) => placeQuery(c) === query.trim()) ?? null) : null
-  const title = similarTo ? (similarTo.title ?? 'Similar') : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : searching ? 'Results' : viewName
+  const openType = searching ? (media.find(([t]) => MEDIA[t].query === query.trim())?.[0] ?? null) : null
+  const title = similarTo ? (similarTo.title ?? 'Similar') : openType ? MEDIA[openType].label : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
     ? (similarTo.subtitle ?? `${count(similarTo.cards.length)} alike in look or meaning`)
@@ -872,7 +876,7 @@ export default function App() {
     ? result
       ? openCity
         ? `${count(result.cards.length)} · ${openCity.country}`
-        : openSmart || openTagged
+        : openSmart || openTagged || openType
         ? count(result.cards.length)
         : `${count(result.cards.length)} for “${query.trim()}”`
       : 'Searching…'
@@ -929,6 +933,9 @@ export default function App() {
         openSmart={similarTo ? null : (openSmart?.id ?? null)}
         renamingSmart={renamingSmart}
         onSmart={openSmartAlbum}
+        media={media}
+        openMedia={similarTo ? null : openType}
+        onMedia={(t) => openSmartAlbum({ id: -1, name: MEDIA[t].label, query: MEDIA[t].query })}
         tags={tags}
         openTag={similarTo ? null : openTagged}
         onTag={openTag}

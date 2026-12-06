@@ -14,6 +14,16 @@ fn is_kind(rel: &str, kind: Kind) -> bool {
     }
 }
 
+/// How many photos of each media type besides plain photos the library holds; types it has none of are left out.
+pub fn kind_counts(store: &crate::store::Store) -> crate::error::Result<Vec<(Kind, usize)>> {
+    let paths = store.visible_paths()?;
+    Ok([Kind::Video, Kind::Screenshot, Kind::Raw]
+        .into_iter()
+        .map(|k| (k, paths.iter().filter(|p| is_kind(p, k)).count()))
+        .filter(|(_, n)| *n > 0)
+        .collect())
+}
+
 fn in_folder(rel: &str, folder: &str) -> bool {
     let (rel, folder) = (rel.to_lowercase(), folder.to_lowercase().trim_matches('/').to_string());
     rel == folder || rel.starts_with(&format!("{folder}/"))

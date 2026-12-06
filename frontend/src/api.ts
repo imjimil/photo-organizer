@@ -56,6 +56,8 @@ export type View =
   | { kind: 'places' }
   | { kind: 'memories' }
 
+export type MediaType = 'video' | 'screenshot' | 'raw'
+
 /** Geotagged photos in one city. */
 export interface City {
   city: string
@@ -288,6 +290,8 @@ export interface Api {
   allTags(): Promise<[string, number][]>
   /** Geotagged photos by city, most photos first. */
   places(): Promise<City[]>
+  /** How many videos, screenshots and RAW files the library holds (types it has none of are left out). */
+  mediaTypes(): Promise<[MediaType, number][]>
   memories(): Promise<Memory[]>
   /** Cards for these images, in order (gone ones left out). */
   cards(ids: number[]): Promise<Card[]>
@@ -361,6 +365,7 @@ const tauri: Api = {
   removeTag: (ids, tag) => invoke('remove_tag', { ids, tag }),
   allTags: () => invoke('all_tags'),
   places: () => invoke('places'),
+  mediaTypes: () => invoke('media_types'),
   memories: () => invoke('memories'),
   cards: (ids) => invoke('cards', { ids }),
   createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),

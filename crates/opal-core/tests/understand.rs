@@ -126,3 +126,18 @@ fn places() {
     assert_eq!(plan("canals in the netherlands").place.map(|x| x.cc).as_deref(), Some("NL"));
     assert_eq!(plan("canals in the netherlands").meaning_text, "canals");
 }
+
+#[test]
+fn media_types_count_what_the_library_holds() {
+    use opal_core::search::{kind_counts, Kind};
+    use opal_core::store::{ImageFile, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", dir.path()).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    for (i, name) in ["a.jpg", "Screenshot 2024-01-01.png", "shots/Screen Shot 2019.png", "trip/clip.MOV", "b.CR3", "c.heic"].iter().enumerate() {
+        let h = opal_core::types::ContentHash::from_bytes(name.as_bytes());
+        store.upsert_image(&ImageFile { source_id: src.id.clone(), rel_path: name.to_string(), content_hash: h, size: 1, mtime: i as i64, width: None, height: None }).unwrap();
+    }
+    assert_eq!(kind_counts(&store).unwrap(), [(Kind::Video, 1), (Kind::Screenshot, 2), (Kind::Raw, 1)]);
+}

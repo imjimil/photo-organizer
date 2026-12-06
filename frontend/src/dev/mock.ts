@@ -273,6 +273,9 @@ export const mock: Api = {
   async cards(ids) {
     return ids.map((id) => rows.find((r) => r.id === id)).filter((r) => r !== undefined).map(card)
   },
+  async mediaTypes() {
+    return [['video', 3], ['screenshot', 41]]
+  },
   async places() {
     await wait(80)
     const at = (city: string, country: string, cc: string, count: number, lat: number, lon: number, i: number) => ({ city, country, cc, count, lat, lon, cover: rows[i] ? card(rows[i]) : null })

@@ -85,6 +85,12 @@ reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`. Ratings already
 a reject; only while Opal has no mark for that content, so changes made in Opal win. Opal does not write
 files back (yet).
 
+## Media types
+
+The sidebar's Media Types section lists Videos, Screenshots and RAW with counts, only those the library
+holds. Each opens the plain-language search for it ("videos", "screenshots", "raw"), so the same rules apply
+(a screenshot is a file named like one) and the result can be refined or saved.
+
 ## Tags
 
 Keywords per content, one spelling per tag (the first used). The info panel lists them as chips (click opens

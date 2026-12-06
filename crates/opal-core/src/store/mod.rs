@@ -348,6 +348,15 @@ impl Store {
         Ok(())
     }
 
+    /// The path (in its source) of every visible content's first file.
+    pub fn visible_paths(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let sql = format!("SELECT i.rel_path FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE} AND {}", first(""));
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Every visible content with a capture time or a GPS position: its first image, when it was taken
     /// (Unix seconds) and where, oldest first (undated last).
     pub fn timeline(&self) -> Result<Vec<Moment>> {

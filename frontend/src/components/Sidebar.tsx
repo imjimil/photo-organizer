@@ -1,5 +1,6 @@
 import { useState, type MouseEvent } from 'react'
-import { isMac, type Album, type DownloadEvent, type IndexStatus, type Overview, type SmartAlbum, type Source, type View } from '../api'
+import { isMac, type Album, type DownloadEvent, type IndexStatus, type MediaType, type Overview, type SmartAlbum, type Source, type View } from '../api'
+import { MEDIA } from '../lib/media'
 import { Icon, type IconName } from './Icon'
 
 interface Props {
@@ -20,6 +21,11 @@ interface Props {
   onSmart: (a: SmartAlbum) => void
   onRenameSmart: (id: number | null, name?: string) => void
   onSmartMenu: (a: SmartAlbum, e: MouseEvent) => void
+  /** Media types the library holds, with counts. */
+  media: [MediaType, number][]
+  /** The media type whose search is showing. */
+  openMedia: MediaType | null
+  onMedia: (t: MediaType) => void
   /** Every tag and how many photos carry it. */
   tags: [string, number][]
   /** The tag whose photos are showing. */
@@ -75,6 +81,19 @@ export function Sidebar(p: Props) {
           {row({ kind: 'places' }, 'pin', 'Places')}
           {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
         </div>
+
+        {p.media.length > 0 && (
+          <div className="side-section">
+            <div className="side-title">Media Types</div>
+            {p.media.map(([t, count]) => (
+              <button key={t} className="side-row" aria-current={p.openMedia === t} onClick={() => p.onMedia(t)} title={p.compact ? MEDIA[t].label : undefined}>
+                <Icon name={MEDIA[t].icon} />
+                <span className="label">{MEDIA[t].label}</span>
+                <span className="count">{n(count)}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="side-section">
           <div className="side-title">
