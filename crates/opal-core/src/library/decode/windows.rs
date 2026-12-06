@@ -8,7 +8,7 @@ use windows::core::HSTRING;
 use windows::Graphics::Imaging::{
     BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform, ColorManagementMode, ExifOrientationMode,
 };
-use windows::Storage::FileProperties::{ThumbnailMode, ThumbnailOptions, VideoOrientation};
+use windows::Storage::FileProperties::{ThumbnailMode, ThumbnailOptions, ThumbnailType, VideoOrientation};
 use windows::Storage::{FileAccessMode, StorageFile};
 
 fn decoder(path: &Path) -> windows::core::Result<BitmapDecoder> {
@@ -91,12 +91,19 @@ pub fn video_size(path: &Path) -> Result<(u32, u32), String> {
     }
 }
 
+/// Why a video has no poster frame when Windows cannot draw one for its format.
+const NO_POSTER: &str = "Windows cannot show a frame of this video";
+
 /// A video's poster frame (the system thumbnail, upright), at most `max_edge` on its long side.
 pub fn video_frame(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage, String> {
     let (w, h) = video_size(path)?;
     let want = max_edge.map_or(w.max(h), |m| m.min(w.max(h))).max(1);
-    let run = || -> windows::core::Result<(u32, u32, Vec<u8>)> {
+    let run = || -> windows::core::Result<Option<(u32, u32, Vec<u8>)>> {
         let thumb = file(path)?.GetScaledImageAsThumbnailAsync(ThumbnailMode::SingleItem, want, ThumbnailOptions::ResizeThumbnail)?.get()?;
+        // Without a thumbnail handler for the format, the shell returns the file type's icon, not a frame.
+        if thumb.Type()? != ThumbnailType::Image {
+            return Ok(None);
+        }
         let d = BitmapDecoder::CreateAsync(&thumb)?.get()?;
         let pixels = d
             .GetPixelDataTransformedAsync(
@@ -107,9 +114,9 @@ pub fn video_frame(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage, S
                 ColorManagementMode::ColorManageToSRgb,
             )?
             .get()?;
-        Ok((d.OrientedPixelWidth()?, d.OrientedPixelHeight()?, pixels.DetachPixelData()?.to_vec()))
+        Ok(Some((d.OrientedPixelWidth()?, d.OrientedPixelHeight()?, pixels.DetachPixelData()?.to_vec())))
     };
-    let (tw, th, data) = run().map_err(|e| e.to_string())?;
+    let (tw, th, data) = run().map_err(|e| e.to_string())?.ok_or(NO_POSTER)?;
     let img = RgbaImage::from_raw(tw, th, data).map(DynamicImage::ImageRgba8).ok_or("bad bitmap size")?;
     // The shell may hand back a cached thumbnail of another size: keep the bound exact.
     Ok(if tw.max(th) > want { img.resize(want, want, image::imageops::FilterType::Lanczos3) } else { img })

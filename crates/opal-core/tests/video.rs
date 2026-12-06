@@ -31,9 +31,20 @@ fn video_metadata_gives_capture_time_place_and_duration() {
     assert_eq!(m.facts.duration_ms, Some(1000));
 }
 
+/// A Windows machine without a video thumbnail handler (CI's Windows Server image) cannot draw frames: skip there.
+fn skip_without_poster<T, E: std::fmt::Display + std::fmt::Debug>(r: Result<T, E>) -> Option<T> {
+    match r {
+        Err(e) if cfg!(windows) && e.to_string().contains("cannot show a frame") => {
+            eprintln!("skipped: {e}");
+            None
+        }
+        r => Some(r.unwrap()),
+    }
+}
+
 #[test]
 fn a_poster_frame_stands_in_for_the_pixels() {
-    let img = decode::open_max(&fixture("clip.mp4"), 64).unwrap();
+    let Some(img) = skip_without_poster(decode::open_max(&fixture("clip.mp4"), 64)) else { return };
     assert_eq!((img.width(), img.height()), (64, 36));
     let rgb = img.to_rgb8();
     assert!(rgb.pixels().any(|p| p.0.iter().any(|&c| c > 60)), "poster frame is not blank");
@@ -42,12 +53,15 @@ fn a_poster_frame_stands_in_for_the_pixels() {
 #[test]
 fn portrait_videos_are_upright() {
     assert_eq!(decode::dimensions(&fixture("portrait.mov")).unwrap(), (90, 160));
-    let img = decode::open_max(&fixture("portrait.mov"), 80).unwrap();
+    let Some(img) = skip_without_poster(decode::open_max(&fixture("portrait.mov"), 80)) else { return };
     assert_eq!((img.width(), img.height()), (45, 80));
 }
 
 #[test]
 fn videos_are_scanned_and_indexed_without_reading_text() {
+    if skip_without_poster(decode::open_max(&fixture("clip.mp4"), 8)).is_none() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("lib");
     std::fs::create_dir_all(&root).unwrap();
