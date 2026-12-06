@@ -229,3 +229,20 @@ fn has_pending_can_ignore_fallback_results() {
     assert!(s.has_pending(&[(Stage::Ocr, "vision")]).unwrap());
     assert!(!s.has_pending_except(Stage::Ocr, "vision", "vision-fast").unwrap());
 }
+
+#[test]
+fn text_lines_are_kept_until_the_words_change() {
+    use opal_core::ocr::TextLine;
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    assert_eq!(s.ocr_lines(&h).unwrap(), None, "never read");
+    s.put_ocr(&h, "vision", "keep going").unwrap();
+    assert_eq!(s.ocr_lines(&h).unwrap(), None, "read before lines were stored: unknown, not empty");
+    let line = TextLine { text: "keep going".into(), x: 0.1, y: 0.2, w: 0.5, h: 0.1 };
+    s.put_ocr_lines(&h, std::slice::from_ref(&line)).unwrap();
+    assert_eq!(s.ocr_lines(&h).unwrap(), Some(vec![line]));
+    s.put_ocr(&h, "vision", "keep going").unwrap(); // same words again: boxes still valid
+    assert!(s.ocr_lines(&h).unwrap().is_some());
+    s.put_ocr(&h, "vision", "stop").unwrap();
+    assert_eq!(s.ocr_lines(&h).unwrap(), None, "new words: old boxes dropped");
+}

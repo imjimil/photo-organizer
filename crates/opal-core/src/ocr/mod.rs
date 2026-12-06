@@ -81,6 +81,23 @@ pub fn native_ocr() -> Result<Box<dyn Ocr>> {
     Err(Error::Ocr("no native OCR engine on this platform".into()))
 }
 
+/// The line boxes of `h` for the viewer. Text read before boxes were kept gets them now, once: stored only when
+/// the engine reads the same words search already has, so the overlay and search never disagree.
+pub fn lines_for(store: &crate::store::Store, ocr: &dyn Ocr, h: &crate::types::ContentHash, path: &Path) -> Result<Vec<TextLine>> {
+    if let Some(lines) = store.ocr_lines(h)? {
+        return Ok(lines);
+    }
+    let known = store.ocr_text(h)?.unwrap_or_default();
+    if known.trim().is_empty() || crate::library::is_video(path) {
+        return Ok(vec![]);
+    }
+    let read = ocr.recognize(path)?;
+    if read.text == known {
+        store.put_ocr_lines(h, &read.lines)?;
+    }
+    Ok(read.lines)
+}
+
 pub(crate) fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
         Ok(())

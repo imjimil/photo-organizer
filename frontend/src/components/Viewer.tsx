@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, mod, revealLabel, type Album, type Card, type Detail } from '../api'
+import { api, fullPath, isMac, mod, revealLabel, type Album, type Card, type Detail, type TextLine } from '../api'
 import { dateOf, longDate } from '../lib/dates'
 import { cameraLine, exposureLine, placeLine } from '../lib/facts'
 import { reflow } from '../lib/reflow'
@@ -87,6 +87,7 @@ export function Viewer(p: Props) {
   /** React styles the photo's transform only while 'open'; opening and closing animate it directly. */
   const [phase, setPhase] = useState<'opening' | 'open' | 'closing'>('opening')
   const [loaded, setDetail] = useState<Detail | null>(null)
+  const [textLines, setTextLines] = useState<{ id: number; lines: TextLine[] } | null>(null)
   const [fullId, setFullId] = useState<number | null>(null)
   // The full-size file to load behind the thumbnail: the original, or a JPEG copy for RAW and friends.
   const [full, setFull] = useState<{ id: number; path: string } | null>(null)
@@ -154,6 +155,16 @@ export function Viewer(p: Props) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setZoom(NONE)
   }, [card.id, p.infoOpen])
+
+  // Where the words sit, so they can be selected on the photo itself (read on first view for older photos).
+  useEffect(() => {
+    if (card.video || card.unreadable) return
+    let live = true
+    api.textLines(card.id).then((lines) => live && setTextLines({ id: card.id, lines }), () => {})
+    return () => {
+      live = false
+    }
+  }, [card.id, card.video, card.unreadable])
 
   useEffect(() => {
     let live = true
@@ -351,6 +362,20 @@ export function Viewer(p: Props) {
     ])
   }
   const reveal = () => api.reveal(card.path).catch((err) => p.toast(String(err)))
+  const photoStyle: React.CSSProperties = {
+    left: target.x,
+    top: target.y,
+    width: target.width,
+    height: target.height,
+    ...(phase === 'open' && {
+      transform: zoom.s !== 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : 'none',
+      transition:
+        [smooth && ZOOM_T, !zoomed && 'left var(--t-zoom) var(--ease-zoom), top var(--t-zoom) var(--ease-zoom), width var(--t-zoom) var(--ease-zoom), height var(--t-zoom) var(--ease-zoom)']
+          .filter(Boolean)
+          .join(', ') || 'none',
+    }),
+  }
+  const lines = textLines?.id === card.id ? textLines.lines : []
   const size = detail ? (detail.size >= 1_048_576 ? `${(detail.size / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(detail.size / 1024))} KB`) : null
 
   return (
@@ -432,20 +457,25 @@ export function Viewer(p: Props) {
             onPointerMove={panMove}
             onPointerUp={panEnd}
             onPointerCancel={panEnd}
-            style={{
-              left: target.x,
-              top: target.y,
-              width: target.width,
-              height: target.height,
-              ...(phase === 'open' && {
-                transform: zoom.s !== 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : 'none',
-                transition:
-                  [smooth && ZOOM_T, !zoomed && 'left var(--t-zoom) var(--ease-zoom), top var(--t-zoom) var(--ease-zoom), width var(--t-zoom) var(--ease-zoom), height var(--t-zoom) var(--ease-zoom)']
-                    .filter(Boolean)
-                    .join(', ') || 'none',
-              }),
-            }}
+            style={photoStyle}
           />
+          {phase === 'open' && lines.length > 0 && (
+            // The words, invisible but selectable, laid over the photo where they are; moves and zooms with it.
+            <svg className="viewer-text" style={photoStyle} viewBox={`0 0 ${target.width} ${target.height}`} aria-label="Text in the photo">
+              {lines.map((l, i) => (
+                <text
+                  key={i}
+                  x={l.x * target.width}
+                  y={(l.y + l.h * 0.8) * target.height}
+                  fontSize={l.h * target.height * 0.9}
+                  textLength={Math.max(1, l.w * target.width)}
+                  lengthAdjust="spacingAndGlyphs"
+                >
+                  {l.text}
+                </text>
+              ))}
+            </svg>
+          )}
           {fullId !== card.id && full?.id === card.id && <img hidden src={api.src(full.path)} alt="" onLoad={() => setFullId(card.id)} />}
           </>
         )}

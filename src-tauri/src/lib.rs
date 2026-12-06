@@ -77,6 +77,7 @@ pub fn run() {
             commands::reveal,
             commands::open_default,
             commands::months,
+            commands::text_lines,
             commands::model_status,
             commands::duplicates,
             commands::trash_duplicates,

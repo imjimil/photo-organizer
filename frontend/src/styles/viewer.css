@@ -550,3 +550,30 @@
   font: inherit;
   font-weight: 600;
 }
+
+/* Text in the photo: invisible until selected, like Live Text. Only the words take the pointer, so panning
+   and double-click zoom still work everywhere else. */
+.viewer-text {
+  position: fixed;
+  transform-origin: 0 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.viewer-text text {
+  fill: transparent;
+  font-family: system-ui, sans-serif;
+  pointer-events: auto;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.viewer-text text::selection {
+  fill: transparent;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.viewer-stage.zoomed .viewer-text text {
+  cursor: text;
+}

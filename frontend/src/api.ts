@@ -67,6 +67,15 @@ export interface SearchResult {
   elapsedMs: number
 }
 
+/** A line of text in a photo; the box is in fractions of the upright image, origin top left. */
+export interface TextLine {
+  text: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export interface Detail {
   card: Card
   text: string
@@ -196,6 +205,7 @@ export interface Api {
   months(view: View): Promise<[string, number][]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
+  textLines(id: number): Promise<TextLine[]>
   /** A path the web view can show for this image: the original, or a JPEG copy made on first use. */
   displayImage(id: number): Promise<string>
   /** Opens the item in the system's default app. */
@@ -242,6 +252,7 @@ const tauri: Api = {
   months: (view) => invoke('months', { view }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
+  textLines: (id) => invoke('text_lines', { id }),
   displayImage: (id) => invoke('display_image', { id }),
   openDefault: (id) => invoke('open_default', { id }),
   similar: (id, limit) => invoke('similar', { id, limit }),

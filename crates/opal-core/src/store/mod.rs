@@ -20,7 +20,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// Bump when [`crate::library::meta`] learns something new: rows probed with an older version are read again.
 pub const META_VERSION: i64 = 1;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -630,7 +630,12 @@ impl Store {
                 tx.execute(&format!("DELETE FROM {t} WHERE rowid = (SELECT id FROM hashes WHERE content_hash = ?)"), [&h.0])?;
             }
         }
-        tx.execute("INSERT OR REPLACE INTO ocr (content_hash, engine, text) VALUES (?, ?, ?)", params![h.0, engine, text])?;
+        // Line boxes stay while the words do; new words drop them until the caller stores new ones.
+        tx.execute(
+            "INSERT INTO ocr (content_hash, engine, text) VALUES (?1, ?2, ?3)
+             ON CONFLICT (content_hash) DO UPDATE SET engine = ?2, text = ?3, lines = CASE WHEN ocr.text = ?3 THEN ocr.lines END",
+            params![h.0, engine, text],
+        )?;
         tx.execute("DELETE FROM fts_text WHERE content_hash = ?", [&h.0])?;
         tx.execute("INSERT INTO fts_text (content_hash, text) VALUES (?, ?)", params![h.0, fts::squash(text)])?;
         tx.commit()?;
@@ -646,6 +651,18 @@ impl Store {
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.conn().execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", [key, value])?;
         Ok(())
+    }
+
+    pub fn put_ocr_lines(&self, h: &ContentHash, lines: &[crate::ocr::TextLine]) -> Result<()> {
+        let json = serde_json::to_string(lines).map_err(|e| Error::Db(e.to_string()))?;
+        self.conn().execute("UPDATE ocr SET lines = ? WHERE content_hash = ?", params![json, h.0])?;
+        Ok(())
+    }
+
+    /// The recognized lines with their boxes; `None` when the text was read without them (or not at all).
+    pub fn ocr_lines(&self, h: &ContentHash) -> Result<Option<Vec<crate::ocr::TextLine>>> {
+        let json: Option<String> = self.conn().query_row("SELECT lines FROM ocr WHERE content_hash = ?", [&h.0], |r| r.get(0)).optional()?.flatten();
+        Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
     }
 
     pub fn ocr_text(&self, h: &ContentHash) -> Result<Option<String>> {

@@ -184,3 +184,32 @@ fn plain_language_filters_kind_and_camera() {
     assert_eq!(sorted("videos from 2022"), ["clip.mp4"]);
     assert!(sorted("videos from 2021").is_empty());
 }
+
+#[test]
+fn indexing_keeps_line_boxes() {
+    let lib = Lib::new(&[("quote.png", Some("hope remains"))]);
+    let h = lib.store.recent_images(1).unwrap().remove(0).file.content_hash;
+    assert!(lib.store.ocr_lines(&h).unwrap().is_some(), "boxes stored with the text");
+}
+
+#[test]
+fn line_boxes_for_older_photos_are_read_on_first_view() {
+    use opal_core::ocr::{lines_for, FakeOcr};
+    let lib = Lib::new(&[("quote.png", Some("hope remains"))]);
+    let row = lib.store.recent_images(1).unwrap().remove(0);
+    let h = row.file.content_hash.clone();
+    lib.store.put_ocr(&h, "fake", "older text").unwrap(); // indexed before boxes existed: lines unknown
+    assert_eq!(lib.store.ocr_lines(&h).unwrap(), None);
+    let same = FakeOcr([(row.abs_path.clone(), Some("older text".to_string()))].into());
+    lines_for(&lib.store, &same, &h, &row.abs_path).unwrap();
+    assert!(lib.store.ocr_lines(&h).unwrap().is_some(), "read once, then kept");
+
+    // Words that no longer match what search knows are shown but not stored.
+    lib.store.put_ocr(&h, "fake", "other").unwrap();
+    lines_for(&lib.store, &same, &h, &row.abs_path).unwrap();
+    assert_eq!(lib.store.ocr_lines(&h).unwrap(), None);
+    // No words at all: nothing to read, the engine is not asked.
+    lib.store.put_ocr(&h, "fake", "").unwrap();
+    let failing = FakeOcr([(row.abs_path.clone(), None)].into());
+    assert!(lines_for(&lib.store, &failing, &h, &row.abs_path).unwrap().is_empty());
+}

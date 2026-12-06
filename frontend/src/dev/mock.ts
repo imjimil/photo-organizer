@@ -195,6 +195,11 @@ export const mock: Api = {
     const r = rows.find((x) => x.id === id)!
     return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id) }
   },
+  async textLines(id) {
+    // Mock lines stacked down the middle, enough to preview selecting text.
+    const lines = (rows.find((x) => x.id === id)?.text ?? '').split(/(?<=[.!?,])\s+/).filter(Boolean).slice(0, 8)
+    return lines.map((text, i) => ({ text, x: 0.08, y: 0.18 + i * 0.09, w: 0.84, h: 0.06 }))
+  },
   async setFavorite(ids, on) {
     ids.forEach((id) => (on ? favs.add(id) : favs.delete(id)))
   },

@@ -112,6 +112,7 @@ impl Tier1<'_> {
             let (videos, chunk): (Vec<&WorkItem>, Vec<&WorkItem>) = chunk.into_iter().partition(|w| crate::library::is_video(&w.abs_path));
             for w in &videos {
                 self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), "")?;
+                self.store.put_ocr_lines(&w.content_hash, &[])?;
                 self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
             }
             let skipped = size - chunk.len();
@@ -122,6 +123,7 @@ impl Tier1<'_> {
                     Ok(t) => {
                         let engine = t.engine.unwrap_or(self.ocr.engine_id());
                         self.store.put_ocr(&w.content_hash, engine, &t.text)?;
+                        self.store.put_ocr_lines(&w.content_hash, &t.lines)?;
                         self.store.mark_done(Stage::Ocr, &w.content_hash, engine)?;
                         ok += 1;
                     }

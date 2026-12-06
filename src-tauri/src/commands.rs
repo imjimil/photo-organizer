@@ -305,6 +305,18 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
     .await
 }
 
+/// Where each line of text sits on the photo, for selecting text in the viewer. Older photos are read once here.
+#[tauri::command]
+pub async fn text_lines(engine: Eng<'_>, id: i64) -> Res<Vec<opal_core::ocr::TextLine>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let ocr = opal_core::ocr::native_ocr().map_err(s)?;
+        opal_core::ocr::lines_for(&e.store, ocr.as_ref(), &row.file.content_hash, &row.abs_path).map_err(s)
+    })
+    .await
+}
+
 /// Longest edge of the JPEG copies made for viewing RAW (and HEIC/TIFF on Windows): sharp on a 5K display.
 const DISPLAY_EDGE: u32 = 4096;
 
