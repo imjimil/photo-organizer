@@ -2689,3 +2689,43 @@ button.stat {
   font-size: 12px;
   opacity: 0.85;
 }
+
+/* A section title folds its section; the chevron turns down while it is open. */
+.side-title .side-fold {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  opacity: 1;
+  background: none;
+}
+
+.side-title .side-fold:hover {
+  background: none;
+  color: var(--label);
+}
+
+.side-fold .chev {
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+  transform: rotate(90deg);
+  transition:
+    opacity var(--t),
+    transform var(--t);
+}
+
+.side-fold[aria-expanded='false'] .chev {
+  transform: none;
+}
+
+.side-section:hover .side-fold .chev,
+.side-fold[aria-expanded='false'] .chev,
+.side-fold:focus-visible .chev {
+  opacity: 1;
+}

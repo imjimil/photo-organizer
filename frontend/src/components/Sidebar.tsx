@@ -58,7 +58,42 @@ const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
 const same = (a: View, b: View) => a.kind === b.kind && ('id' in a ? a.id : null) === ('id' in b ? b.id : null)
 const n = (x: number) => x.toLocaleString()
 
+const FOLDED = 'opal.sidebar.folded'
+
 export function Sidebar(p: Props) {
+  // Sections the user folded, remembered on this device.
+  const [folded, setFolded] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? '[]') as string[])
+    } catch {
+      return new Set()
+    }
+  })
+  const open = (id: string) => !folded.has(id)
+  const title = (id: string, label: string, action?: React.ReactNode) => (
+    <div className="side-title">
+      <button
+        className="side-fold"
+        aria-expanded={open(id)}
+        onClick={() =>
+          setFolded((f) => {
+            const next = new Set(f)
+            if (!next.delete(id)) next.add(id)
+            try {
+              localStorage.setItem(FOLDED, JSON.stringify([...next]))
+            } catch {
+              /* per-device preference only */
+            }
+            return next
+          })
+        }
+      >
+        {label}
+        <Icon name="right" className="chev" />
+      </button>
+      {action}
+    </div>
+  )
   const row = (v: View, icon: IconName, label: string, count?: number) => (
     <button className="side-row" aria-current={!p.searching && same(p.view, v)} onClick={() => p.onView(v)} title={p.compact ? label : undefined}>
       <Icon name={icon} />
@@ -73,19 +108,23 @@ export function Sidebar(p: Props) {
     <nav className={p.compact ? 'sidebar compact' : 'sidebar'} aria-label="Sidebar" {...(isMac && { 'data-tauri-drag-region': '' })}>
       <div className="side-scroll">
         <div className="side-section">
-          <div className="side-title">Library</div>
-          {row({ kind: 'all' }, 'photos', 'Library', o?.images)}
-          {row({ kind: 'favorites' }, 'heart', 'Favorites')}
-          {row({ kind: 'recent' }, 'clock', 'Recently Added')}
-          {row({ kind: 'memories' }, 'calendar', 'Memories')}
-          {row({ kind: 'places' }, 'pin', 'Places')}
-          {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
+          {title('library', 'Library')}
+          {open('library') && (
+            <>
+              {row({ kind: 'all' }, 'photos', 'Library', o?.images)}
+              {row({ kind: 'favorites' }, 'heart', 'Favorites')}
+              {row({ kind: 'recent' }, 'clock', 'Recently Added')}
+              {row({ kind: 'memories' }, 'calendar', 'Memories')}
+              {row({ kind: 'places' }, 'pin', 'Places')}
+              {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
+            </>
+          )}
         </div>
 
         {p.media.length > 0 && (
           <div className="side-section">
-            <div className="side-title">Media Types</div>
-            {p.media.map(([t, count]) => (
+            {title('media', 'Media Types')}
+            {open('media') && p.media.map(([t, count]) => (
               <button key={t} className="side-row" aria-current={p.openMedia === t} onClick={() => p.onMedia(t)} title={p.compact ? MEDIA[t].label : undefined}>
                 <Icon name={MEDIA[t].icon} />
                 <span className="label">{MEDIA[t].label}</span>
@@ -96,13 +135,14 @@ export function Sidebar(p: Props) {
         )}
 
         <div className="side-section">
-          <div className="side-title">
-            Albums
+          {title(
+            'albums',
+            'Albums',
             <button onClick={() => p.onRename('new')} aria-label="New album" title="New album">
               <Icon name="plus" />
-            </button>
-          </div>
-          {p.albums.map((a) =>
+            </button>,
+          )}
+          {(open('albums') || p.renaming !== null) && p.albums.map((a) =>
             p.renaming === a.id ? (
               <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRename(a.id, name)} />
             ) : (
@@ -119,13 +159,13 @@ export function Sidebar(p: Props) {
             ),
           )}
           {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
-          {!p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
+          {open('albums') && !p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
         </div>
 
         {p.smartAlbums.length > 0 && (
           <div className="side-section">
-            <div className="side-title">Smart Albums</div>
-            {p.smartAlbums.map((a) =>
+            {title('smart', 'Smart Albums')}
+            {(open('smart') || p.renamingSmart !== null) && p.smartAlbums.map((a) =>
               p.renamingSmart === a.id ? (
                 <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRenameSmart(a.id, name)} />
               ) : (
@@ -149,8 +189,8 @@ export function Sidebar(p: Props) {
 
         {p.tags.length > 0 && (
           <div className="side-section">
-            <div className="side-title">Tags</div>
-            {p.tags.map(([t, count]) => (
+            {title('tags', 'Tags')}
+            {open('tags') && p.tags.map(([t, count]) => (
               <button key={t} className="side-row" aria-current={p.openTag === t} onClick={() => p.onTag(t)} title={p.compact ? t : undefined}>
                 <Icon name="tag" />
                 <span className="label">{t}</span>
@@ -161,13 +201,14 @@ export function Sidebar(p: Props) {
         )}
 
         <div className="side-section">
-          <div className="side-title">
-            Folders
+          {title(
+            'folders',
+            'Folders',
             <button onClick={p.onAddFolder} aria-label="Add folder" title="Add folder">
               <Icon name="plus" />
-            </button>
-          </div>
-          {p.sources.map((s) => (
+            </button>,
+          )}
+          {open('folders') && p.sources.map((s) => (
             <div
               key={s.id}
               className={s.online ? undefined : 'offline'}
