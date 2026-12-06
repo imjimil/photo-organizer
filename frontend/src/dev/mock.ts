@@ -75,6 +75,8 @@ const people = [
   { id: 5, name: null as string | null, hidden: true, every: 13 },
 ]
 const notIn = new Set<string>()
+let importStop = false
+const importListeners = new Set<(done: number, total: number) => void>()
 const personIn = (p: (typeof people)[number], i: number) => i % p.every === 0 && !notIn.has(`${p.id} ${rows[i]?.id}`)
 const peopleIn = (id: number) => {
   const i = rows.findIndex((r) => r.id === id)
@@ -307,11 +309,20 @@ export const mock: Api = {
     return [['video', 3], ['screenshot', 41]]
   },
   async importFolder() {
-    await wait(300)
-    return { copied: 12, already: 3, failed: [] }
+    importStop = false
+    for (let done = 0; done <= 40; done++) {
+      if (importStop) return { copied: done, already: 0, failed: [], stopped: true }
+      importListeners.forEach((f) => f(done, 40))
+      await wait(50)
+    }
+    return { copied: 37, already: 3, failed: [], stopped: false }
   },
-  onImportProgress() {
-    return () => {}
+  async cancelImport() {
+    importStop = true
+  },
+  onImportProgress(f) {
+    importListeners.add(f)
+    return () => importListeners.delete(f)
   },
   async people() {
     await wait(60)

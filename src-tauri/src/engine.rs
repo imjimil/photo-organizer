@@ -152,6 +152,8 @@ pub struct Engine {
     search_models: Mutex<Option<(Arc<SearchModels>, Instant)>>,
     job: Mutex<Option<CancelToken>>,
     download: Mutex<Option<CancelToken>>,
+    /// The import running now, if any (one at a time).
+    pub import: Mutex<Option<CancelToken>>,
     /// The watcher and the roots it was armed with (rebuilt only when they change).
     watcher: Mutex<Option<(Watcher, Vec<PathBuf>)>>,
     /// A change arrived while indexing ran: index once more when it finishes.
@@ -197,6 +199,7 @@ impl Engine {
             search_models: Mutex::new(None),
             job: Mutex::new(None),
             download: Mutex::new(None),
+            import: Mutex::new(None),
             watcher: Mutex::new(None),
             rerun: AtomicBool::new(false),
             paused: AtomicBool::new(false),

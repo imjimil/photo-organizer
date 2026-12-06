@@ -68,3 +68,24 @@ fn a_card_is_copied_in_by_day_once() {
     let again = import(&store, &card, &lib, &CancelToken::new(), &|_, _| {}).unwrap();
     assert_eq!((again.copied, again.already), (0, 5));
 }
+
+#[test]
+fn a_stopped_import_keeps_what_it_copied_and_says_it_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, card) = (dir.path().join("lib"), dir.path().join("card"));
+    std::fs::create_dir_all(&lib).unwrap();
+    for i in 0..4u8 {
+        write_png(&card.join(format!("p{i}.png")), 8, 8, i * 40);
+    }
+    let store = Store::open_in_memory().unwrap();
+    let cancel = CancelToken::new();
+    let report = import(&store, &card, &lib, &cancel, &|done, _| {
+        if done == 2 {
+            cancel.cancel();
+        }
+    })
+    .unwrap();
+    assert!(report.stopped);
+    assert_eq!(report.copied, 2);
+    assert_eq!(files(&lib).len(), 2, "whole files only: {:?}", files(&lib));
+}

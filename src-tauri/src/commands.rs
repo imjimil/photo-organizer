@@ -304,6 +304,25 @@ pub struct ImportDto {
     already: usize,
     /// "file: why" for each file that could not be copied.
     failed: Vec<String>,
+    /// The user stopped it; what was copied stays.
+    stopped: bool,
+}
+
+/// Clears the running import when the import ends, however it ends.
+struct ImportSlot(Arc<Engine>);
+
+impl Drop for ImportSlot {
+    fn drop(&mut self) {
+        *self.0.import.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+/// Stops the running import after the file it is copying.
+#[tauri::command]
+pub fn cancel_import(engine: Eng<'_>) {
+    if let Some(c) = engine.import.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        c.cancel();
+    }
 }
 
 /// Copies new photos and videos from `from` (a camera card, phone, any folder) into the library folder
@@ -319,6 +338,16 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
     if from.starts_with(&to) {
         return Err("That folder is already in the library".into());
     }
+    let cancel = {
+        let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_some() {
+            return Err("An import is already running".into());
+        }
+        let c = opal_core::library::CancelToken::new();
+        *slot = Some(c.clone());
+        c
+    };
+    let _slot = ImportSlot(e.clone());
     let report = blocking({
         let (e, app) = (e.clone(), app.clone());
         move || {
@@ -330,7 +359,7 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
                     let _ = tauri::Emitter::emit(&app, "import-progress", (done, total));
                 }
             };
-            opal_core::library::import(&e.store, &from, &to, &opal_core::library::CancelToken::new(), &progress).map_err(s)
+            opal_core::library::import(&e.store, &from, &to, &cancel, &progress).map_err(s)
         }
     })
     .await?;
@@ -338,7 +367,7 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
         e.nudge(app);
     }
     let failed = report.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.display())).collect();
-    Ok(ImportDto { copied: report.copied, already: report.already, failed })
+    Ok(ImportDto { copied: report.copied, already: report.already, failed, stopped: report.stopped })
 }
 
 /// Videos, screenshots and RAW files: how many of each the library holds (none-held types left out).

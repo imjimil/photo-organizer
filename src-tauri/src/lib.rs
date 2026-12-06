@@ -90,6 +90,7 @@ pub fn run() {
             commands::remove_tag,
             commands::all_tags,
             commands::import_folder,
+            commands::cancel_import,
             commands::rotate,
             commands::set_crop,
             commands::media_types,

@@ -59,6 +59,7 @@ const KEY_COMMANDS: Record<string, MenuId> = {
   '5': 'view-places',
   '6': 'view-memories',
   '7': 'view-people',
+  I: 'import', // Mod+Shift+I: Shift makes the key a capital
   '/': 'shortcuts',
   '[': 'rotate-left',
   ']': 'rotate-right',
@@ -127,6 +128,8 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
+  /** The import running now: `[done, total]` (total 0 while the source is being listed). */
+  const [importing, setImporting] = useState<[number, number] | null>(null)
   const [scrolled, setScrolled] = useState(false)
   const [side, setSide] = useState(() => ({ open: stored('opal.sidebar.open', true), width: clampSide(stored('opal.sidebar.width', SIDEBAR_DEFAULT)) }))
   const [resizing, setResizing] = useState(false)
@@ -592,11 +595,11 @@ export default function App() {
     const from = await api.pickFolder('Import from a camera card, phone or folder')
     if (!from) return
     const run = async (s: Source) => {
-      toast(`Importing into ${s.name}…`)
-      const off = api.onImportProgress((done, total) => done < total && toast(`Importing ${done.toLocaleString()} of ${total.toLocaleString()}…`))
+      setImporting([0, 0])
+      const off = api.onImportProgress((done, total) => setImporting([done, total]))
       try {
         const r = await api.importFolder(from, s.id)
-        const parts = [`Imported ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
+        const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
         toast(parts.filter(Boolean).join(' · '))
         if (r.failed.length) console.warn('Import failures', r.failed)
         await refreshMeta()
@@ -604,8 +607,10 @@ export default function App() {
         toast(String(e))
       } finally {
         off()
+        setImporting(null)
       }
     }
+    if (importing) return toast('An import is already running')
     if (into.length === 1) return run(into[0])
     setMenu({ x: window.innerWidth / 2 - 110, y: 80, entries: into.map((s) => ({ label: `Into ${s.name}`, icon: 'folder' as const, run: () => void run(s) })) })
   }
@@ -1584,6 +1589,14 @@ export default function App() {
       {menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
 
       {!isMac && <WindowControls />}
+
+      {importing && (
+        <div className="import-bar" role="status">
+          <span>{importing[1] ? `Importing ${importing[0].toLocaleString()} of ${importing[1].toLocaleString()}` : 'Getting ready to import…'}</span>
+          <progress max={Math.max(importing[1], 1)} value={importing[0]} aria-label="Import progress" />
+          <button onClick={() => void api.cancelImport()}>Stop</button>
+        </div>
+      )}
 
       <div className={toastMsg ? 'toast show' : 'toast'} role="status">
         {toastMsg}

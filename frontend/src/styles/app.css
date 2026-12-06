@@ -2827,3 +2827,52 @@ button.stat {
 .people-hidden-toggle:hover {
   background: var(--fill-2);
 }
+
+/* An import in progress: what it is doing, how far, and Stop. Sits above where toasts appear. */
+.import-bar {
+  position: fixed;
+  left: calc(50% + var(--sidebar-w, 236px) / 2);
+  bottom: 64px;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 8px 7px 14px;
+  border-radius: 10px;
+  background: var(--menu);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  box-shadow: var(--shadow-pop);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+
+.import-bar progress {
+  width: 140px;
+  height: 4px;
+  appearance: none;
+  border: none;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--fill-2);
+}
+
+.import-bar progress::-webkit-progress-bar {
+  background: var(--fill-2);
+}
+
+.import-bar progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.import-bar button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--fill);
+}
+
+.import-bar button:hover {
+  background: var(--fill-2);
+}

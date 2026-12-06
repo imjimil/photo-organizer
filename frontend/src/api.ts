@@ -69,6 +69,8 @@ export interface ImportReport {
   already: number
   /** "file: why" for each file that could not be copied. */
   failed: string[]
+  /** Stopped by the user; what was copied stays. */
+  stopped: boolean
 }
 
 /** Geotagged photos in one city. */
@@ -360,6 +362,8 @@ export interface Api {
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
   importFolder(from: string, source: string): Promise<ImportReport>
+  /** Stops the running import after the file it is copying. */
+  cancelImport(): Promise<void>
   onImportProgress(cb: (done: number, total: number) => void): () => void
   onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
   /** Native menu commands (macOS menu bar); ids are `MenuId` in lib/shortcuts.ts. */
@@ -446,6 +450,7 @@ const tauri: Api = {
     return typeof picked === 'string' ? picked : null
   },
   importFolder: (from, source) => invoke('import_folder', { from, source }),
+  cancelImport: () => invoke('cancel_import'),
   onImportProgress(cb) {
     const off = listen<[number, number]>('import-progress', (e) => cb(...e.payload))
     return () => void off.then((f) => f())

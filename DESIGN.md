@@ -94,6 +94,8 @@ import already copied, is skipped; a taken name gets " (2)"; nothing is overwrit
 under a `.opal-part` name and renamed when whole, keeping its modified date. A Live Photo's motion goes beside
 its still under the same final name. Progress shows as toasts; indexing starts when anything came in. Importing
 from a folder inside the destination is refused.
+One import runs at a time, shown in a bar with its progress and Stop; Stop ends it between files (whole files
+only) and reports what was copied. Ctrl+Shift+I on Windows (mapped in `KEY_COMMANDS`, as there is no menu bar).
 
 ## Rotate
 

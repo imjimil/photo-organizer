@@ -19,11 +19,14 @@ pub struct ImportReport {
     pub already: usize,
     /// Files that could not be copied, with why.
     pub failed: Vec<(PathBuf, String)>,
+    /// Stopped before the end; what was copied stays (whole files only).
+    pub stopped: bool,
 }
 
 /// Copies every photo and video under `from` that the library does not hold into `to`, by capture day (the
 /// file's date when it has none). A Live Photo's motion goes beside its still, under the same name. Names
-/// that are taken get " (2)", " (3)"…; nothing is overwritten. `progress(done, total)` follows along.
+/// that are taken get " (2)", " (3)"…; nothing is overwritten. `progress(done, total)` follows along;
+/// `cancel` stops it between files.
 pub fn import(store: &Store, from: &Path, to: &Path, cancel: &CancelToken, progress: &dyn Fn(usize, usize)) -> Result<ImportReport> {
     let mut entries = list(from);
     // Stills first, so a motion file can follow the still it belongs to.
@@ -33,8 +36,11 @@ pub fn import(store: &Store, from: &Path, to: &Path, cancel: &CancelToken, progr
     // Where each still went, by its name on the card without extension (lowercased): "dcim/100apple/img_0001".
     let mut stills: HashMap<String, PathBuf> = HashMap::new();
     for (i, e) in entries.iter().enumerate() {
-        cancel.check()?;
         progress(i, entries.len());
+        if cancel.check().is_err() {
+            report.stopped = true;
+            return Ok(report);
+        }
         match copy_in(store, e, to, &mut seen, &mut stills) {
             Ok(true) => report.copied += 1,
             Ok(false) => report.already += 1,
