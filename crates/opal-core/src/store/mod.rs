@@ -340,6 +340,19 @@ impl Store {
         Ok(())
     }
 
+    /// Every visible content with a GPS position: its first image, latitude and longitude.
+    pub fn geotagged(&self) -> Result<Vec<(ImageId, f64, f64)>> {
+        let conn = self.conn();
+        let sql = format!(
+            "SELECT MIN(i.id), m.lat, m.lon FROM images i JOIN sources s ON s.id = i.source_id
+             JOIN media m ON m.content_hash = i.content_hash
+             WHERE {VISIBLE} AND m.lat IS NOT NULL AND m.lon IS NOT NULL GROUP BY i.content_hash"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| Ok((ImageId(r.get(0)?), r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Corrects a file's pixel size (e.g. once its EXIF orientation is applied).
     pub fn set_size(&self, source: &SourceId, rel_path: &str, width: u32, height: u32) -> Result<()> {
         self.conn().execute("UPDATE images SET width = ?, height = ? WHERE source_id = ? AND rel_path = ?", params![width, height, source.0, rel_path])?;

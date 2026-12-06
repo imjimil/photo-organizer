@@ -102,7 +102,7 @@ impl SearchEngine<'_> {
                 continue;
             }
             let ocr = self.store.ocr_text(&h)?.unwrap_or_default();
-            let facts = if plan.camera.is_some() { self.store.facts(&h)? } else { None };
+            let facts = if plan.camera.is_some() || plan.place.is_some() { self.store.facts(&h)? } else { None };
             let tags = if plan.tags.is_empty() { vec![] } else { self.store.tags_for(&h)? };
             for row in self.store.images_for_hash(&h)?.into_iter().filter(|r| passes(plan, r, &ocr, facts.as_ref(), &tags)) {
                 hits.push(Hit { image_id: row.id, content_hash: h.clone(), rel_path: row.file.rel_path, score, kinds: kinds.clone() });
@@ -124,7 +124,7 @@ pub fn filter_only(store: &Store, plan: &SearchPlan, limit: usize) -> Result<Vec
             let text = store.ocr_text(&h)?.unwrap_or_default();
             ocr_cache.insert(h.clone(), text);
         }
-        let facts = if plan.camera.is_some() { store.facts(&h)? } else { None };
+        let facts = if plan.camera.is_some() || plan.place.is_some() { store.facts(&h)? } else { None };
         let tags = if plan.tags.is_empty() { vec![] } else { store.tags_for(&h)? };
         if passes(plan, &row, &ocr_cache[&h], facts.as_ref(), &tags) {
             hits.push(Hit { image_id: row.id, content_hash: h, rel_path: row.file.rel_path, score: 0.0, kinds: MatchKinds::default() });

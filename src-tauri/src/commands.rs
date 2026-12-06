@@ -550,6 +550,35 @@ pub struct DupGroupDto {
     trash: Vec<i64>,
 }
 
+#[derive(Serialize)]
+pub struct CityDto {
+    city: String,
+    country: String,
+    cc: String,
+    count: usize,
+    lat: f64,
+    lon: f64,
+    cover: Option<Card>,
+}
+
+/// Geotagged photos by city, biggest first, with a cover photo each.
+#[tauri::command]
+pub async fn places(engine: Eng<'_>) -> Res<Vec<CityDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::new();
+        for c in opal_core::geo::places(&e.store).map_err(s)? {
+            for x in c.cities {
+                let cover = e.store.image(opal_core::types::ImageId(x.cover)).map_err(s)?.map(|r| card(&e, r));
+                out.push(CityDto { city: x.city, country: c.country.clone(), cc: c.cc.clone(), count: x.count, lat: x.lat, lon: x.lon, cover });
+            }
+        }
+        out.sort_by_key(|c| std::cmp::Reverse(c.count));
+        Ok(out)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn duplicates(engine: Eng<'_>) -> Res<Vec<DupGroupDto>> {
     let e = engine.inner().clone();

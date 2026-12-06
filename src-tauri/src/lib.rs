@@ -87,6 +87,7 @@ pub fn run() {
             commands::add_tags,
             commands::remove_tag,
             commands::all_tags,
+            commands::places,
             commands::create_smart_album,
             commands::rename_smart_album,
             commands::delete_smart_album,

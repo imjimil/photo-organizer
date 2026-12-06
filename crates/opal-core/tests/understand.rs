@@ -109,3 +109,20 @@ fn tags_with_spaces_are_quoted() {
     assert!(p.exact_phrases.is_empty());
     assert_eq!(p.understood[0].text, r#"#"Summer & sun""#);
 }
+
+#[test]
+fn places() {
+    let p = plan("beach in japan");
+    assert_eq!(p.meaning_text, "beach");
+    assert_eq!(p.place.as_ref().map(|x| (x.cc.as_str(), x.city.as_deref())), Some(("JP", None)));
+    assert_eq!(p.understood[0].label, "Japan");
+    let p = plan("photos from new york last summer");
+    assert_eq!(p.place.as_ref().map(|x| (x.cc.as_str(), x.city.as_deref())), Some(("US", Some("New York City"))));
+    assert_eq!(p.understood.iter().map(|u| u.label.as_str()).collect::<Vec<_>>(), ["Photos", "New York City, United States", "Summer 2026"]);
+    // Small or everyday-word cities only by name with place:.
+    assert!(plan("in nice weather").place.is_none());
+    assert_eq!(plan("place:nice").place.and_then(|x| x.city).as_deref(), Some("Nice"));
+    assert!(plan("in may").place.is_none());
+    assert_eq!(plan("canals in the netherlands").place.map(|x| x.cc).as_deref(), Some("NL"));
+    assert_eq!(plan("canals in the netherlands").meaning_text, "canals");
+}

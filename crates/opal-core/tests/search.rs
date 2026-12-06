@@ -238,3 +238,28 @@ fn tags_filter_results() {
     assert_eq!(lib.search("#beach"), ["a.png"]);
     assert_eq!(lib.search("\"sun\" tag:BEACH"), ["a.png"]);
 }
+
+#[test]
+fn places_filter_by_where_photos_were_taken() {
+    use common::{ascii, rational, write_jpeg_with_exif};
+    use exif::Tag;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    let gps = |lat: (u32, u32, u32), ns: &str, lon: (u32, u32, u32), ew: &str| {
+        vec![
+            ascii(Tag::GPSLatitudeRef, ns),
+            rational(Tag::GPSLatitude, &[(lat.0, 1), (lat.1, 1), (lat.2, 1)]),
+            ascii(Tag::GPSLongitudeRef, ew),
+            rational(Tag::GPSLongitude, &[(lon.0, 1), (lon.1, 1), (lon.2, 1)]),
+        ]
+    };
+    write_jpeg_with_exif(&root.join("eiffel.jpg"), 8, 8, &gps((48, 51, 30), "N", (2, 17, 40), "E"));
+    write_jpeg_with_exif(&root.join("opera.jpg"), 8, 8, &gps((33, 51, 25), "S", (151, 12, 55), "E"));
+    write_png(&root.join("nowhere.png"), 8, 8, 3);
+    let ocr = ["eiffel.jpg", "opera.jpg", "nowhere.png"].iter().map(|n| (root.join(n), Some(String::new()))).collect();
+    let lib = Lib::index(dir, &root, ocr);
+    assert_eq!(lib.search("in paris"), ["eiffel.jpg"]);
+    assert_eq!(lib.search("from france"), ["eiffel.jpg"]);
+    assert_eq!(lib.search("in australia"), ["opera.jpg"]);
+    assert!(lib.search("in japan").is_empty());
+}

@@ -45,6 +45,7 @@ pub struct SearchPlan {
     pub min_rating: Option<u8>,
     /// Every one of these tags (case-insensitive).
     pub tags: Vec<String>,
+    pub place: Option<super::understand::PlaceFilter>,
     pub flag: Option<crate::store::Flag>,
     /// Plain-language filters read from the query, for the app to show (and let the user remove).
     pub understood: Vec<Understood>,
@@ -153,6 +154,13 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
         i += 1;
         let lower = word.to_lowercase();
         // `#"Road trip"` and `tag:"Road trip"`: a tag with spaces is the quoted phrase that follows.
+        if lower == "place:" {
+            if let Some(Token::Phrase(name)) = tokens.get(i) {
+                i += 1;
+                p.place = crate::geo::find(name).map(|q| super::understand::PlaceFilter::of(q).0).or(p.place.take());
+                continue;
+            }
+        }
         if lower == "#" || lower == "tag:" {
             if let Some(Token::Phrase(tag)) = tokens.get(i) {
                 i += 1;
@@ -201,6 +209,10 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
                         p.flag = Some(f);
                         ("flag", label)
                     }
+                    Reading::Place(f, label) => {
+                        p.place = Some(f);
+                        ("place", label)
+                    }
                 };
                 p.understood.push(Understood { what: what.into(), label, text });
                 i += n - 1;
@@ -240,6 +252,8 @@ pub fn parse_at(raw: &str, today: NaiveDate) -> SearchPlan {
                 "none" => Some(crate::store::Flag::None),
                 _ => p.flag,
             };
+        } else if lower.starts_with("place:") {
+            p.place = crate::geo::find(&after("place:")).map(|q| super::understand::PlaceFilter::of(q).0).or(p.place.take());
         } else if lower.starts_with("tag:") {
             push_nonempty(&mut p.tags, &after("tag:"));
         } else if lower.starts_with("camera:") {

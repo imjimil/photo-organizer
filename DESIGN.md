@@ -93,6 +93,16 @@ button opens the same field for many photos. The sidebar's Tags section lists ev
 opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window with it. Keywords in XMP
 (`dc:subject`) come in on scan for content that has no tags yet.
 
+## Places
+
+Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,
+CC BY 4.0, credited under the map). A GPS position reads as the most populous city within 25 km (so the Eiffel
+Tower is Paris, not a suburb), else the nearest within 100 km, else nowhere (open sea). Search understands
+"in Japan", "from New York", "in the Netherlands" (countries, and cities of a million or more, so "in nice
+weather" stays words); any city by `place:Nice` or `place:"Paris, US"`. The Places view (⌘5) draws a dot per
+city on a Natural Earth outline framed to the photos, then lists cities by country with a cover each; opening
+one searches `place:"City, CC"` and titles the window with the city.
+
 ## Smart albums
 
 A saved search in the sidebar (Smart Albums, sparkle glyph), run each time it opens, so it keeps up with new

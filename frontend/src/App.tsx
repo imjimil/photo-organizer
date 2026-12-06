@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -15,6 +15,8 @@ import { Viewer } from './components/Viewer'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
+import { Places } from './components/Places'
+import { placeQuery } from './lib/places'
 import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
@@ -46,6 +48,7 @@ const KEY_COMMANDS: Record<string, MenuId> = {
   '2': 'view-favorites',
   '3': 'view-recent',
   '4': 'view-duplicates',
+  '5': 'view-places',
   '/': 'shortcuts',
 }
 /** Sidebar width bounds; dragging below SIDEBAR_SNAP collapses it (Finder, Photos). */
@@ -131,6 +134,8 @@ export default function App() {
   const [sort, setSort] = useState<Sort>({ kind: 'newest' })
   /** Groups, null while computing, or an error message. */
   const [dupes, setDupes] = useState<DupGroup[] | string | null>(null)
+  /** The Places view's cities, or why they couldn't be read. */
+  const [places, setPlaces] = useState<City[] | string | null>(null)
   const [similarTo, setSimilarTo] = useState<{ cards: Card[] } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
@@ -229,6 +234,19 @@ export default function App() {
 
   const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort, limit = PAGE) => {
     if (loading.current && !reset) return
+    if (v.kind === 'places') {
+      let found: City[] | string
+      try {
+        found = await api.places()
+      } catch (e) {
+        found = String(e)
+      }
+      if (viewRef.current.kind !== 'places') return
+      setCards([])
+      setMore(false)
+      setPlaces(found)
+      return
+    }
     if (v.kind === 'duplicates') {
       let groups: DupGroup[] | string
       try {
@@ -288,7 +306,7 @@ export default function App() {
     if (!status.running) return
     const t = window.setInterval(() => {
       api.overview().then(setOverview)
-      if (!searching && !viewer && view.kind !== 'duplicates') load(view, true, 0, sort)
+      if (!searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places') load(view, true, 0, sort)
     }, 10_000)
     return () => window.clearInterval(t)
   }, [status.running, searching, viewer, view, sort, load])
@@ -419,6 +437,7 @@ export default function App() {
   const goTo = (v: View) => {
     setSimilarTo(null)
     if (v.kind === 'duplicates') setDupes(null)
+    if (v.kind === 'places') setPlaces(null)
     setQuery('')
     setSelection(new Set())
     setFilter('all')
@@ -697,6 +716,9 @@ export default function App() {
       case 'view-duplicates':
         nav({ kind: 'duplicates' })
         break
+      case 'view-places':
+        nav({ kind: 'places' })
+        break
       case 'shortcuts':
         setShortcuts(true)
         break
@@ -732,6 +754,7 @@ export default function App() {
       go('Favorites', 'heart', { kind: 'favorites' }, 'view-favorites'),
       go('Recently Added', 'clock', { kind: 'recent' }, 'view-recent'),
       go('Duplicates', 'copy', { kind: 'duplicates' }, 'view-duplicates'),
+      go('Places', 'pin', { kind: 'places' }, 'view-places'),
       ...albums.map((a) => go(`Album: ${a.name}`, 'album', { kind: 'album', id: a.id })),
       ...(sources ?? []).map((s) => go(`Folder: ${s.name}`, 'folder', { kind: 'folder', id: s.id })),
       view('Justified Grid', layout === 'justified', () => chooseLayout('justified')),
@@ -802,17 +825,23 @@ export default function App() {
           ? 'Recently Added'
           : view.kind === 'duplicates'
             ? 'Duplicates'
+            : view.kind === 'places'
+            ? 'Places'
             : view.kind === 'album'
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
               : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
-  const title = similarTo ? 'Similar' : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : searching ? 'Results' : viewName
+  /** The city whose photos are showing (opened from Places). */
+  const openCity = searching && Array.isArray(places) ? (places.find((c) => placeQuery(c) === query.trim()) ?? null) : null
+  const title = similarTo ? 'Similar' : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
     ? `${count(similarTo.cards.length)} alike in look or meaning`
     : searching
     ? result
-      ? openSmart || openTagged
+      ? openCity
+        ? `${count(result.cards.length)} · ${openCity.country}`
+        : openSmart || openTagged
         ? count(result.cards.length)
         : `${count(result.cards.length)} for “${query.trim()}”`
       : 'Searching…'
@@ -822,6 +851,10 @@ export default function App() {
         : dupes === null
           ? 'Checking…'
           : ''
+      : view.kind === 'places'
+      ? Array.isArray(places)
+        ? `${places.length.toLocaleString()} ${places.length === 1 ? 'place' : 'places'}`
+        : ''
       : shownRange
         ? dayRange.formatRange(shownRange[0] < shownRange[1] ? shownRange[0] : shownRange[1], shownRange[0] < shownRange[1] ? shownRange[1] : shownRange[0])
         : view.kind === 'all' && overview
@@ -936,7 +969,7 @@ export default function App() {
           onQuery={onQuery}
           onBack={similarTo ? () => setSimilarTo(null) : undefined}
           onViewOptions={
-            searching || similarTo || view.kind === 'duplicates'
+            searching || similarTo || view.kind === 'duplicates' || view.kind === 'places'
               ? undefined
               : (r) => {
                   const pick = (label: string, next: Sort) => ({
@@ -1081,6 +1114,24 @@ export default function App() {
               onDownload={startDownload}
               onCancel={() => void api.cancelDownload()}
             />
+          ) : view.kind === 'places' && !searching && !similarTo ? (
+            places === null ? (
+              <div className="nothing">
+                <p>Finding places…</p>
+              </div>
+            ) : typeof places === 'string' ? (
+              <div className="nothing">
+                <h2>Couldn’t read places</h2>
+                <p>{places}</p>
+              </div>
+            ) : places.length === 0 ? (
+              <div className="nothing">
+                <h2>No places yet</h2>
+                <p>Photos with a location (most phone photos have one) show up here on a map, by country and city.</p>
+              </div>
+            ) : (
+              <Places cities={places} onOpen={(c) => openSmartAlbum({ id: -1, name: c.city, query: placeQuery(c) })} />
+            )
           ) : view.kind === 'duplicates' && !searching && !similarTo ? (
             dupes === null ? (
               <div className="nothing">

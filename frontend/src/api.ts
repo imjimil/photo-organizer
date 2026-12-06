@@ -53,6 +53,19 @@ export type View =
   | { kind: 'album'; id: number }
   | { kind: 'folder'; id: string }
   | { kind: 'duplicates' }
+  | { kind: 'places' }
+
+/** Geotagged photos in one city. */
+export interface City {
+  city: string
+  country: string
+  /** ISO country code. */
+  cc: string
+  count: number
+  lat: number
+  lon: number
+  cover: Card | null
+}
 
 export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } | { kind: 'shuffle'; seed: number }
 
@@ -261,6 +274,8 @@ export interface Api {
   removeTag(ids: number[], tag: string): Promise<void>
   /** Every tag with how many photos carry it. */
   allTags(): Promise<[string, number][]>
+  /** Geotagged photos by city, most photos first. */
+  places(): Promise<City[]>
   createSmartAlbum(name: string, query: string): Promise<number>
   renameSmartAlbum(id: number, name: string): Promise<void>
   deleteSmartAlbum(id: number): Promise<void>
@@ -330,6 +345,7 @@ const tauri: Api = {
   addTags: (ids, tags) => invoke('add_tags', { ids, tags }),
   removeTag: (ids, tag) => invoke('remove_tag', { ids, tag }),
   allTags: () => invoke('all_tags'),
+  places: () => invoke('places'),
   createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
   renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),
   deleteSmartAlbum: (id) => invoke('delete_smart_album', { id }),

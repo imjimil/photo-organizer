@@ -261,6 +261,18 @@ export const mock: Api = {
     for (const list of tags.values()) list.forEach((t) => n.set(t, (n.get(t) ?? 0) + 1))
     return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   },
+  async places() {
+    await wait(80)
+    const at = (city: string, country: string, cc: string, count: number, lat: number, lon: number, i: number) => ({ city, country, cc, count, lat, lon, cover: rows[i] ? card(rows[i]) : null })
+    return [
+      at('Paris', 'France', 'FR', 48, 48.86, 2.34, 3),
+      at('Lisbon', 'Portugal', 'PT', 31, 38.72, -9.14, 7),
+      at('New York City', 'United States', 'US', 22, 40.71, -74.0, 11),
+      at('Nice', 'France', 'FR', 12, 43.7, 7.27, 15),
+      at('Kyoto', 'Japan', 'JP', 9, 35.01, 135.77, 19),
+      at('San Francisco', 'United States', 'US', 4, 37.77, -122.42, 23),
+    ]
+  },
   async smartAlbums() {
     return [...smart].sort((a, b) => a.name.localeCompare(b.name))
   },

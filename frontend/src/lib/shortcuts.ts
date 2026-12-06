@@ -11,6 +11,7 @@ export type MenuId =
   | 'view-favorites'
   | 'view-recent'
   | 'view-duplicates'
+  | 'view-places'
   | 'shortcuts'
   | 'sidebar'
   | 'palette'
@@ -35,6 +36,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+2', label: 'Favorites', menu: 'view-favorites' },
   { context: 'Library', keys: 'Mod+3', label: 'Recently Added', menu: 'view-recent' },
   { context: 'Library', keys: 'Mod+4', label: 'Duplicates', menu: 'view-duplicates' },
+  { context: 'Library', keys: 'Mod+5', label: 'Places', menu: 'view-places' },
   { context: 'Library', keys: 'Mod+=', label: 'Larger Thumbnails', menu: 'zoom-in' },
   { context: 'Library', keys: 'Mod+-', label: 'Smaller Thumbnails', menu: 'zoom-out' },
   { context: 'Library', keys: 'Mod+A', label: 'Select All (or drag across photos)' },

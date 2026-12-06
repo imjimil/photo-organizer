@@ -68,6 +68,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &item(app, "view-favorites", "Favorites", Some("CmdOrCtrl+2"))?,
             &item(app, "view-recent", "Recently Added", Some("CmdOrCtrl+3"))?,
             &item(app, "view-duplicates", "Duplicates", Some("CmdOrCtrl+4"))?,
+            &item(app, "view-places", "Places", Some("CmdOrCtrl+5"))?,
             &sep()?,
             &item(app, "zoom-in", "Larger Thumbnails", Some("CmdOrCtrl+="))?,
             &item(app, "zoom-out", "Smaller Thumbnails", Some("CmdOrCtrl+-"))?,

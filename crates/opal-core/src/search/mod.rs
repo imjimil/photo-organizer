@@ -10,5 +10,5 @@ mod understand;
 pub use engine::{filter_only, Hit, MatchKinds, SearchEngine};
 pub use fusion::rrf;
 pub use parse::{parse, parse_at, MatchLevel, SearchMode, SearchPlan};
-pub use understand::{Kind, Understood};
+pub use understand::{Kind, PlaceFilter, Understood};
 pub use similar::similar;

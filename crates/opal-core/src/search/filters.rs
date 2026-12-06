@@ -41,6 +41,12 @@ pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option
     if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| is_kind(rel, k)) {
         return false;
     }
+    if let Some(want) = &plan.place {
+        let here = facts.and_then(|f| crate::geo::nearest(f.lat?, f.lon?));
+        if !here.is_some_and(|h| h.cc == want.cc && want.city.as_deref().is_none_or(|c| c == h.city)) {
+            return false;
+        }
+    }
     if let Some(camera) = &plan.camera {
         let want = camera.to_lowercase().replace(' ', "");
         let have = facts.map(|f| format!("{} {}", f.make.as_deref().unwrap_or(""), f.model.as_deref().unwrap_or("")).to_lowercase().replace(' ', ""));

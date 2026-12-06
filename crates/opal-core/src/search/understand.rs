@@ -22,6 +22,29 @@ pub struct Understood {
     pub text: String,
 }
 
+/// Photos taken in a country, or in one city of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct PlaceFilter {
+    pub cc: String,
+    pub city: Option<String>,
+}
+
+impl PlaceFilter {
+    /// The filter for a found place, and its chip label ("Paris, France", "Japan").
+    pub(crate) fn of(q: crate::geo::PlaceQuery) -> (PlaceFilter, String) {
+        match q {
+            crate::geo::PlaceQuery::Country { name, cc } => (PlaceFilter { cc: cc.into(), city: None }, name.into()),
+            crate::geo::PlaceQuery::City { name, cc, .. } => {
+                let label = format!("{name}, {}", crate::geo::country_name(cc).unwrap_or(cc));
+                (PlaceFilter { cc: cc.into(), city: Some(name.into()) }, label)
+            }
+        }
+    }
+}
+
+/// Cities this big can be named in plain language ("in Tokyo"); smaller ones need `place:` ("in nice weather").
+const PLAIN_CITY_POP: u64 = 1_000_000;
+
 pub(crate) enum Reading {
     /// `[after, before)`, either side open.
     Date(Option<NaiveDate>, Option<NaiveDate>, String),
@@ -30,6 +53,7 @@ pub(crate) enum Reading {
     /// At least this many stars.
     Rating(u8),
     Flag(crate::store::Flag, String),
+    Place(PlaceFilter, String),
 }
 
 /// "★★★ and up" (or "★★★★★" for five, which has no "up").
@@ -92,6 +116,20 @@ pub(crate) fn read(w: &[String], original: &[String], today: NaiveDate) -> Optio
     if matches!(first, "from" | "in" | "during" | "on") {
         if let Some((n, r @ Reading::Date(..))) = read_date(&w[1..], today, true) {
             return span(n + 1, r);
+        }
+        // "in Japan", "from New York": the longest run of up to three words that names a place.
+        if first != "on" {
+            let skip = if at(1) == Some("the") { 2 } else { 1 }; // "in the Netherlands", "from the UK"
+            for n in (1..=3).rev().filter(|&n| w.len() >= skip + n) {
+                let found = crate::geo::find(&w[skip..skip + n].join(" ")).filter(|q| match q {
+                    crate::geo::PlaceQuery::City { pop, .. } => *pop >= PLAIN_CITY_POP,
+                    crate::geo::PlaceQuery::Country { .. } => true,
+                });
+                if let Some(q) = found {
+                    let (filter, label) = PlaceFilter::of(q);
+                    return span(skip + n, Reading::Place(filter, label));
+                }
+            }
         }
     }
     if matches!(first, "since" | "after" | "before") {
