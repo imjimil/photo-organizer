@@ -43,6 +43,10 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
   substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
   group starts.
 
+- **Search models** (Settings ▸ Models): two packs as radio cards, Best (6.4 GB) and Compact (2.8 GB), the one
+  this machine's memory suits marked "Suggested"; switching downloads if needed and looks at photos again with
+  the new image model. A pack not in use offers Remove.
+
 ## Layouts (View Options and palette; remembered)
 
 - **Justified** (default): rows at the zoom's target height `[96, 132, 176, 232, 300]`, gap 4 (6 from 180),

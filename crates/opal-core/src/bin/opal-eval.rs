@@ -1,5 +1,6 @@
 //! Indexes a library with Tier 1 and scores search quality against `eval/`.
-//! Usage: opal-eval --library DIR --db FILE --models-dir DIR [--eval-dir eval] [--baseline FILE] [--update-baseline]
+//! Usage: opal-eval --library DIR --db FILE --models-dir DIR [--eval-dir eval] [--config FILE] [--baseline FILE] [--update-baseline]
+//! `--config` scores another model set (default `<eval-dir>/models.toml`).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,7 +38,7 @@ fn run() -> opal_core::error::Result<ExitCode> {
     let eval_dir = arg("--eval-dir").map_or_else(|| PathBuf::from("eval"), PathBuf::from);
     let baseline = arg("--baseline").map_or_else(|| eval_dir.join("baseline.json"), PathBuf::from);
 
-    let cfg = ModelConfig::load(&eval_dir.join("models.toml"))?;
+    let cfg = ModelConfig::load(&arg("--config").map_or_else(|| eval_dir.join("models.toml"), PathBuf::from))?;
     let (text, image, ocr) = (load_text_embedder(&cfg, &models_dir)?, load_image_embedder(&cfg, &models_dir)?, native_ocr()?);
     let store = Store::open(&db)?;
     store.add_source("eval", &library)?;

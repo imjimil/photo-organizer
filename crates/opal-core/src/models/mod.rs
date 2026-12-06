@@ -3,7 +3,7 @@
 pub mod download;
 mod manifest;
 
-pub use manifest::TIER1;
+pub use manifest::{choose_pack, Pack, PACKS, TIER1};
 
 use std::path::Path;
 

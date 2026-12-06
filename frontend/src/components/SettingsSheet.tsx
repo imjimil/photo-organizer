@@ -17,6 +17,10 @@ interface Props {
   settings: Settings | null
   onSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   system: SystemInfo | null
+  /** A model download is running: packs can't be switched until it ends. */
+  downloading: boolean
+  onModelPack: (id: string) => void
+  onRemovePack: (id: string) => void
   onAddFolder: () => void
   onRemoveFolder: (s: Source) => void
   onRescan: () => void
@@ -302,8 +306,31 @@ function ModelsPage(p: Props) {
   const sys = p.system
   if (!sys) return <p className="prefs-note">Loading…</p>
   const total = sys.models.reduce((a, m) => a + m.bytes, 0)
+  const suggested = sys.packs.find((k) => k.recommended)
+  const unused = sys.packs.filter((k) => !k.active && k.onDisk > 0)
   return (
     <>
+      <Group
+        title="Search models"
+        note={
+          p.downloading
+            ? 'You can switch once the download finishes or is cancelled.'
+            : `${suggested ? `${suggested.name} suits this ${isMac ? 'Mac' : 'PC'} with ${ram(sys.memoryBytes)} of memory. ` : ''}Switching looks at your photos again with the new model; search keeps working meanwhile.`
+        }
+      >
+        <div className="speeds packs" role="radiogroup" aria-label="Search models">
+          {sys.packs.map((k) => (
+            <button key={k.id} role="radio" aria-checked={k.active} className="speed" disabled={p.downloading && !k.active} onClick={() => !k.active && p.onModelPack(k.id)}>
+              <b>
+                {k.name}
+                {k.recommended && <span className="pack-badge">Suggested</span>}
+              </b>
+              <span>{k.summary}</span>
+              <small>{k.downloaded ? `${gb(k.bytes)}, downloaded` : `${gb(k.bytes)} to download`}</small>
+            </button>
+          ))}
+        </div>
+      </Group>
       <Group note="Everything runs on this computer. Your photos and searches never leave it.">
         <div className="list models">
           <Row title="Text recognition" detail="Reads the words in each image">
@@ -329,6 +356,13 @@ function ModelsPage(p: Props) {
               {revealLabel}
             </button>
           </Row>
+          {unused.map((k) => (
+            <Row key={k.id} title={`${k.name} models`} detail={`${gb(k.onDisk)}, not in use`}>
+              <button className="btn" onClick={() => p.onRemovePack(k.id)}>
+                Remove
+              </button>
+            </Row>
+          ))}
         </div>
       </Group>
     </>

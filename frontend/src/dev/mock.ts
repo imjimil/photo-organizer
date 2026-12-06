@@ -35,6 +35,7 @@ setInterval(() => {
 const MODEL_BYTES = 6_369_027_516
 let modelsReady = !new URLSearchParams(location.search).has('setup')
 const downloadListeners = new Set<(e: DownloadEvent) => void>()
+let pack = 'best'
 let downloadTimer: number | undefined
 
 let dupes: { ids: number[]; trash: number[] }[] = [
@@ -92,6 +93,10 @@ export const mock: Api = {
         { title: 'Meaning', role: 'Finds photos by what their words mean', name: 'EmbeddingGemma 300M', repo: 'onnx-community/embeddinggemma-300m-ONNX', bytes: 1_255_324_332, ready: true },
         { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 4_579_703_184, ready: true },
       ],
+      packs: [
+        { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 6_355_350_000, downloaded: true, onDisk: pack === 'best' ? 0 : 4_563_000_000, active: pack === 'best', recommended: true },
+        { id: 'compact', name: 'Compact', summary: 'Lighter and about three times faster to index. Finds a little less by feeling.', bytes: 2_792_132_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false },
+      ],
       modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',
       ocr: isMac ? 'Apple Vision' : 'Windows OCR',
       accelerator: isMac ? 'Core ML' : 'DirectML',
@@ -128,6 +133,12 @@ export const mock: Api = {
         downloadListeners.forEach((l) => l({ file: '', done: 0, total: 0, error: null, finished: true }))
       }
     }, 300)
+  },
+  async setModelPack(id) {
+    pack = id
+  },
+  async removeModelPack() {
+    return 0
   },
   async cancelDownload() {
     window.clearInterval(downloadTimer)

@@ -2450,3 +2450,18 @@ button.stat {
   background: var(--sep);
   align-self: center;
 }
+
+.speeds.packs {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.pack-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: 1px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}

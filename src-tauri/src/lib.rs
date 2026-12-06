@@ -78,6 +78,8 @@ pub fn run() {
             commands::open_default,
             commands::months,
             commands::text_lines,
+            commands::set_model_pack,
+            commands::remove_model_pack,
             commands::model_status,
             commands::duplicates,
             commands::trash_duplicates,

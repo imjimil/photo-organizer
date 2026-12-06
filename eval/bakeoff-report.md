@@ -55,3 +55,21 @@ and author, sensible themes/emotions. 5,000 images ≈ 16 h — too slow as conf
 
 q18 "doomed tragic love from greek myth" (0.21) and q06 "hope…" (0.41) need world knowledge or themes,
 which is what Tier 2 enrichment targets.
+
+## Compact pack (2026-12-05)
+
+EmbeddingGemma-300M + SigLIP 2 Base patch16-384 (fp32, `eval/models-compact.toml`), same library, queries and
+weights, `opal-eval --config eval/models-compact.toml`:
+
+| | Best (So400m) | Compact (Base) |
+|---|---|---|
+| nDCG@10 | 0.730 | 0.667 |
+| Recall@20 | 0.797 | 0.752 |
+| MRR | 0.865 | 0.863 |
+| Image indexing | 1.8 img/s | 5.0 img/s |
+| p95 query | 121 ms | 52 ms |
+| Peak RSS (full run) | 4.6 GB | 2.6 GB |
+| Download | 6.4 GB | 2.8 GB |
+
+The first result is as good; deeper ranking is weaker (feeling queries q04, q18 and q21 lose most). Default
+below 16 GB of memory, where Best's 4.6 GB peak competes with everything else the machine is doing.

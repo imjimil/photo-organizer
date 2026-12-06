@@ -454,6 +454,19 @@ pub fn download_models(app: AppHandle, engine: Eng<'_>) {
     engine.download_models(app);
 }
 
+/// Switches search to another model pack (downloading it if needed).
+#[tauri::command]
+pub fn set_model_pack(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
+    engine.set_pack(&id, app)
+}
+
+/// Deletes a pack that is not in use; returns the bytes freed.
+#[tauri::command]
+pub async fn remove_model_pack(engine: Eng<'_>, id: String) -> Res<u64> {
+    let e = engine.inner().clone();
+    blocking(move || e.remove_pack(&id)).await
+}
+
 #[tauri::command]
 pub fn cancel_download(engine: Eng<'_>) {
     engine.cancel_download();
@@ -659,6 +672,8 @@ pub struct ModelInfo {
 pub struct SystemInfo {
     version: String,
     models: Vec<ModelInfo>,
+    /// The model sets search can use, best first.
+    packs: Vec<PackInfo>,
     models_dir: String,
     /// Built-in text recognition this platform provides.
     ocr: &'static str,
@@ -668,12 +683,30 @@ pub struct SystemInfo {
     memory_bytes: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackInfo {
+    id: &'static str,
+    name: &'static str,
+    summary: &'static str,
+    bytes: u64,
+    /// Every file is on disk.
+    downloaded: bool,
+    /// Bytes on disk that only this pack uses (what Remove frees).
+    on_disk: u64,
+    active: bool,
+    /// What this machine's memory suggests.
+    recommended: bool,
+}
+
 fn model_name(repo: &str) -> String {
     let r = repo.to_ascii_lowercase();
     if r.contains("embeddinggemma") {
         "EmbeddingGemma 300M".into()
     } else if r.contains("siglip2-so400m") {
         "SigLIP 2 So400m".into()
+    } else if r.contains("siglip2-base") {
+        "SigLIP 2 Base".into()
     } else {
         repo.rsplit('/').next().unwrap_or(repo).into()
     }
@@ -683,9 +716,28 @@ fn model_name(repo: &str) -> String {
 pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
     let cfg = engine.config();
     let dir = engine.models_dir();
-    let missing = opal_core::models::download::missing(dir, opal_core::models::TIER1);
+    let active = engine.pack();
+    let missing = opal_core::models::download::missing(dir, active.files);
+    let memory = opal_core::sys::total_memory();
+    let recommended = opal_core::models::choose_pack(None, |_| false, memory).id;
+    let packs = opal_core::models::PACKS
+        .iter()
+        .map(|p| {
+            let own = p.files.iter().filter(|f| !active.files.iter().any(|a| a.repo == f.repo && a.path == f.path));
+            PackInfo {
+                id: p.id,
+                name: p.name,
+                summary: p.summary,
+                bytes: p.bytes(),
+                downloaded: opal_core::models::download::missing(dir, p.files).is_empty(),
+                on_disk: if p.id == active.id { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(dir)).ok()).map(|m| m.len()).sum() },
+                active: p.id == active.id,
+                recommended: p.id == recommended,
+            }
+        })
+        .collect();
     let model = |title: &'static str, role: &'static str, repo: &str| {
-        let files = opal_core::models::TIER1.iter().filter(|f| f.repo == repo);
+        let files = active.files.iter().filter(|f| f.repo == repo);
         ModelInfo {
             title,
             role,
@@ -701,10 +753,11 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
             model("Meaning", "Finds photos by what their words mean", &cfg.text_embedder.hf_repo),
             model("Visual search", "Finds images by what they show", &cfg.image_embedder.hf_repo),
         ],
+        packs,
         models_dir: dir.display().to_string(),
         ocr: if cfg!(target_os = "macos") { "Apple Vision" } else { "Windows OCR" },
         accelerator: opal_core::runtime::accelerator(),
         cores: opal_core::runtime::cores(),
-        memory_bytes: opal_core::sys::total_memory(),
+        memory_bytes: memory,
     }
 }

@@ -168,9 +168,23 @@ export interface ModelInfo {
   ready: boolean
 }
 
+/** A set of search models (Best, Compact) Opal can download and switch between. */
+export interface PackInfo {
+  id: string
+  name: string
+  summary: string
+  bytes: number
+  downloaded: boolean
+  /** Bytes on disk only this pack uses: what Remove frees. */
+  onDisk: number
+  active: boolean
+  recommended: boolean
+}
+
 export interface SystemInfo {
   version: string
   models: ModelInfo[]
+  packs: PackInfo[]
   modelsDir: string
   ocr: string
   /** "Core ML" / "DirectML", or null where none is built in. */
@@ -237,6 +251,9 @@ export interface Api {
   reveal(path: string): Promise<void>
   modelStatus(): Promise<ModelStatus>
   downloadModels(): Promise<void>
+  setModelPack(id: string): Promise<void>
+  /** Returns the bytes freed. */
+  removeModelPack(id: string): Promise<number>
   cancelDownload(): Promise<void>
   onModelDownload(cb: (e: DownloadEvent) => void): () => void
   pickFolder(): Promise<string | null>
@@ -292,6 +309,8 @@ const tauri: Api = {
   reveal: (path) => invoke('reveal', { path }),
   modelStatus: () => invoke('model_status'),
   downloadModels: () => invoke('download_models'),
+  setModelPack: (id) => invoke('set_model_pack', { id }),
+  removeModelPack: (id) => invoke('remove_model_pack', { id }),
   cancelDownload: () => invoke('cancel_download'),
   onModelDownload(cb) {
     const off = listen<DownloadEvent>('model-download', (e) => cb(e.payload))

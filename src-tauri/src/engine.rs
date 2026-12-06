@@ -9,14 +9,12 @@ use opal_core::error::Result as CoreResult;
 use opal_core::jobs::{Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken, Watcher};
 use opal_core::models::download::{download, missing, HttpFetch};
-use opal_core::models::{TIER1, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig};
+use opal_core::models::{choose_pack, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig, Pack, PACKS};
 use opal_core::ocr::native_ocr;
 use opal_core::store::Store;
 use opal_core::types::Stage;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
-
-const MODELS_TOML: &str = include_str!("../../eval/models.toml");
 
 /// Quiet time after the last file change before a watched folder is rescanned.
 const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
@@ -29,6 +27,8 @@ pub const SETTING_INDEX_ON_BATTERY: &str = "index_on_battery";
 pub const SETTING_USE_GPU: &str = "use_gpu";
 /// "gentle" | "balanced" | "full": how much of the machine indexing may use.
 pub const SETTING_INDEX_SPEED: &str = "index_speed";
+/// The chosen model pack's id (`best`, `compact`); unset: chosen by what is downloaded and the machine's memory.
+pub const SETTING_MODEL_PACK: &str = "model_pack";
 
 /// What search needs: the text embedder and the image model's text tower (~4 GB). Indexing shares `text`.
 pub struct SearchModels {
@@ -94,7 +94,7 @@ fn resolve_models_dir(data_dir: &Path) -> PathBuf {
     }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join("opal-models"));
     match home {
-        Some(dir) if missing(&dir, TIER1).is_empty() => dir,
+        Some(dir) if PACKS.iter().any(|p| missing(&dir, p.files).is_empty()) => dir,
         _ => data_dir.join("models"),
     }
 }
@@ -106,7 +106,8 @@ pub struct Engine {
     // shortcut: grows with every such image viewed (~1-3 MB each), never pruned; add an LRU cap if libraries of RAW make it matter.
     pub display: PathBuf,
     models_dir: PathBuf,
-    cfg: ModelConfig,
+    /// The active pack and its parsed config; swapped by [`Engine::set_pack`].
+    pack: Mutex<(&'static Pack, Arc<ModelConfig>)>,
     text: Mutex<Option<Arc<dyn TextEmbedder>>>,
     search_models: Mutex<Option<(Arc<SearchModels>, Instant)>>,
     job: Mutex<Option<CancelToken>>,
@@ -134,12 +135,15 @@ impl Engine {
         let store = Store::open(&data_dir.join("opal.db")).map_err(|e| e.to_string())?;
         let models_dir = resolve_models_dir(&data_dir);
         opal_core::runtime::set_cache_dir(cache_dir.join("compiled-models"));
+        let saved = store.setting(SETTING_MODEL_PACK).map_err(|e| e.to_string())?;
+        let pack = choose_pack(saved.as_deref(), |p| missing(&models_dir, p.files).is_empty(), opal_core::sys::total_memory());
+        let cfg = Arc::new(pack.config().map_err(|e| e.to_string())?);
         let engine = Self {
             store: Arc::new(store),
             thumbs: cache_dir.join("thumbs-v3"),
             display: cache_dir.join("display-v1"),
             models_dir,
-            cfg: ModelConfig::from_toml(MODELS_TOML).map_err(|e| e.to_string())?,
+            pack: Mutex::new((pack, cfg)),
             text: Mutex::new(None),
             search_models: Mutex::new(None),
             job: Mutex::new(None),
@@ -178,8 +182,56 @@ impl Engine {
         *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
-    pub fn config(&self) -> &ModelConfig {
-        &self.cfg
+    pub fn config(&self) -> Arc<ModelConfig> {
+        self.pack.lock().unwrap_or_else(|p| p.into_inner()).1.clone()
+    }
+
+    pub fn pack(&self) -> &'static Pack {
+        self.pack.lock().unwrap_or_else(|p| p.into_inner()).0
+    }
+
+    /// Switches to another model pack: stops indexing, frees loaded models, then downloads the pack if needed
+    /// or indexes images again with its image model (text vectors are shared, so they stay).
+    pub fn set_pack(self: &Arc<Self>, id: &str, app: AppHandle) -> Result<(), String> {
+        let pack = PACKS.iter().find(|p| p.id == id).ok_or("Unknown model pack")?;
+        if self.download.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
+            return Err("Cancel the download before switching models.".into());
+        }
+        self.store.set_setting(SETTING_MODEL_PACK, pack.id).map_err(|e| e.to_string())?;
+        if self.pack().id == pack.id {
+            return Ok(());
+        }
+        let cfg = Arc::new(pack.config().map_err(|e| e.to_string())?);
+        *self.pack.lock().unwrap_or_else(|p| p.into_inner()) = (pack, cfg);
+        if let Some(job) = self.job.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            job.cancel(); // its thread restarts with the new pack (start_index below queues the rerun)
+        }
+        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        if self.missing_model_bytes() > 0 {
+            self.download_models(app);
+        } else {
+            self.start_index(app);
+        }
+        Ok(())
+    }
+
+    /// Deletes the files of a pack that is not in use (keeping any the active pack shares). Returns bytes freed.
+    pub fn remove_pack(&self, id: &str) -> Result<u64, String> {
+        let active = self.pack();
+        let pack = PACKS.iter().find(|p| p.id == id).ok_or("Unknown model pack")?;
+        if pack.id == active.id {
+            return Err("These models are in use.".into());
+        }
+        let mut freed = 0;
+        for f in pack.files.iter().filter(|f| !active.files.iter().any(|a| a.repo == f.repo && a.path == f.path)) {
+            let path = f.dest(&self.models_dir);
+            if let Ok(meta) = std::fs::metadata(&path) {
+                std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+                freed += meta.len();
+            }
+        }
+        Ok(freed)
     }
 
     pub fn models_dir(&self) -> &Path {
@@ -188,7 +240,7 @@ impl Engine {
 
     /// Bytes still to download; 0 means search and indexing can run.
     pub fn missing_model_bytes(&self) -> u64 {
-        missing(&self.models_dir, TIER1).iter().map(|f| f.size).sum()
+        missing(&self.models_dir, self.pack().files).iter().map(|f| f.size).sum()
     }
 
     /// Downloads missing models in the background, emitting `model-download`; starts indexing when done.
@@ -208,7 +260,7 @@ impl Engine {
             let emit = |e: DownloadEvent| {
                 let _ = app.emit("model-download", e);
             };
-            let result = download(&me.models_dir, TIER1, &HttpFetch::default(), &cancel, &|p| {
+            let result = download(&me.models_dir, me.pack().files, &HttpFetch::default(), &cancel, &|p| {
                 emit(DownloadEvent { file: p.file, done: p.done, total: p.total, error: None, finished: false })
             });
             *me.download.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -241,7 +293,7 @@ impl Engine {
         if let Some(t) = slot.as_ref() {
             return Ok(t.clone());
         }
-        let t: Arc<dyn TextEmbedder> = Arc::from(load_text_embedder(&self.cfg, &self.models_dir).map_err(|e| self.missing(e))?);
+        let t: Arc<dyn TextEmbedder> = Arc::from(load_text_embedder(&self.config(), &self.models_dir).map_err(|e| self.missing(e))?);
         *slot = Some(t.clone());
         Ok(t)
     }
@@ -253,10 +305,11 @@ impl Engine {
             *used = Instant::now();
             return Ok(m.clone());
         }
+        let cfg = self.config();
         let m = Arc::new(SearchModels {
             text: self.text_model()?,
-            image_text: load_image_text_embedder(&self.cfg, &self.models_dir).map_err(|e| self.missing(e))?,
-            weights: self.cfg.fusion,
+            image_text: load_image_text_embedder(&cfg, &self.models_dir).map_err(|e| self.missing(e))?,
+            weights: cfg.fusion,
         });
         *slot = Some((m.clone(), Instant::now()));
         Ok(m)
@@ -402,7 +455,8 @@ impl Engine {
             return Ok(()); // browsing works after the scan; Tier 1 starts once Setup has downloaded the models
         }
         let ocr = native_ocr().map_err(err)?;
-        let (text_id, image_id) = (self.cfg.text_model_id(), self.cfg.image_model_id());
+        let cfg = self.config();
+        let (text_id, image_id) = (cfg.text_model_id(), cfg.image_model_id());
         let ocr_work = if ocr.degraded() {
             // Text already read by the fallback model is kept until the accurate model works again (next launch).
             self.store.has_pending_except(Stage::Ocr, ocr.engine_id(), &format!("{}-fast", ocr.engine_id())).map_err(err)?
@@ -414,7 +468,7 @@ impl Engine {
             return Ok(()); // nothing new: don't load ~1.2 GB of models just to find that out
         }
         let text = self.text_model()?;
-        let vision = LazyVision { cfg: &self.cfg, dir: &self.models_dir, id: self.cfg.image_model_id(), slot: Mutex::new(None) };
+        let vision = LazyVision { cfg: &cfg, dir: &self.models_dir, id: image_id.clone(), slot: Mutex::new(None) };
         let gate = || self.gate();
         let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: text.as_ref(), image: &vision, gate: &gate };
         tier1

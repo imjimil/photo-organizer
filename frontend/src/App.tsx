@@ -1092,6 +1092,22 @@ export default function App() {
             })
           }}
           system={system}
+          downloading={download.running}
+          onModelPack={(id) => {
+            api
+              .setModelPack(id)
+              .then(() => Promise.all([api.systemInfo().then(setSystem), api.modelStatus().then(setModels)]))
+              .catch((e) => toast(String(e)))
+          }}
+          onRemovePack={(id) => {
+            api
+              .removeModelPack(id)
+              .then((freed) => {
+                toast(`Freed ${(freed / 1e9).toFixed(1)} GB`)
+                return api.systemInfo().then(setSystem)
+              })
+              .catch((e) => toast(String(e)))
+          }}
           onAddFolder={addFolder}
           onRemoveFolder={(s) => void removeFolder(s)}
           onRescan={() => {
