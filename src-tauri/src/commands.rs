@@ -52,6 +52,8 @@ pub struct Card {
     /// Stars 0–5, and "none" | "pick" | "reject".
     rating: u8,
     flag: opal_core::store::Flag,
+    /// For a Live Photo's still, the path of its motion.
+    live: Option<String>,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
 }
@@ -78,6 +80,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         favorite: r.favorite,
         rating: r.rating,
         flag: r.flag,
+        live: r.live.map(|p| p.to_string_lossy().into_owned()),
         matched: vec![],
     }
 }

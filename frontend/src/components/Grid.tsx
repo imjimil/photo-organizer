@@ -494,6 +494,12 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
       )}
       {small && card.favorite && <Icon name="heart" filled className="fav-mark" />}
       {!small && <Marks card={card} />}
+      {card.live && (
+        <span className="duration" aria-label="Live Photo">
+          <Icon name="live" />
+          {!small && 'LIVE'}
+        </span>
+      )}
       {card.video && (
         <span className="duration" aria-label={`Video, ${durationLabel(card.duration)}`}>
           <Icon name="play" filled />

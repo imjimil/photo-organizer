@@ -30,6 +30,8 @@ export interface Card {
   rating?: number
   flag?: Flag
   matched: Matched[]
+  /** For a Live Photo's still, its motion (a .MOV beside it). */
+  live?: string | null
 }
 
 /** What a photo file says about itself. */

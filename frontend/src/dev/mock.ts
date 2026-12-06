@@ -29,7 +29,7 @@ let albums: (Album & { ids: number[] })[] = [
 const card = (r: Row, matched: Card['matched'] = []): Card => {
   const { text, ...c } = r
   void text
-  return { ...c, favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', matched }
+  return { ...c, favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
 let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }

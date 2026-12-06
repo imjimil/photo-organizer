@@ -21,7 +21,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -30,12 +30,18 @@ pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
 fn first(scope: &str) -> String {
     format!(
         "i.id = (SELECT MIN(j.id) FROM images j JOIN sources t ON t.id = j.source_id
-                 WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope})"
+                 WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope}
+                 AND NOT (j.rel_path LIKE '%.mov' AND EXISTS (
+                   SELECT 1 FROM images k WHERE k.source_id = j.source_id AND k.stem = j.stem AND k.deleted_at IS NULL
+                   AND (k.rel_path LIKE '%.heic' OR k.rel_path LIKE '%.heif' OR k.rel_path LIKE '%.jpg' OR k.rel_path LIKE '%.jpeg'))))"
     )
 }
 
-/// Visible = image not deleted, source enabled and online.
-const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1";
+/// Visible = image not deleted, source enabled and online, and not the motion half of a Live Photo (a .MOV
+/// beside a still of the same name: the still stands for both, see `ImageRow::live`).
+const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
+    SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL
+    AND (k.rel_path LIKE '%.heic' OR k.rel_path LIKE '%.heif' OR k.rel_path LIKE '%.jpg' OR k.rel_path LIKE '%.jpeg')))";
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
@@ -88,6 +94,8 @@ pub struct ImageRow {
     /// Stars, 0 (unrated) to 5.
     pub rating: u8,
     pub flag: Flag,
+    /// For the still of a Live Photo, its motion: the .MOV of the same name in the same folder.
+    pub live: Option<PathBuf>,
 }
 
 /// A pick or reject mark, as in Lightroom and Capture One (P / X / U).
@@ -436,7 +444,10 @@ impl Store {
         let sql = format!(
             "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path,
                     th.width, th.height, f.content_hash IS NOT NULL, i.taken_at, m.duration_ms,
-                    COALESCE(k.rating, 0), COALESCE(k.flag, 0)
+                    COALESCE(k.rating, 0), COALESCE(k.flag, 0),
+                    CASE WHEN i.rel_path LIKE '%.heic' OR i.rel_path LIKE '%.heif' OR i.rel_path LIKE '%.jpg' OR i.rel_path LIKE '%.jpeg'
+                      THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
+                            AND v.deleted_at IS NULL AND v.rel_path LIKE '%.mov' LIMIT 1) END
              FROM images i JOIN sources s ON s.id = i.source_id
              LEFT JOIN marks k ON k.content_hash = i.content_hash
              LEFT JOIN media m ON m.content_hash = i.content_hash
@@ -447,9 +458,10 @@ impl Store {
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(p, |r| {
             let rel: String = r.get(2)?;
+            let root = PathBuf::from(r.get::<_, String>(8)?);
             Ok(ImageRow {
                 id: ImageId(r.get(0)?),
-                abs_path: PathBuf::from(r.get::<_, String>(8)?).join(&rel),
+                abs_path: root.join(&rel),
                 thumb: match (r.get::<_, Option<u32>>(9)?, r.get::<_, Option<u32>>(10)?) {
                     (Some(w), Some(h)) => Some((w, h)),
                     _ => None,
@@ -459,6 +471,7 @@ impl Store {
                 duration_ms: r.get::<_, Option<i64>>(13)?.map(|d| d as u64),
                 rating: r.get::<_, i64>(14)?.clamp(0, 5) as u8,
                 flag: Flag::from_i64(r.get(15)?),
+                live: r.get::<_, Option<String>>(16)?.map(|v| root.join(v)),
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
                     rel_path: rel,

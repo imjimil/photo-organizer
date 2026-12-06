@@ -72,3 +72,25 @@ fn videos_are_scanned_and_indexed_without_reading_text() {
         assert!(store.pending(stage, model, 10).unwrap().is_empty(), "{stage:?} still pending");
     }
 }
+
+#[test]
+fn a_live_photo_is_one_item_with_its_motion_beside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    std::fs::create_dir_all(root.join("trip")).unwrap();
+    common::write_jpeg_with_exif(&root.join("trip/IMG_0001.JPG"), 8, 8, &[common::ascii(exif::Tag::Make, "Apple")]);
+    std::fs::copy(fixture("clip.mp4"), root.join("trip/IMG_0001.MOV")).unwrap();
+    std::fs::copy(fixture("clip.mp4"), root.join("trip/IMG_0002.MOV")).unwrap(); // an ordinary video
+    std::fs::copy(fixture("portrait.mov"), root.join("IMG_0001.MOV")).unwrap(); // same name, other folder
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", &root).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+    let mut shown: Vec<(String, Option<PathBuf>)> = store.recent_images(10).unwrap().into_iter().map(|r| (r.file.rel_path, r.live)).collect();
+    shown.sort();
+    assert_eq!(
+        shown,
+        [("IMG_0001.MOV".into(), None), ("trip/IMG_0001.JPG".into(), Some(root.join("trip/IMG_0001.MOV"))), ("trip/IMG_0002.MOV".into(), None)]
+    );
+    assert_eq!(store.stats().unwrap().images, 3, "the motion half is not counted");
+}

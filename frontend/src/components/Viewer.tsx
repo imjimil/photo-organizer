@@ -102,6 +102,8 @@ export function Viewer(p: Props) {
   // The full-size file to load behind the thumbnail: the original, or a JPEG copy for RAW and friends.
   const [full, setFull] = useState<{ id: number; path: string } | null>(null)
   const [videoFailed, setVideoFailed] = useState<number | null>(null)
+  /** The Live Photo whose motion is playing. */
+  const [liveFor, setLiveFor] = useState<number | null>(null)
   useEffect(() => {
     if (card.video || card.unreadable) return // videos play from the original; unreadable files have no pixels
     let live = true
@@ -486,6 +488,22 @@ export function Viewer(p: Props) {
                 </text>
               ))}
             </svg>
+          )}
+          {card.live && liveFor === card.id && (
+            <video key={`live ${card.id}`} className="viewer-img viewer-live-motion" src={api.src(card.live)} autoPlay muted playsInline onEnded={() => setLiveFor(null)} style={photoStyle} />
+          )}
+          {card.live && !zoomed && (
+            <button
+              className={liveFor === card.id ? 'viewer-live glass on' : 'viewer-live glass'}
+              aria-label="Play Live Photo"
+              title="Live Photo: point here to play"
+              onPointerEnter={() => setLiveFor(card.id)}
+              onPointerLeave={() => setLiveFor(null)}
+              onClick={() => setLiveFor((f) => (f === card.id ? null : card.id))}
+            >
+              <Icon name="live" />
+              LIVE
+            </button>
           )}
           {fullId !== card.id && full?.id === card.id && <img hidden src={api.src(full.path)} alt="" onLoad={() => setFullId(card.id)} />}
           </>

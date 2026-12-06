@@ -85,6 +85,14 @@ reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`. Ratings already
 a reject; only while Opal has no mark for that content, so changes made in Opal win. Opal does not write
 files back (yet).
 
+## Live Photos
+
+A still (HEIC, HEIF, JPEG) and a .MOV with the same name in the same folder are one item, as iPhone exports
+and Image Capture leave them. The .MOV stays on disk and in the database but out of every view, count and
+index queue (one visibility rule, `VISIBLE` in the store, keyed by a virtual `stem` column with an index).
+The still's card carries the motion's path: the grid marks it LIVE, and in the viewer pointing at the LIVE
+pill (or clicking it) plays the motion over the still, muted, once.
+
 ## Media types
 
 The sidebar's Media Types section lists Videos, Screenshots and RAW with counts, only those the library
