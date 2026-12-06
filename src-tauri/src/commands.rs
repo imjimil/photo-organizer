@@ -1,0 +1,1189 @@
+//! Tauri commands: the whole app surface the frontend talks to.
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use opal_core::library::dupes::{duplicate_groups, files_to_trash, trash_plan, NEAR_DUP};
+use opal_core::library::thumbnail_path;
+use opal_core::search::{filter_only, similar as similar_to, SearchEngine, SearchMode};
+use opal_core::store::{ImageRow, LibraryStats, Sort, View};
+use opal_core::types::{ContentHash, ImageId, SourceId};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+
+use crate::engine::{Engine, IndexStatus};
+
+type Res<T> = Result<T, String>;
+type Eng<'a> = State<'a, Arc<Engine>>;
+
+fn s(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(s)?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    id: i64,
+    thumb: String,
+    path: String,
+    name: String,
+    folder: String,
+    /// Display size: the trimmed thumbnail when known, else the original.
+    width: u32,
+    height: u32,
+    /// Original image size, for the viewer.
+    full_width: u32,
+    full_height: u32,
+    mtime: i64,
+    /// When the photo was taken (EXIF or file name), Unix seconds; null when unknown.
+    taken: Option<i64>,
+    /// False when the web view cannot show the original; the viewer asks `display_image` for a copy.
+    web_safe: bool,
+    /// Videos play in the viewer; `duration` is their length in milliseconds.
+    video: bool,
+    duration: Option<u64>,
+    /// The file could not be decoded (no size was recorded); the reason is in the attention list.
+    unreadable: bool,
+    favorite: bool,
+    /// Stars 0–5, and "none" | "pick" | "reject".
+    rating: u8,
+    flag: opal_core::store::Flag,
+    /// `[x, y, w, h]` of the turned picture when cropped.
+    crop: Option<[f32; 4]>,
+    /// `[light, contrast, color, warmth]`, each −1 to 1; absent when as taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adjust: Option<[f32; 4]>,
+    /// For a Live Photo's still, the path of its motion.
+    live: Option<String>,
+    /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
+    matched: Vec<&'static str>,
+}
+
+fn card(e: &Engine, r: ImageRow) -> Card {
+    let (folder, name) = r.file.rel_path.rsplit_once('/').map(|(f, n)| (f.to_string(), n.to_string())).unwrap_or_default();
+    let name = if name.is_empty() { r.file.rel_path.clone() } else { name };
+    let video = opal_core::library::is_video(&r.abs_path);
+    let thumb = if r.edit.is_none() {
+        thumbnail_path(&e.thumbs, &r.file.content_hash)
+    } else {
+        // Made on first need; until it can be, the unedited thumbnail stands in.
+        opal_core::library::ensure_edited(&e.thumbs, &r.file.content_hash, &r.abs_path, r.edit, opal_core::library::THUMB_EDGE, true)
+            .unwrap_or_else(|_| thumbnail_path(&e.thumbs, &r.file.content_hash))
+    };
+    let (mut width, mut height) = (r.thumb.map(|t| t.0).or(r.file.width).unwrap_or(4), r.thumb.map(|t| t.1).or(r.file.height).unwrap_or(5));
+    let (mut full_width, mut full_height) = (r.file.width.unwrap_or(4), r.file.height.unwrap_or(5));
+    if r.edit.turns % 2 == 1 {
+        (width, height, full_width, full_height) = (height, width, full_height, full_width);
+    }
+    if let Some([_, _, cw, ch]) = r.edit.crop {
+        let cut = |n: u32, f: f32| ((n as f32 * f).round() as u32).max(1);
+        (full_width, full_height) = (cut(full_width, cw), cut(full_height, ch));
+        (width, height) = (full_width, full_height); // only the shape matters for layout
+    }
+    Card {
+        id: r.id.0,
+        thumb: thumb.to_string_lossy().into_owned(),
+        path: r.abs_path.to_string_lossy().into_owned(),
+        name,
+        folder,
+        width,
+        height,
+        full_width,
+        full_height,
+        crop: r.edit.crop,
+        adjust: (r.edit.adjust != [0.0; 4]).then_some(r.edit.adjust),
+        mtime: r.file.mtime,
+        taken: r.taken_at,
+        web_safe: r.edit.is_none() && opal_core::library::decode::web_safe(&r.abs_path), // edited: view Opal's copy
+        video,
+        duration: r.duration_ms,
+        unreadable: r.file.width.is_none(),
+        favorite: r.favorite,
+        rating: r.rating,
+        flag: r.flag,
+        live: r.live.map(|p| p.to_string_lossy().into_owned()),
+        matched: vec![],
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ViewArg {
+    All,
+    Favorites,
+    Recent,
+    Album { id: i64 },
+    Folder { id: String },
+}
+
+impl From<ViewArg> for View {
+    fn from(v: ViewArg) -> Self {
+        match v {
+            ViewArg::All => View::All,
+            ViewArg::Favorites => View::Favorites,
+            ViewArg::Recent => View::Recent,
+            ViewArg::Album { id } => View::Album(id),
+            ViewArg::Folder { id } => View::Folder(SourceId(id)),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SortArg {
+    #[default]
+    Newest,
+    Oldest,
+    Added,
+    Shuffle {
+        seed: u32,
+    },
+}
+
+impl From<SortArg> for Sort {
+    fn from(s: SortArg) -> Self {
+        match s {
+            SortArg::Newest => Sort::Newest,
+            SortArg::Oldest => Sort::Oldest,
+            SortArg::Added => Sort::RecentlyAdded,
+            SortArg::Shuffle { seed } => Sort::Shuffle(seed),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn page(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, offset: usize, limit: usize) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    let sort = sort.unwrap_or_default().into();
+    blocking(move || Ok(e.store.page_sorted(&view.into(), sort, offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
+}
+
+/// Items per month (`"2024-11"`), newest first, for the timeline scrubber.
+#[tauri::command]
+pub async fn months(engine: Eng<'_>, view: ViewArg) -> Res<Vec<(String, usize)>> {
+    let e = engine.inner().clone();
+    blocking(move || e.store.months(&view.into()).map_err(s)).await
+}
+
+fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
+    ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| r.file.content_hash).map_err(s)).collect()
+}
+
+#[tauri::command]
+pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
+    engine.store.set_favorite(&hashes(&engine, &ids)?, on).map_err(s)
+}
+
+#[tauri::command]
+pub fn set_rating(engine: Eng<'_>, ids: Vec<i64>, stars: u8) -> Res<()> {
+    engine.store.set_rating(&hashes(&engine, &ids)?, stars).map_err(s)
+}
+
+/// Turns photos a quarter at a time (`quarters` > 0 clockwise) and returns their new cards. Videos are left as
+/// they are. Text and look are read again from the turned picture in the background.
+#[tauri::command]
+pub async fn rotate(app: AppHandle, engine: Eng<'_>, ids: Vec<i64>, quarters: i8) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    let cards = blocking({
+        let e = e.clone();
+        move || {
+            let rows: Vec<ImageRow> = ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).collect::<Result<_, _>>().map_err(s)?;
+            let rows: Vec<ImageRow> = rows.into_iter().filter(|r| !opal_core::library::is_video(&r.abs_path)).collect();
+            e.store.turn(&rows.iter().map(|r| r.file.content_hash.clone()).collect::<Vec<_>>(), quarters).map_err(s)?;
+            let mut out = Vec::with_capacity(rows.len());
+            for r in rows {
+                if let Some(r) = e.store.image(r.id).map_err(s)? {
+                    out.push(card(&e, r));
+                }
+            }
+            Ok::<_, String>(out)
+        }
+    })
+    .await?;
+    e.nudge(app);
+    Ok(cards)
+}
+
+/// Crops a photo to `crop` (`[x, y, w, h]`, fractions of the turned picture), or shows it whole with `None`;
+/// returns its new card. Text and look are read again from the cropped picture in the background.
+#[tauri::command]
+pub async fn set_crop(app: AppHandle, engine: Eng<'_>, id: i64, crop: Option<[f32; 4]>) -> Res<Card> {
+    let crop = match crop {
+        Some([x, y, w, h]) => {
+            let fits = [x, y, w, h].iter().all(|v| v.is_finite()) && x >= 0.0 && y >= 0.0 && w >= 0.01 && h >= 0.01 && x + w <= 1.001 && y + h <= 1.001;
+            if !fits {
+                return Err("That crop is outside the photo".into());
+            }
+            // Within a hair of the whole picture is no crop at all.
+            (x > 0.002 || y > 0.002 || w < 0.998 || h < 0.998).then_some([x, y, w.min(1.0 - x), h.min(1.0 - y)])
+        }
+        None => None,
+    };
+    let e = engine.inner().clone();
+    let card = blocking({
+        let e = e.clone();
+        move || {
+            let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+            e.store.set_crop(std::slice::from_ref(&row.file.content_hash), crop).map_err(s)?;
+            let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+            Ok::<_, String>(card(&e, row))
+        }
+    })
+    .await?;
+    e.nudge(app);
+    Ok(card)
+}
+
+/// Sets a photo's light and color (`[light, contrast, color, warmth]`, each −1 to 1); returns its new card.
+#[tauri::command]
+pub async fn set_adjust(engine: Eng<'_>, id: i64, adjust: [f32; 4]) -> Res<Card> {
+    if !adjust.iter().all(|v| v.is_finite()) {
+        return Err("Those adjustments are not numbers".into());
+    }
+    // Slider rest positions within a hair of zero are zero.
+    let adjust = adjust.map(|v| if v.abs() < 0.005 { 0.0 } else { v.clamp(-1.0, 1.0) });
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        e.store.set_adjust(std::slice::from_ref(&row.file.content_hash), adjust).map_err(s)?;
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        Ok(card(&e, row))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn set_flag(engine: Eng<'_>, ids: Vec<i64>, flag: opal_core::store::Flag) -> Res<()> {
+    engine.store.set_flag(&hashes(&engine, &ids)?, flag).map_err(s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumDto {
+    id: i64,
+    name: String,
+    count: usize,
+    cover: Option<String>,
+}
+
+#[tauri::command]
+pub fn albums(engine: Eng<'_>) -> Res<Vec<AlbumDto>> {
+    Ok(engine
+        .store
+        .albums()
+        .map_err(s)?
+        .into_iter()
+        .map(|a| AlbumDto {
+            id: a.id,
+            name: a.name,
+            count: a.count,
+            cover: a.cover.map(|h| thumbnail_path(&engine.thumbs, &h).to_string_lossy().into_owned()),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn create_album(engine: Eng<'_>, name: String) -> Res<i64> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.create_album(name).map_err(s)
+}
+
+#[tauri::command]
+pub fn rename_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
+    if name.trim().is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.rename_album(id, &name).map_err(s)
+}
+
+#[tauri::command]
+pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
+    engine.store.delete_album(id).map_err(s)
+}
+
+/// Adds every tag to every image (comma-separated input is split by the app).
+#[tauri::command]
+pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<()> {
+    let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+    engine.store.add_tags(&hashes(&engine, &ids)?, &tags).map_err(s)
+}
+
+#[tauri::command]
+pub fn remove_tag(engine: Eng<'_>, ids: Vec<i64>, tag: String) -> Res<()> {
+    engine.store.remove_tag(&hashes(&engine, &ids)?, &tag).map_err(s)
+}
+
+#[derive(Serialize)]
+pub struct ImportDto {
+    copied: usize,
+    already: usize,
+    /// "file: why" for each file that could not be copied.
+    failed: Vec<String>,
+    /// The user stopped it; what was copied stays.
+    stopped: bool,
+}
+
+/// Clears the running import when the import ends, however it ends.
+struct ImportSlot(Arc<Engine>);
+
+impl Drop for ImportSlot {
+    fn drop(&mut self) {
+        *self.0.import.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+/// Stops the running import after the file it is copying.
+#[tauri::command]
+pub fn cancel_import(engine: Eng<'_>) {
+    if let Some(c) = engine.import.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        c.cancel();
+    }
+}
+
+/// Copies new photos and videos from `from` (a camera card, phone, any folder) into the library folder
+/// `source`, by day; emits `import-progress` (`[done, total]`) along the way, then indexes what came in.
+#[tauri::command]
+pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source: String) -> Res<ImportDto> {
+    let e = engine.inner().clone();
+    let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
+    let from = std::path::PathBuf::from(from);
+    if !to.is_dir() {
+        return Err(format!("{} is not available", to.display()));
+    }
+    if from.starts_with(&to) {
+        return Err("That folder is already in the library".into());
+    }
+    let cancel = {
+        let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_some() {
+            return Err("An import is already running".into());
+        }
+        let c = opal_core::library::CancelToken::new();
+        *slot = Some(c.clone());
+        c
+    };
+    let _slot = ImportSlot(e.clone());
+    let report = blocking({
+        let (e, app) = (e.clone(), app.clone());
+        move || {
+            let step = std::sync::atomic::AtomicUsize::new(0);
+            let progress = |done: usize, total: usize| {
+                // About a hundred updates for any size of import.
+                let at = done * 100 / total.max(1);
+                if done == total || at > step.swap(at, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = tauri::Emitter::emit(&app, "import-progress", (done, total));
+                }
+            };
+            opal_core::library::import(&e.store, &from, &to, &cancel, &progress).map_err(s)
+        }
+    })
+    .await?;
+    if report.copied > 0 {
+        e.nudge(app);
+    }
+    let failed = report.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.display())).collect();
+    Ok(ImportDto { copied: report.copied, already: report.already, failed, stopped: report.stopped })
+}
+
+/// Videos, screenshots and RAW files: how many of each the library holds (none-held types left out).
+#[tauri::command]
+pub async fn media_types(engine: Eng<'_>) -> Res<Vec<(opal_core::search::Kind, usize)>> {
+    let e = engine.inner().clone();
+    blocking(move || opal_core::search::kind_counts(&e.store).map_err(s)).await
+}
+
+/// Every tag and how many photos carry it.
+#[tauri::command]
+pub fn all_tags(engine: Eng<'_>) -> Res<Vec<(String, usize)>> {
+    engine.store.all_tags().map_err(s)
+}
+
+#[tauri::command]
+pub fn smart_albums(engine: Eng<'_>) -> Res<Vec<opal_core::store::SmartAlbum>> {
+    engine.store.smart_albums().map_err(s)
+}
+
+/// Saves `query` as a smart album.
+#[tauri::command]
+pub fn create_smart_album(engine: Eng<'_>, name: String, query: String) -> Res<i64> {
+    if name.trim().is_empty() || query.trim().is_empty() {
+        return Err("A smart album needs a name and a search".into());
+    }
+    engine.store.create_smart_album(&name, &query).map_err(s)
+}
+
+#[tauri::command]
+pub fn rename_smart_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
+    if name.trim().is_empty() {
+        return Err("Album name can't be empty".into());
+    }
+    engine.store.rename_smart_album(id, &name).map_err(s)
+}
+
+#[tauri::command]
+pub fn delete_smart_album(engine: Eng<'_>, id: i64) -> Res<()> {
+    engine.store.delete_smart_album(id).map_err(s)
+}
+
+#[tauri::command]
+pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.add_to_album(album, &hashes(&engine, &ids)?).map_err(s)
+}
+
+#[tauri::command]
+pub fn remove_from_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.remove_from_album(album, &hashes(&engine, &ids)?).map_err(s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    cards: Vec<Card>,
+    /// Words the user pinned with quotes or `+`, for highlighting.
+    exact: Vec<String>,
+    /// Filters read from plain language ("last summer", "videos"), shown as removable chips.
+    understood: Vec<opal_core::search::Understood>,
+    elapsed_ms: u64,
+}
+
+#[tauri::command]
+pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchResult> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let start = std::time::Instant::now();
+        let plan = opal_core::search::parse_knowing(&query, &e.store.person_names().map_err(s)?);
+        // Filters alone ("videos from 2019") need no models, so they work before the download too.
+        let hits = if plan.mode == SearchMode::FilterOnly {
+            filter_only(&e.store, &plan, limit * 2).map_err(s)?
+        } else {
+            let m = e.search_models()?;
+            let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), weights: m.weights };
+            se.search(&plan, limit * 2).map_err(s)?
+        };
+        let mut seen = HashSet::new();
+        let mut cards = Vec::new();
+        for h in hits {
+            if cards.len() == limit || !seen.insert(h.content_hash.clone()) {
+                continue;
+            }
+            let Some(row) = e.store.image(h.image_id).map_err(s)? else { continue };
+            let mut c = card(&e, row);
+            let k = &h.kinds;
+            c.matched = [(k.exact || k.fts, "words"), (k.text_vec, "meaning"), (k.image_vec, "look")]
+                .into_iter()
+                .filter_map(|(on, l)| on.then_some(l))
+                .collect();
+            cards.push(c);
+        }
+        let mut exact = plan.exact_phrases.clone();
+        exact.extend(plan.include_words.iter().cloned());
+        Ok(SearchResult { cards, exact, understood: plan.understood.clone(), elapsed_ms: start.elapsed().as_millis() as u64 })
+    })
+    .await
+}
+
+/// Images most like `id` by look and meaning, from stored vectors (no model load).
+#[tauri::command]
+pub async fn similar(engine: Eng<'_>, id: i64, limit: usize) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let cfg = e.config();
+        let hits = similar_to(&e.store, &cfg.text_model_id(), &cfg.image_model_id(), &row.file.content_hash, limit).map_err(s)?;
+        let mut cards = Vec::with_capacity(hits.len());
+        for (h, _) in hits {
+            if let Some(r) = e.store.images_for_hash(&h).map_err(s)?.into_iter().next() {
+                cards.push(card(&e, r));
+            }
+        }
+        Ok(cards)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detail {
+    card: Card,
+    text: String,
+    source: String,
+    size: u64,
+    copies: Vec<String>,
+    albums: Vec<i64>,
+    tags: Vec<String>,
+    /// The people in it, left to right (unnamed ones too), each once.
+    people: Vec<PersonRef>,
+    /// Camera, exposure and place, when the file carries them.
+    facts: Option<opal_core::library::meta::Facts>,
+}
+
+#[tauri::command]
+pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let text = e.store.ocr_text(&row.file.content_hash).map_err(s)?.unwrap_or_default();
+        let copies = e.store.images_for_hash(&row.file.content_hash).map_err(s)?;
+        let source = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id == row.file.source_id).map(|x| x.name).unwrap_or_default();
+        let size = row.file.size;
+        let albums = e.store.albums_for(&row.file.content_hash).map_err(s)?;
+        let facts = e.store.facts(&row.file.content_hash).map_err(s)?;
+        let tags = e.store.tags_for(&row.file.content_hash).map_err(s)?;
+        let mut people: Vec<PersonRef> = Vec::new();
+        for f in e.store.faces_in(&row.file.content_hash).map_err(s)?.into_iter().filter(|f| !f.hidden) {
+            if let Some(id) = f.person.filter(|p| !people.iter().any(|q| q.id == *p)) {
+                people.push(PersonRef { id, name: f.name });
+            }
+        }
+        Ok(Detail {
+            tags,
+            people,
+            facts,
+            copies: copies.into_iter().filter(|c| c.id != row.id).map(|c| c.abs_path.to_string_lossy().into_owned()).collect(),
+            card: card(&e, row),
+            text,
+            source,
+            size,
+            albums,
+        })
+    })
+    .await
+}
+
+/// Where each line of text sits on the photo, for selecting text in the viewer. Older photos are read once here.
+#[tauri::command]
+pub async fn text_lines(engine: Eng<'_>, id: i64) -> Res<Vec<opal_core::ocr::TextLine>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let ocr = opal_core::ocr::native_ocr().map_err(s)?;
+        opal_core::ocr::lines_for(&e.store, ocr.as_ref(), &row.file.content_hash, &row.abs_path).map_err(s)
+    })
+    .await
+}
+
+/// Longest edge of the JPEG copies made for viewing RAW (and HEIC/TIFF on Windows): sharp on a 5K display.
+const DISPLAY_EDGE: u32 = 4096;
+
+/// A path the web view can show for `id` at full size: the original, or a JPEG copy made on first use. With
+/// `whole`, an edited photo is shown turned but not cropped (for changing the crop).
+#[tauri::command]
+pub async fn display_image(engine: Eng<'_>, id: i64, whole: Option<bool>) -> Res<String> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        // Whole: turned only, for editing (the editors show their own crop and light over it).
+        let edit = if whole == Some(true) { opal_core::store::Edit { crop: None, adjust: [0.0; 4], ..row.edit } } else { row.edit };
+        if !edit.is_none() {
+            let out = opal_core::library::ensure_edited(&e.display, &row.file.content_hash, &row.abs_path, edit, DISPLAY_EDGE, false).map_err(s)?;
+            return Ok(out.to_string_lossy().into_owned());
+        }
+        if opal_core::library::decode::web_safe(&row.abs_path) {
+            return Ok(row.abs_path.to_string_lossy().into_owned());
+        }
+        let out = opal_core::library::ensure_display(&e.display, &row.file.content_hash, &row.abs_path, DISPLAY_EDGE).map_err(s)?;
+        Ok(out.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceDto {
+    id: String,
+    name: String,
+    path: String,
+    online: bool,
+    last_scan_at: Option<i64>,
+}
+
+#[tauri::command]
+pub fn sources(engine: Eng<'_>) -> Res<Vec<SourceDto>> {
+    Ok(engine
+        .store
+        .list_sources()
+        .map_err(s)?
+        .into_iter()
+        .map(|x| SourceDto { id: x.id.0, name: x.name, path: x.path.to_string_lossy().into_owned(), online: x.online, last_scan_at: x.last_scan_at })
+        .collect())
+}
+
+#[tauri::command]
+pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
+    let p = Path::new(&path);
+    if !p.is_dir() {
+        return Err(format!("{path} is not a folder"));
+    }
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+    engine.store.add_source(&name, p).map_err(s)?;
+    app.asset_protocol_scope().allow_directory(p, true).map_err(s)?;
+    engine.start_index(app.clone());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_source(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
+    engine.stop_job();
+    engine.store.remove_source(&SourceId(id)).map_err(s)?;
+    engine.rewatch(app.clone());
+    engine.start_index(app); // the other folders' indexing was stopped above; carry on with it
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    status: IndexStatus,
+    images: usize,
+    read: usize,
+    understood: usize,
+    seen: usize,
+    failed: usize,
+}
+
+#[tauri::command]
+pub fn overview(engine: Eng<'_>) -> Res<Overview> {
+    let LibraryStats { images, ocr_done, text_done, image_done, failed } = engine.store.stats().map_err(s)?;
+    let status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    Ok(Overview { status, images, read: ocr_done, understood: text_done, seen: image_done, failed })
+}
+
+#[tauri::command]
+pub fn start_index(app: AppHandle, engine: Eng<'_>) {
+    engine.start_index(app);
+}
+
+#[tauri::command]
+pub fn cancel_index(engine: Eng<'_>) {
+    engine.cancel_index();
+}
+
+#[tauri::command]
+pub fn reveal(path: String) -> Res<()> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err(format!("{path} no longer exists"));
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg("-R").arg(p).spawn().map_err(s)?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn().map_err(s)?;
+    Ok(())
+}
+
+/// Opens a library item in the system's default app (e.g. a video the web view cannot play). Takes an id, not a
+/// path, so the web view can only open files that are in the library.
+#[tauri::command]
+pub fn open_default(engine: Eng<'_>, id: i64) -> Res<()> {
+    let row = engine.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+    let p = row.abs_path;
+    if !p.exists() {
+        return Err(format!("{} no longer exists", p.display()));
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg(&p).spawn().map_err(s)?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer").arg(&p).spawn().map_err(s)?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelStatus {
+    ready: bool,
+    missing_bytes: u64,
+    dir: String,
+}
+
+#[tauri::command]
+pub fn model_status(engine: Eng<'_>) -> ModelStatus {
+    let missing_bytes = engine.missing_model_bytes();
+    ModelStatus { ready: missing_bytes == 0, missing_bytes, dir: engine.models_dir().to_string_lossy().into_owned() }
+}
+
+#[tauri::command]
+pub fn download_models(app: AppHandle, engine: Eng<'_>) {
+    engine.download_models(app);
+}
+
+/// Switches search to another model pack (downloading it if needed).
+#[tauri::command]
+pub fn set_model_pack(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
+    engine.set_pack(&id, app)
+}
+
+/// Checks the user's own models in `dir` and switches to them; the error says what failed.
+#[tauri::command]
+pub async fn use_custom_models(app: AppHandle, engine: Eng<'_>, dir: String) -> Res<()> {
+    let e = engine.inner().clone();
+    blocking(move || e.use_custom(std::path::PathBuf::from(dir), app)).await
+}
+
+/// Deletes a pack that is not in use; returns the bytes freed.
+#[tauri::command]
+pub async fn remove_model_pack(engine: Eng<'_>, id: String) -> Res<u64> {
+    let e = engine.inner().clone();
+    blocking(move || e.remove_pack(&id)).await
+}
+
+#[tauri::command]
+pub fn cancel_download(engine: Eng<'_>) {
+    engine.cancel_download();
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DupGroupDto {
+    cards: Vec<Card>,
+    /// Suggested files to move to the Trash; everything else in `cards` is kept.
+    trash: Vec<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryDto {
+    #[serde(flatten)]
+    memory: opal_core::memories::Memory,
+    cover_card: Option<Card>,
+}
+
+/// This week in past years, then trips.
+#[tauri::command]
+pub async fn memories(engine: Eng<'_>) -> Res<Vec<MemoryDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let found = opal_core::memories::memories(&e.store).map_err(s)?;
+        let mut out = Vec::with_capacity(found.len());
+        for memory in found {
+            let cover_card = e.store.image(ImageId(memory.cover)).map_err(s)?.map(|r| card(&e, r));
+            out.push(MemoryDto { memory, cover_card });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// The cards for these images, in this order (any no longer in the library are left out).
+#[tauri::command]
+pub async fn cards(engine: Eng<'_>, ids: Vec<i64>) -> Res<Vec<Card>> {
+    cards_of(engine.inner().clone(), ids).await
+}
+
+async fn cards_of(e: Arc<Engine>, ids: Vec<i64>) -> Res<Vec<Card>> {
+    blocking(move || {
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(r) = e.store.image(ImageId(id)).map_err(s)? {
+                out.push(card(&e, r));
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct PersonRef {
+    id: i64,
+    name: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonDto {
+    id: i64,
+    name: Option<String>,
+    hidden: bool,
+    photos: usize,
+    /// A small square picture of their clearest face.
+    face: String,
+}
+
+/// Everyone found in the library (hidden people too, marked), named first.
+#[tauri::command]
+pub async fn people(engine: Eng<'_>) -> Res<Vec<PersonDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        Ok(e.store
+            .people()
+            .map_err(s)?
+            .into_iter()
+            .map(|p| PersonDto { id: p.id, name: p.name, hidden: p.hidden, photos: p.photos, face: e.faces.join(format!("{}.jpg", p.cover)).to_string_lossy().into_owned() })
+            .collect())
+    })
+    .await
+}
+
+/// The photos someone is in, newest first.
+#[tauri::command]
+pub async fn person_photos(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
+    let ids = engine.store.person_images(id).map_err(s)?.into_iter().map(|i| i.0).collect();
+    cards_of(engine.inner().clone(), ids).await
+}
+
+/// Names someone (empty: forgets the name). A name someone else has merges the two; returns who has the name.
+#[tauri::command]
+pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<i64> {
+    // Quotes would end a `person:"…"` search; one space between words, as typed names vary.
+    let name = name.replace(['"', '“', '”'], "").split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count() > 80 {
+        return Err("Names can be up to 80 characters".into());
+    }
+    engine.store.name_person(id, Some(&name)).map_err(s)
+}
+
+#[tauri::command]
+pub fn hide_person(engine: Eng<'_>, id: i64, hidden: bool) -> Res<()> {
+    engine.store.hide_person(id, hidden).map_err(s)
+}
+
+/// "Not this person": takes them out of these photos for good.
+#[tauri::command]
+pub fn remove_from_person(engine: Eng<'_>, person: i64, ids: Vec<i64>) -> Res<()> {
+    engine.store.remove_from_person(person, &hashes(&engine, &ids)?).map_err(s)
+}
+
+#[derive(Serialize)]
+pub struct CityDto {
+    city: String,
+    country: String,
+    cc: String,
+    count: usize,
+    lat: f64,
+    lon: f64,
+    cover: Option<Card>,
+}
+
+/// Geotagged photos by city, biggest first, with a cover photo each.
+#[tauri::command]
+pub async fn places(engine: Eng<'_>) -> Res<Vec<CityDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::new();
+        for c in opal_core::geo::places(&e.store).map_err(s)? {
+            for x in c.cities {
+                let cover = e.store.image(opal_core::types::ImageId(x.cover)).map_err(s)?.map(|r| card(&e, r));
+                out.push(CityDto { city: x.city, country: c.country.clone(), cc: c.cc.clone(), count: x.count, lat: x.lat, lon: x.lon, cover });
+            }
+        }
+        out.sort_by_key(|c| std::cmp::Reverse(c.count));
+        Ok(out)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn duplicates(engine: Eng<'_>) -> Res<Vec<DupGroupDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let groups = duplicate_groups(&e.store, &e.config().image_model_id(), NEAR_DUP).map_err(s)?;
+        let mut out = Vec::with_capacity(groups.len());
+        for g in groups {
+            let trash = trash_plan(&e.store, &g).map_err(s)?.into_iter().map(|id| id.0).collect();
+            out.push(DupGroupDto { cards: g.members.into_iter().map(|r| card(&e, r)).collect(), trash });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Moves files to the system Trash. Each inner list is the files to drop from one duplicate group; the request
+/// is re-checked against freshly computed groups (one copy of each quote always stays, never the same file twice).
+#[tauri::command]
+pub async fn trash_duplicates(app: AppHandle, engine: Eng<'_>, groups: Vec<Vec<i64>>) -> Res<usize> {
+    let e = engine.inner().clone();
+    let moved = blocking(move || {
+        let current = duplicate_groups(&e.store, &e.config().image_model_id(), NEAR_DUP).map_err(s)?;
+        let paths = files_to_trash(&current, &groups)?;
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // only macOS changes the delete method
+        let mut trash = trash::TrashContext::default();
+        // Finder automation (the crate's default) needs an Apple Events permission prompt and entitlement.
+        #[cfg(target_os = "macos")]
+        trash::macos::TrashContextExtMacos::set_delete_method(&mut trash, trash::macos::DeleteMethod::NsFileManager);
+        trash.delete_all(&paths).map_err(s)?;
+        tracing::info!(files = paths.len(), "moved duplicates to the Trash");
+        Ok(paths.len())
+    })
+    .await?;
+    engine.start_index(app); // the scan notices the files are gone
+    Ok(moved)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailureDto {
+    id: i64,
+    name: String,
+    path: String,
+    thumb: Option<String>,
+    /// "reading" | "understanding" | "looking", matching the indexing phases.
+    stage: &'static str,
+    reason: String,
+}
+
+/// Images that could not be indexed, with the reason. Files no longer in the library are left out.
+#[tauri::command]
+pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::new();
+        for f in e.store.failures().map_err(s)? {
+            let Some(row) = f.files.into_iter().next() else { continue };
+            let thumb = thumbnail_path(&e.thumbs, &f.content_hash);
+            out.push(FailureDto {
+                id: row.id.0,
+                name: row.file.rel_path.rsplit('/').next().unwrap_or(&row.file.rel_path).to_string(),
+                path: row.abs_path.to_string_lossy().into_owned(),
+                thumb: thumb.exists().then(|| thumb.to_string_lossy().into_owned()),
+                stage: match f.stage {
+                    opal_core::types::Stage::Ocr => "reading",
+                    opal_core::types::Stage::TextEmbed => "understanding",
+                    opal_core::types::Stage::ImageEmbed => "looking",
+                    opal_core::types::Stage::Faces => "people",
+                },
+                reason: f.reason,
+            });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Clears failures (all, or only `ids`) and starts indexing so they are tried again.
+#[tauri::command]
+pub fn retry_failed(app: AppHandle, engine: Eng<'_>, ids: Option<Vec<i64>>) -> Res<()> {
+    match ids {
+        None => {
+            engine.store.retry_failed().map_err(s)?;
+        }
+        Some(ids) => {
+            for id in ids {
+                if let Some(row) = engine.store.image(ImageId(id)).map_err(s)? {
+                    engine.store.retry_failed_hash(&row.file.content_hash).map_err(s)?;
+                }
+            }
+        }
+    }
+    engine.start_index(app);
+    Ok(())
+}
+
+/// Plain-text report for bug reports: versions, machine, index counts and recent log lines, home folder hidden.
+#[tauri::command]
+pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
+    let st = engine.store.stats().map_err(s)?;
+    let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
+    let log_dir = app.path().app_log_dir().map_err(s)?;
+    let text = format!(
+        "Opal {version}\nOS: {os} {arch}\nMemory: {avail} free of {total}\nModels: {models} ({ready})\n\
+         Compute: GPU {gpu}, speed {speed}, {cores} cores\n\
+         Library: {images} images, {read} text read, {understood} understood, {seen} analyzed, {failed} need attention\n\
+         Index: {status:?}\n\n--- recent log ---\n{log}\n",
+        version = app.package_info().version,
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        avail = gb(opal_core::sys::available_memory()),
+        total = gb(opal_core::sys::total_memory()),
+        gpu = if opal_core::runtime::accelerate() { opal_core::runtime::accelerator().unwrap_or("on") } else { "off" },
+        speed = opal_core::runtime::speed().as_str(),
+        cores = opal_core::runtime::cores(),
+        models = engine.models_dir().display(),
+        ready = if engine.missing_model_bytes() == 0 { "ready" } else { "missing" },
+        images = st.images,
+        read = st.ocr_done,
+        understood = st.text_done,
+        seen = st.image_done,
+        failed = st.failed,
+        status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+        log = crate::logging::tail(&log_dir, 200),
+    );
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    Ok(crate::logging::redact_home(&text, &home))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsDto {
+    index_on_battery: bool,
+    people: bool,
+    use_gpu: bool,
+    /// "gentle" | "balanced" | "full"
+    index_speed: &'static str,
+}
+
+#[tauri::command]
+pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
+    let get = |k: &str| engine.store.setting(k).map_err(s);
+    Ok(SettingsDto {
+        index_on_battery: get(crate::engine::SETTING_INDEX_ON_BATTERY)?.as_deref() == Some("1"),
+        people: engine.people_enabled(),
+        use_gpu: get(crate::engine::SETTING_USE_GPU)?.as_deref() == Some("1"),
+        index_speed: opal_core::runtime::speed().as_str(),
+    })
+}
+
+/// `value` is "true"/"false" for switches, or the option's name.
+#[tauri::command]
+pub fn set_setting(app: AppHandle, engine: Eng<'_>, key: String, value: String) -> Res<()> {
+    let flag = || match value.as_str() {
+        "true" => Ok("1"),
+        "false" => Ok("0"),
+        v => Err(format!("{key} expects true or false, not {v}")),
+    };
+    match key.as_str() {
+        "indexOnBattery" => engine.store.set_setting(crate::engine::SETTING_INDEX_ON_BATTERY, flag()?).map_err(s),
+        "people" => {
+            let on = flag()?;
+            engine.store.set_setting(crate::engine::SETTING_PEOPLE, on).map_err(s)?;
+            if on == "1" {
+                engine.inner().clone().nudge(app);
+                Ok(())
+            } else {
+                engine.forget_people()
+            }
+        }
+        "useGpu" => {
+            engine.store.set_setting(crate::engine::SETTING_USE_GPU, flag()?).map_err(s)?;
+            engine.apply_compute_settings();
+            engine.reload_models();
+            Ok(())
+        }
+        "indexSpeed" => {
+            let speed = opal_core::runtime::Speed::parse(&value).ok_or_else(|| format!("unknown speed {value}"))?;
+            engine.store.set_setting(crate::engine::SETTING_INDEX_SPEED, speed.as_str()).map_err(s)?;
+            engine.apply_compute_settings();
+            engine.reload_models();
+            Ok(())
+        }
+        _ => Err(format!("unknown setting {key}")),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    /// Short name of the job ("Meaning").
+    title: &'static str,
+    /// What the model does for the user.
+    role: &'static str,
+    name: String,
+    repo: String,
+    bytes: u64,
+    ready: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    version: String,
+    models: Vec<ModelInfo>,
+    /// The model sets search can use, best first.
+    packs: Vec<PackInfo>,
+    /// The folder of the user's own models, while those are in use.
+    custom_models: Option<String>,
+    models_dir: String,
+    /// Built-in text recognition this platform provides.
+    ocr: &'static str,
+    /// "Core ML" / "DirectML"; null where no accelerator is built in.
+    accelerator: Option<&'static str>,
+    cores: usize,
+    memory_bytes: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackInfo {
+    id: &'static str,
+    name: &'static str,
+    summary: &'static str,
+    bytes: u64,
+    /// Every file is on disk.
+    downloaded: bool,
+    /// Bytes on disk that only this pack uses (what Remove frees).
+    on_disk: u64,
+    active: bool,
+    /// What this machine's memory suggests.
+    recommended: bool,
+}
+
+fn model_name(repo: &str) -> String {
+    let r = repo.to_ascii_lowercase();
+    if r.contains("embeddinggemma") {
+        "EmbeddingGemma 300M".into()
+    } else if r.contains("siglip2-so400m") {
+        "SigLIP 2 So400m".into()
+    } else if r.contains("siglip2-base") {
+        "SigLIP 2 Base".into()
+    } else {
+        repo.rsplit('/').next().unwrap_or(repo).into()
+    }
+}
+
+/// Bytes of every file under `path`.
+fn dir_bytes(path: &std::path::Path) -> u64 {
+    std::fs::read_dir(path)
+        .map(|rd| rd.flatten().map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_bytes(&e.path()),
+            _ => e.metadata().map(|m| m.len()).unwrap_or(0),
+        }).sum())
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
+    use opal_core::models::download::missing as missing_in;
+    let cfg = engine.config();
+    let dir = engine.models_dir();
+    let builtin = engine.builtin_dir();
+    let active = engine.pack();
+    let active_files = active.map_or(&[][..], |p| p.files);
+    let missing = missing_in(builtin, active_files);
+    let memory = opal_core::sys::total_memory();
+    let recommended = opal_core::models::choose_pack(None, |_| false, memory).id;
+    let packs = opal_core::models::PACKS
+        .iter()
+        .map(|p| {
+            let is_active = active.is_some_and(|a| a.id == p.id);
+            let own = p.files.iter().filter(|f| !active_files.iter().any(|a| a.repo == f.repo && a.path == f.path));
+            PackInfo {
+                id: p.id,
+                name: p.name,
+                summary: p.summary,
+                bytes: p.bytes(),
+                downloaded: missing_in(builtin, p.files).is_empty(),
+                on_disk: if is_active { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(builtin)).ok()).map(|m| m.len()).sum() },
+                active: is_active,
+                recommended: p.id == recommended,
+            }
+        })
+        .collect();
+    let model = |title: &'static str, role: &'static str, repo: &str| ModelInfo {
+        title,
+        role,
+        name: model_name(repo),
+        repo: repo.to_string(),
+        bytes: if active.is_some() { active_files.iter().filter(|f| f.repo == repo).map(|f| f.size).sum() } else { dir_bytes(&dir.join(repo)) },
+        ready: !missing.iter().any(|f| f.repo == repo),
+    };
+    SystemInfo {
+        version: app.package_info().version.to_string(),
+        models: vec![
+            model("Meaning", "Finds photos by what their words mean", &cfg.text_embedder.hf_repo),
+            model("Visual search", "Finds images by what they show", &cfg.image_embedder.hf_repo),
+        ],
+        packs,
+        custom_models: active.is_none().then(|| dir.display().to_string()),
+        models_dir: dir.display().to_string(),
+        ocr: if cfg!(target_os = "macos") { "Apple Vision" } else { "Windows OCR" },
+        accelerator: opal_core::runtime::accelerator(),
+        cores: opal_core::runtime::cores(),
+        memory_bytes: memory,
+    }
+}

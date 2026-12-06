@@ -1,0 +1,498 @@
+import type { Flag } from './lib/marks'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { isMac } from './lib/platform'
+
+export type Matched = 'words' | 'meaning' | 'look'
+
+export interface Card {
+  id: number
+  thumb: string
+  path: string
+  name: string
+  folder: string
+  width: number
+  height: number
+  fullWidth: number
+  fullHeight: number
+  mtime: number
+  /** When the photo was taken (EXIF or file name), Unix seconds; null when unknown. */
+  taken?: number | null
+  /** False when the web view cannot show the original (RAW; HEIC/TIFF on Windows): view it through `displayImage`. */
+  webSafe?: boolean
+  /** Videos play in the viewer; `duration` is their length in milliseconds. */
+  video?: boolean
+  duration?: number | null
+  /** The file could not be decoded; its reason is in the attention list. */
+  unreadable?: boolean
+  favorite: boolean
+  /** Stars 0–5. */
+  rating?: number
+  flag?: Flag
+  matched: Matched[]
+  /** For a Live Photo's still, its motion (a .MOV beside it). */
+  live?: string | null
+  /** `[x, y, w, h]` of the turned picture, when cropped. */
+  crop?: [number, number, number, number] | null
+  /** `[light, contrast, color, warmth]`, each −1 to 1; absent when as taken. */
+  adjust?: [number, number, number, number]
+}
+
+/** What a photo file says about itself. */
+export interface Facts {
+  make: string | null
+  model: string | null
+  lens: string | null
+  fNumber: number | null
+  exposure: string | null
+  iso: number | null
+  focalMm: number | null
+  lat: number | null
+  lon: number | null
+  orientation: number
+}
+
+export type View =
+  | { kind: 'all' }
+  | { kind: 'favorites' }
+  | { kind: 'recent' }
+  | { kind: 'album'; id: number }
+  | { kind: 'folder'; id: string }
+  | { kind: 'duplicates' }
+  | { kind: 'places' }
+  | { kind: 'memories' }
+  | { kind: 'people' }
+
+export type MediaType = 'video' | 'screenshot' | 'raw'
+
+export interface ImportReport {
+  copied: number
+  /** Already in the library (or copied by an earlier import). */
+  already: number
+  /** "file: why" for each file that could not be copied. */
+  failed: string[]
+  /** Stopped by the user; what was copied stays. */
+  stopped: boolean
+}
+
+/** Geotagged photos in one city. */
+/** Someone found in the photos (faces grouped on this computer). */
+export interface Person {
+  id: number
+  /** Null until the user names them. */
+  name: string | null
+  hidden: boolean
+  photos: number
+  /** A small square picture of their clearest face. */
+  face: string
+}
+
+export interface City {
+  city: string
+  country: string
+  /** ISO country code. */
+  cc: string
+  count: number
+  lat: number
+  lon: number
+  cover: Card | null
+}
+
+/** This week in a past year, or a trip away from home. */
+export interface Memory {
+  kind: 'this_week' | 'trip'
+  title: string
+  /** First and last capture time, Unix seconds. */
+  start: number
+  end: number
+  ids: number[]
+  coverCard: Card | null
+}
+
+export type Sort = { kind: 'newest' } | { kind: 'oldest' } | { kind: 'added' } | { kind: 'shuffle'; seed: number }
+
+/** A saved search shown as an album. */
+export interface SmartAlbum {
+  id: number
+  name: string
+  query: string
+}
+
+/** A filter read from plain language ("last summer" → Summer 2026), shown as a removable chip. */
+export interface Understood {
+  what: 'date' | 'kind' | 'camera' | 'rating' | 'flag'
+  label: string
+  /** The words of the query it came from. */
+  text: string
+}
+
+export interface SearchResult {
+  cards: Card[]
+  exact: string[]
+  understood?: Understood[]
+  elapsedMs: number
+}
+
+/** A line of text in a photo; the box is in fractions of the upright image, origin top left. */
+export interface TextLine {
+  text: string
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface Detail {
+  card: Card
+  text: string
+  source: string
+  size: number
+  copies: string[]
+  albums: number[]
+  facts?: Facts | null
+  tags: string[]
+  /** The people in it, left to right; unnamed ones have no name. */
+  people: { id: number; name: string | null }[]
+}
+
+export interface DupGroup {
+  cards: Card[]
+  /** Ids suggested for the Trash; the rest are kept. */
+  trash: number[]
+}
+
+export interface Album {
+  id: number
+  name: string
+  count: number
+  cover: string | null
+}
+
+export interface Source {
+  id: string
+  name: string
+  path: string
+  online: boolean
+  lastScanAt: number | null
+}
+
+export interface IndexStatus {
+  running: boolean
+  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking' | 'people'
+  done: number
+  total: number
+  error: string | null
+  /** Why indexing is waiting, e.g. "Paused on battery". */
+  paused: string | null
+}
+
+export interface Overview {
+  status: IndexStatus
+  images: number
+  read: number
+  understood: number
+  seen: number
+  failed: number
+}
+
+export interface ModelStatus {
+  ready: boolean
+  missingBytes: number
+  dir: string
+}
+
+export interface DownloadEvent {
+  file: string
+  done: number
+  total: number
+  error: string | null
+  finished: boolean
+}
+
+export interface Failure {
+  id: number
+  name: string
+  path: string
+  thumb: string | null
+  stage: 'reading' | 'understanding' | 'looking' | 'people'
+  reason: string
+}
+
+export type IndexSpeed = 'gentle' | 'balanced' | 'full'
+
+export interface Settings {
+  indexOnBattery: boolean
+  /** Find faces and group them into people. */
+  people: boolean
+  useGpu: boolean
+  indexSpeed: IndexSpeed
+}
+
+export interface ModelInfo {
+  /** Short name of the job ("Meaning"). */
+  title: string
+  /** What the model does, in the user's terms. */
+  role: string
+  name: string
+  repo: string
+  bytes: number
+  ready: boolean
+}
+
+/** A set of search models (Best, Compact) Opal can download and switch between. */
+export interface PackInfo {
+  id: string
+  name: string
+  summary: string
+  bytes: number
+  downloaded: boolean
+  /** Bytes on disk only this pack uses: what Remove frees. */
+  onDisk: number
+  active: boolean
+  recommended: boolean
+}
+
+export interface SystemInfo {
+  version: string
+  models: ModelInfo[]
+  packs: PackInfo[]
+  /** The folder of the user's own models, while those are in use. */
+  customModels: string | null
+  modelsDir: string
+  ocr: string
+  /** "Core ML" / "DirectML", or null where none is built in. */
+  accelerator: string | null
+  cores: number
+  memoryBytes: number
+}
+
+export interface WindowLook {
+  /** Windows 11 draws Mica behind the window; otherwise the page paints its own background. */
+  mica: boolean
+  /** The user's accent colour (Windows), for light and dark surfaces. */
+  accent: string | null
+  accentDark: string | null
+}
+
+/** The native window, for our own title bar controls on Windows. */
+export interface NativeWindow {
+  minimize(): Promise<void>
+  toggleMaximize(): Promise<void>
+  close(): Promise<void>
+  isMaximized(): Promise<boolean>
+  /** Calls back on every resize (maximize, restore, snap); returns an unsubscribe function. */
+  onResized(cb: () => void): () => void
+  /** Native material (Mica, sidebar) follows the app's theme; null follows the system. */
+  setTheme(theme: 'light' | 'dark' | null): Promise<void>
+}
+
+export interface Api {
+  page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
+  /** Items per month (`"2024-11"`), newest first; the library and folders only. */
+  months(view: View): Promise<[string, number][]>
+  search(query: string, limit: number): Promise<SearchResult>
+  imageDetail(id: number): Promise<Detail>
+  textLines(id: number): Promise<TextLine[]>
+  /** A path the web view can show for this image: the original, or a JPEG copy made on first use. */
+  /** With `whole`, an edited photo comes turned but not cropped (for changing the crop). */
+  displayImage(id: number, whole?: boolean): Promise<string>
+  /** Crops a photo (`[x, y, w, h]` of the turned picture) or shows it whole (`null`); returns its new card. */
+  setCrop(id: number, crop: [number, number, number, number] | null): Promise<Card>
+  /** Sets light and color (`[light, contrast, color, warmth]`, each −1 to 1); returns the new card. */
+  setAdjust(id: number, adjust: [number, number, number, number]): Promise<Card>
+  /** Opens the item in the system's default app. */
+  openDefault(id: number): Promise<void>
+  similar(id: number, limit: number): Promise<Card[]>
+  duplicates(): Promise<DupGroup[]>
+  failures(): Promise<Failure[]>
+  retryFailed(ids?: number[]): Promise<void>
+  diagnostics(): Promise<string>
+  settings(): Promise<Settings>
+  setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
+  systemInfo(): Promise<SystemInfo>
+  windowLook(): Promise<WindowLook>
+  window: NativeWindow
+  trashDuplicates(groups: number[][]): Promise<number>
+  setFavorite(ids: number[], on: boolean): Promise<void>
+  setRating(ids: number[], stars: number): Promise<void>
+  /** Turns photos a quarter at a time (positive is clockwise); returns their new cards. Videos stay as they are. */
+  rotate(ids: number[], quarters: number): Promise<Card[]>
+  setFlag(ids: number[], flag: Flag): Promise<void>
+  albums(): Promise<Album[]>
+  createAlbum(name: string): Promise<number>
+  renameAlbum(id: number, name: string): Promise<void>
+  deleteAlbum(id: number): Promise<void>
+  smartAlbums(): Promise<SmartAlbum[]>
+  addTags(ids: number[], tags: string[]): Promise<void>
+  removeTag(ids: number[], tag: string): Promise<void>
+  /** Every tag with how many photos carry it. */
+  allTags(): Promise<[string, number][]>
+  /** Geotagged photos by city, most photos first. */
+  places(): Promise<City[]>
+  /** How many videos, screenshots and RAW files the library holds (types it has none of are left out). */
+  mediaTypes(): Promise<[MediaType, number][]>
+  memories(): Promise<Memory[]>
+  people(): Promise<Person[]>
+  personPhotos(id: number): Promise<Card[]>
+  /** Names someone; a name someone else has merges the two. Returns the id of whoever has the name now. */
+  namePerson(id: number, name: string): Promise<number>
+  hidePerson(id: number, hidden: boolean): Promise<void>
+  /** "Not this person": takes them out of these photos for good. */
+  removeFromPerson(person: number, ids: number[]): Promise<void>
+  /** Cards for these images, in order (gone ones left out). */
+  cards(ids: number[]): Promise<Card[]>
+  createSmartAlbum(name: string, query: string): Promise<number>
+  renameSmartAlbum(id: number, name: string): Promise<void>
+  deleteSmartAlbum(id: number): Promise<void>
+  addToAlbum(album: number, ids: number[]): Promise<void>
+  removeFromAlbum(album: number, ids: number[]): Promise<void>
+  sources(): Promise<Source[]>
+  addSource(path: string): Promise<void>
+  removeSource(id: string): Promise<void>
+  overview(): Promise<Overview>
+  startIndex(): Promise<void>
+  cancelIndex(): Promise<void>
+  reveal(path: string): Promise<void>
+  modelStatus(): Promise<ModelStatus>
+  downloadModels(): Promise<void>
+  setModelPack(id: string): Promise<void>
+  /** Checks the models in `dir` (loads them: seconds) and switches to them; rejects with what failed. */
+  useCustomModels(dir: string): Promise<void>
+  /** Returns the bytes freed. */
+  removeModelPack(id: string): Promise<number>
+  cancelDownload(): Promise<void>
+  onModelDownload(cb: (e: DownloadEvent) => void): () => void
+  pickFolder(title?: string): Promise<string | null>
+  onIndexStatus(cb: (s: IndexStatus) => void): () => void
+  /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
+  importFolder(from: string, source: string): Promise<ImportReport>
+  /** Stops the running import after the file it is copying. */
+  cancelImport(): Promise<void>
+  onImportProgress(cb: (done: number, total: number) => void): () => void
+  onDrop(cb: (paths: string[] | null, over: boolean) => void): () => void
+  /** Native menu commands (macOS menu bar); ids are `MenuId` in lib/shortcuts.ts. */
+  onMenu(cb: (id: string) => void): () => void
+  src(path: string): string
+}
+
+const tauri: Api = {
+  page: (view, offset, limit, sort) => invoke('page', { view, sort, offset, limit }),
+  months: (view) => invoke('months', { view }),
+  search: (query, limit) => invoke('search', { query, limit }),
+  imageDetail: (id) => invoke('image_detail', { id }),
+  textLines: (id) => invoke('text_lines', { id }),
+  displayImage: (id, whole) => invoke('display_image', { id, whole: whole ?? false }),
+  setCrop: (id, crop) => invoke('set_crop', { id, crop }),
+  setAdjust: (id, adjust) => invoke('set_adjust', { id, adjust }),
+  openDefault: (id) => invoke('open_default', { id }),
+  similar: (id, limit) => invoke('similar', { id, limit }),
+  duplicates: () => invoke('duplicates'),
+  failures: () => invoke('failures'),
+  retryFailed: (ids) => invoke('retry_failed', { ids }),
+  diagnostics: () => invoke('diagnostics'),
+  settings: () => invoke('settings'),
+  setSetting: (key, value) => invoke('set_setting', { key, value: String(value) }),
+  systemInfo: () => invoke('system_info'),
+  windowLook: () => invoke('window_look'),
+  window: {
+    minimize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().minimize(),
+    toggleMaximize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().toggleMaximize(),
+    close: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
+    isMaximized: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().isMaximized(),
+    onResized(cb) {
+      const off = import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onResized(() => cb()))
+      return () => void off.then((f) => f())
+    },
+    setTheme: async (theme) => (await import('@tauri-apps/api/window')).getCurrentWindow().setTheme(theme),
+  },
+  trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
+  setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
+  setRating: (ids, stars) => invoke('set_rating', { ids, stars }),
+  rotate: (ids, quarters) => invoke('rotate', { ids, quarters }),
+  setFlag: (ids, flag) => invoke('set_flag', { ids, flag }),
+  albums: () => invoke('albums'),
+  createAlbum: (name) => invoke('create_album', { name }),
+  renameAlbum: (id, name) => invoke('rename_album', { id, name }),
+  deleteAlbum: (id) => invoke('delete_album', { id }),
+  smartAlbums: () => invoke('smart_albums'),
+  addTags: (ids, tags) => invoke('add_tags', { ids, tags }),
+  removeTag: (ids, tag) => invoke('remove_tag', { ids, tag }),
+  allTags: () => invoke('all_tags'),
+  places: () => invoke('places'),
+  mediaTypes: () => invoke('media_types'),
+  memories: () => invoke('memories'),
+  people: () => invoke('people'),
+  personPhotos: (id) => invoke('person_photos', { id }),
+  namePerson: (id, name) => invoke('name_person', { id, name }),
+  hidePerson: (id, hidden) => invoke('hide_person', { id, hidden }),
+  removeFromPerson: (person, ids) => invoke('remove_from_person', { person, ids }),
+  cards: (ids) => invoke('cards', { ids }),
+  createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
+  renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),
+  deleteSmartAlbum: (id) => invoke('delete_smart_album', { id }),
+  addToAlbum: (album, ids) => invoke('add_to_album', { album, ids }),
+  removeFromAlbum: (album, ids) => invoke('remove_from_album', { album, ids }),
+  sources: () => invoke('sources'),
+  addSource: (path) => invoke('add_source', { path }),
+  removeSource: (id) => invoke('remove_source', { id }),
+  overview: () => invoke('overview'),
+  startIndex: () => invoke('start_index'),
+  cancelIndex: () => invoke('cancel_index'),
+  reveal: (path) => invoke('reveal', { path }),
+  modelStatus: () => invoke('model_status'),
+  downloadModels: () => invoke('download_models'),
+  setModelPack: (id) => invoke('set_model_pack', { id }),
+  useCustomModels: (dir) => invoke('use_custom_models', { dir }),
+  removeModelPack: (id) => invoke('remove_model_pack', { id }),
+  cancelDownload: () => invoke('cancel_download'),
+  onModelDownload(cb) {
+    const off = listen<DownloadEvent>('model-download', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  async pickFolder(title = 'Choose a photo folder') {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const picked = await open({ directory: true, title })
+    return typeof picked === 'string' ? picked : null
+  },
+  importFolder: (from, source) => invoke('import_folder', { from, source }),
+  cancelImport: () => invoke('cancel_import'),
+  onImportProgress(cb) {
+    const off = listen<[number, number]>('import-progress', (e) => cb(...e.payload))
+    return () => void off.then((f) => f())
+  },
+  onIndexStatus(cb) {
+    const off = listen<IndexStatus>('index-status', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  onMenu(cb) {
+    const off = listen<string>('menu', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  onDrop(cb) {
+    const off = import('@tauri-apps/api/webview').then(({ getCurrentWebview }) =>
+      getCurrentWebview().onDragDropEvent((e) => {
+        const p = e.payload
+        if (p.type === 'over' || p.type === 'enter') cb(null, true)
+        else if (p.type === 'drop') cb(p.paths, false)
+        else cb(null, false)
+      }),
+    )
+    return () => void off.then((f) => f())
+  },
+  src: (path) => convertFileSrc(path),
+}
+
+const inTauri = '__TAURI_INTERNALS__' in window
+
+/** Outside Tauri (browser design review) a dev-only mock stands in. */
+export const api: Api = inTauri || !import.meta.env.DEV ? tauri : (await import('./dev/mock')).mock
+
+export { isMac }
+
+/** The file to show or copy for `c` at full size. */
+export const fullPath = (c: Card): Promise<string> => (c.webSafe === false && !c.video ? api.displayImage(c.id) : Promise.resolve(c.path))
+
+/** Whether the web view can load the original as an image (not RAW, not a video). */
+export const showsOriginal = (c: Card) => c.webSafe !== false && !c.video && !c.unreadable
+export const revealLabel = isMac ? 'Show in Finder' : 'Show in Explorer'
+export const mod = isMac ? '⌘' : 'Ctrl+'

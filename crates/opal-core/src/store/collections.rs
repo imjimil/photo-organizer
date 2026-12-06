@@ -1,0 +1,235 @@
+//! Favorites and albums, keyed by content so they survive renames, moves and copies.
+use rusqlite::{params, OptionalExtension};
+
+use super::{now, Album, Flag, SmartAlbum, Store};
+use crate::error::Result;
+use crate::types::ContentHash;
+
+impl Store {
+    pub fn set_favorite(&self, hashes: &[ContentHash], on: bool) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            if on {
+                tx.execute("INSERT OR IGNORE INTO favorites (content_hash, added_at) VALUES (?, ?)", params![h.0, now()])?;
+            } else {
+                tx.execute("DELETE FROM favorites WHERE content_hash = ?", [&h.0])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Stars for every copy of these contents; above 5 counts as 5.
+    pub fn set_rating(&self, hashes: &[ContentHash], stars: u8) -> Result<()> {
+        self.set_mark(hashes, "rating", i64::from(stars.min(5)))
+    }
+
+    pub fn set_flag(&self, hashes: &[ContentHash], flag: Flag) -> Result<()> {
+        self.set_mark(hashes, "flag", flag.to_i64())
+    }
+
+    /// Turns each photo by `quarters` (clockwise; negative is counter-clockwise) and queues what reads its
+    /// pixels (text, its meaning, its look) to run again on the turned picture. Returns the new turns.
+    pub fn turn(&self, hashes: &[ContentHash], quarters: i8) -> Result<Vec<u8>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut out = Vec::with_capacity(hashes.len());
+        for h in hashes {
+            let (turns, crop): (i64, Option<String>) = tx.query_row(
+                "INSERT INTO marks (content_hash, turns, updated_at) VALUES (?1, (4 + ?2 % 4) % 4, ?3)
+                 ON CONFLICT (content_hash) DO UPDATE SET turns = (turns + 4 + ?2 % 4) % 4, updated_at = ?3
+                 RETURNING turns, crop",
+                params![h.0, i64::from(quarters), now()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            // The crop turns with the picture: a quarter clockwise maps (x, y) to (1 - y - h, x).
+            if let Some(mut c) = super::Edit::from_columns(0, crop, None).crop {
+                for _ in 0..i64::from(quarters).rem_euclid(4) {
+                    let [x, y, w, h] = c;
+                    c = [1.0 - y - h, x, h, w];
+                }
+                tx.execute("UPDATE marks SET crop = ? WHERE content_hash = ?", params![super::Edit::crop_column(Some(c)), h.0])?;
+            }
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed', 'faces')", [&h.0])?;
+            out.push(turns as u8);
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Crops each photo to `crop` (`[x, y, w, h]`, fractions of the turned picture; `None` shows it whole) and
+    /// queues what reads its pixels to run again.
+    pub fn set_crop(&self, hashes: &[ContentHash], crop: Option<[f32; 4]>) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute(
+                "INSERT INTO marks (content_hash, crop, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (content_hash) DO UPDATE SET crop = ?2, updated_at = ?3",
+                params![h.0, super::Edit::crop_column(crop), now()],
+            )?;
+            tx.execute("DELETE FROM stage_status WHERE content_hash = ? AND stage IN ('ocr', 'text_embed', 'image_embed', 'faces')", [&h.0])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Sets light and color (`[light, contrast, color, warmth]`, each −1 to 1); all 0 is as taken. What the
+    /// models read is left as is: the words and things in a photo do not change with its light.
+    pub fn set_adjust(&self, hashes: &[ContentHash], adjust: [f32; 4]) -> Result<()> {
+        let text = (adjust != [0.0; 4]).then(|| adjust.map(|v| v.clamp(-1.0, 1.0).to_string()).join(" "));
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute(
+                "INSERT INTO marks (content_hash, adjust, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (content_hash) DO UPDATE SET adjust = ?2, updated_at = ?3",
+                params![h.0, text, now()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn set_mark(&self, hashes: &[ContentHash], column: &str, value: i64) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let sql = format!(
+            "INSERT INTO marks (content_hash, {column}, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (content_hash) DO UPDATE SET {column} = ?2, updated_at = ?3"
+        );
+        for h in hashes {
+            tx.execute(&sql, params![h.0, value, now()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn create_album(&self, name: &str) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute("INSERT INTO albums (name, created_at) VALUES (?, ?)", params![name.trim(), now()])?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Tags these contents; a tag already used keeps its first spelling ("Beach", not "beach").
+    pub fn add_tags(&self, hashes: &[ContentHash], tags: &[&str]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            let spelled: String = tx.query_row("SELECT tag FROM tags WHERE tag = ? LIMIT 1", [t], |r| r.get(0)).optional()?.unwrap_or_else(|| t.to_string());
+            for h in hashes {
+                tx.execute("INSERT OR IGNORE INTO tags (content_hash, tag, added_at) VALUES (?, ?, ?)", params![h.0, spelled, now()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_tag(&self, hashes: &[ContentHash], tag: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute("DELETE FROM tags WHERE content_hash = ? AND tag = ?", params![h.0, tag.trim()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn tags_for(&self, h: &ContentHash) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT tag FROM tags WHERE content_hash = ? ORDER BY tag")?;
+        let rows = stmt.query_map([&h.0], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every tag with how many contents carry it, by name.
+    pub fn all_tags(&self) -> Result<Vec<(String, usize)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT MIN(tag), COUNT(*) FROM tags GROUP BY tag ORDER BY tag")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn create_smart_album(&self, name: &str, query: &str) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute("INSERT INTO smart_albums (name, query, created_at) VALUES (?, ?, ?)", params![name.trim(), query.trim(), now()])?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// By name, case-insensitively, like the sidebar's albums.
+    pub fn smart_albums(&self) -> Result<Vec<SmartAlbum>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id, name, query FROM smart_albums ORDER BY name COLLATE NOCASE, id")?;
+        let rows = stmt.query_map([], |r| Ok(SmartAlbum { id: r.get(0)?, name: r.get(1)?, query: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn rename_smart_album(&self, id: i64, name: &str) -> Result<()> {
+        self.conn().execute("UPDATE smart_albums SET name = ? WHERE id = ?", params![name.trim(), id])?;
+        Ok(())
+    }
+
+    pub fn delete_smart_album(&self, id: i64) -> Result<()> {
+        self.conn().execute("DELETE FROM smart_albums WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    pub fn rename_album(&self, id: i64, name: &str) -> Result<()> {
+        self.conn().execute("UPDATE albums SET name = ? WHERE id = ?", params![name.trim(), id])?;
+        Ok(())
+    }
+
+    pub fn delete_album(&self, id: i64) -> Result<()> {
+        self.conn().execute("DELETE FROM albums WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// Albums by name, with the number of visible items and the most recently added item as cover.
+    pub fn albums(&self) -> Result<Vec<Album>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT a.id, a.name,
+                    (SELECT COUNT(*) FROM album_items x WHERE x.album_id = a.id
+                       AND EXISTS (SELECT 1 FROM images i JOIN sources s ON s.id = i.source_id
+                                   WHERE i.content_hash = x.content_hash AND i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1)),
+                    (SELECT content_hash FROM album_items x WHERE x.album_id = a.id ORDER BY added_at DESC LIMIT 1)
+             FROM albums a ORDER BY a.name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Album { id: r.get(0)?, name: r.get(1)?, count: r.get::<_, i64>(2)? as usize, cover: r.get::<_, Option<String>>(3)?.map(ContentHash) })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_to_album(&self, id: i64, hashes: &[ContentHash]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute("INSERT OR IGNORE INTO album_items (album_id, content_hash, added_at) VALUES (?, ?, ?)", params![id, h.0, now()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_from_album(&self, id: i64, hashes: &[ContentHash]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute("DELETE FROM album_items WHERE album_id = ? AND content_hash = ?", params![id, h.0])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn albums_for(&self, h: &ContentHash) -> Result<Vec<i64>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT album_id FROM album_items WHERE content_hash = ? ORDER BY album_id")?;
+        let rows = stmt.query_map([&h.0], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn is_favorite(&self, h: &ContentHash) -> Result<bool> {
+        Ok(self.conn().query_row("SELECT 1 FROM favorites WHERE content_hash = ?", [&h.0], |_| Ok(())).optional()?.is_some())
+    }
+}

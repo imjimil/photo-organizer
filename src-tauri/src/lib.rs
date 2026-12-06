@@ -1,269 +1,124 @@
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
-use std::thread;
-use std::time::Duration;
-use tauri::{Manager, RunEvent};
+mod commands;
+mod engine;
+mod logging;
+mod look;
+#[cfg(target_os = "macos")]
+mod menu;
 
-const API_PORT: u16 = 8000;
+use std::sync::Arc;
 
-struct ApiProcess(Mutex<Option<Child>>);
+use tauri::{Emitter, Manager};
 
-fn project_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("project root")
-        .to_path_buf()
-}
-
-fn opal_config_dir() -> Option<String> {
-    #[cfg(windows)]
-    {
-        std::env::var("APPDATA")
-            .ok()
-            .map(|appdata| format!("{}\\Opal", appdata))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var("HOME")
-            .ok()
-            .map(|home| format!("{}/Library/Application Support/Opal", home))
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        std::env::var("HOME")
-            .ok()
-            .map(|home| format!("{}/.config/opal", home))
-    }
-}
-
-fn opal_python_from_file() -> Option<String> {
-    let env_file = project_root().join("opal.env");
-    let content = std::fs::read_to_string(&env_file).ok()?;
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let (key, value) = line.split_once('=')?;
-        if key.trim() == "OPAL_PYTHON" {
-            let value = value.trim().trim_matches('"');
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
-}
-
-fn load_opal_env() {
-    if std::env::var("OPAL_PYTHON").is_ok() {
-        return;
-    }
-    if let Some(python) = opal_python_from_file() {
-        unsafe {
-            std::env::set_var("OPAL_PYTHON", python);
-        }
-    }
-}
-
-fn configure_api_command(cmd: &mut Command, root: &Path) {
-    cmd.current_dir(root)
-        .env("OPAL_DESKTOP", "1")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-
-    if let Some(config_dir) = opal_config_dir() {
-        cmd.env("OPAL_CONFIG_DIR", config_dir);
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        cmd.env("PYTORCH_ENABLE_MPS_FALLBACK", "1");
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-}
-
-fn windows_python_installs() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
-        return paths;
-    };
-
-    let python_root = PathBuf::from(local_app_data)
-        .join("Programs")
-        .join("Python");
-
-    if let Ok(entries) = std::fs::read_dir(&python_root) {
-        for entry in entries.flatten() {
-            let exe = entry.path().join("python.exe");
-            if exe.is_file() {
-                paths.push(exe);
-            }
-        }
-    }
-
-    paths.sort_by(|a, b| b.cmp(a));
-    paths
-}
-
-fn spawn_with_exe(root: &Path, exe: &Path) -> Result<Child, String> {
-    let mut cmd = Command::new(exe);
-    cmd.args(["backend/run.py", "api"]);
-    configure_api_command(&mut cmd, root);
-    cmd.spawn()
-        .map_err(|e| format!("{}: {e}", exe.display()))
-}
-
-fn spawn_with_py_launcher(root: &Path) -> Result<Child, String> {
-    let mut cmd = Command::new("py");
-    cmd.args(["-3", "backend/run.py", "api"]);
-    configure_api_command(&mut cmd, root);
-    cmd.spawn().map_err(|e| format!("py -3: {e}"))
-}
-
-fn spawn_api() -> Result<Child, String> {
-    load_opal_env();
-    let root = project_root();
-    let mut errors = Vec::new();
-
-    if let Ok(custom) = std::env::var("OPAL_PYTHON") {
-        match spawn_with_exe(&root, Path::new(&custom)) {
-            Ok(child) => return Ok(child),
-            Err(err) => errors.push(format!("OPAL_PYTHON ({custom}): {err}")),
-        }
-    }
-
-    #[cfg(windows)]
-    {
-        for exe in windows_python_installs() {
-            match spawn_with_exe(&root, &exe) {
-                Ok(child) => return Ok(child),
-                Err(err) => errors.push(err),
-            }
-        }
-
-        match spawn_with_py_launcher(&root) {
-            Ok(child) => return Ok(child),
-            Err(err) => errors.push(err),
-        }
-    }
-
-    for name in ["python3", "python"] {
-        match spawn_with_exe(&root, Path::new(name)) {
-            Ok(child) => return Ok(child),
-            Err(err) => errors.push(format!("{name}: {err}")),
-        }
-    }
-
-    Err(format!(
-        "Could not start Python API. Tried:\n{}\n\nInstall Python 3.11+ and dependencies (pip install -r backend/requirements.txt), or set OPAL_PYTHON to your python.exe path.",
-        errors.join("\n")
-    ))
-}
-
-fn wait_for_api(port: u16, max_wait_ms: u64) -> bool {
-    let step_ms = 100;
-    let attempts = max_wait_ms / step_ms;
-    for _ in 0..attempts {
-        if TcpStream::connect(format!("127.0.0.1:{port}")).is_ok() {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(step_ms));
-    }
-    false
-}
-
-fn stop_api(state: &ApiProcess) {
-    if let Ok(mut guard) = state.0.lock() {
-        if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-#[tauri::command]
-fn reveal_in_file_manager(path: String) -> Result<(), String> {
-    let path = Path::new(&path);
-    if !path.exists() {
-        return Err(format!("Path not found: {}", path.display()));
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        Command::new("explorer")
-            .args(["/select,", &path.to_string_lossy()])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .args(["-R", &path.to_string_lossy()])
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        return Err("Reveal in file manager is not supported on this platform".to_string());
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
-fn copy_file(from: String, to: String) -> Result<(), String> {
-    std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
-    Ok(())
-}
+/// Keeps the log writer flushing for the app's lifetime.
+struct LogGuard(#[allow(dead_code)] std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>>);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut api_child = match spawn_api() {
-        Ok(child) => child,
-        Err(err) => {
-            eprintln!("{err}");
-            std::process::exit(1);
-        }
-    };
-
-    if !wait_for_api(API_PORT, 45_000) {
-        let _ = api_child.kill();
-        eprintln!("Opal API did not start on port {API_PORT} within 45 seconds.");
-        std::process::exit(1);
-    }
-
-    let api_state = ApiProcess(Mutex::new(Some(api_child)));
-
     tauri::Builder::default()
+        // A second launch focuses the running window instead of opening another library.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(
-            tauri_plugin_frame::FramePluginBuilder::new()
-                .auto_titlebar(false)
-                .snap_overlay(true)
-                .titlebar_height(32)
+            // Not decorations: the config decides those (Windows draws its own title bar), and a state saved by an
+            // older build would bring the native title bar back above ours.
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::DECORATIONS)
                 .build(),
         )
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(api_state)
-        .invoke_handler(tauri::generate_handler![reveal_in_file_manager, copy_file])
-        .build(tauri::generate_context!())
-        .expect("failed to build Tauri application")
-        .run(move |app_handle, event| {
-            if let RunEvent::Exit = event {
-                if let Some(state) = app_handle.try_state::<ApiProcess>() {
-                    stop_api(&state);
-                }
+        // Windows draws its own title bar controls; this keeps Snap Layouts on our maximize button.
+        .plugin(tauri_plugin_snap_layout::init().button_id("win-max").build())
+        .on_menu_event(|app, event| {
+            let _ = app.emit("menu", event.id().0.clone());
+        })
+        .setup(|app| {
+            if let Some(guard) = app.path().app_log_dir().ok().and_then(|d| logging::init(&d)) {
+                app.manage(LogGuard(std::sync::Mutex::new(Some(guard))));
             }
-        });
+            let engine = engine::Engine::open(app.path().app_data_dir()?, app.path().app_cache_dir()?)?;
+            // The webview may only load thumbnails and the user's own source folders.
+            let scope = app.asset_protocol_scope();
+            scope.allow_directory(&engine.thumbs, true)?;
+            scope.allow_directory(&engine.display, true)?;
+            let _ = std::fs::create_dir_all(&engine.faces);
+            scope.allow_directory(&engine.faces, true)?;
+            for s in engine.store.list_sources()? {
+                scope.allow_directory(&s.path, true)?;
+            }
+            #[cfg(target_os = "macos")]
+            app.set_menu(menu::build(app.handle())?)?;
+            let engine = Arc::new(engine);
+            engine.start_idle_ticker();
+            engine.rewatch(app.handle().clone());
+            app.manage(engine);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::page,
+            commands::set_favorite,
+            commands::albums,
+            commands::create_album,
+            commands::rename_album,
+            commands::delete_album,
+            commands::add_to_album,
+            commands::remove_from_album,
+            commands::search,
+            commands::image_detail,
+            commands::display_image,
+            commands::similar,
+            commands::sources,
+            commands::add_source,
+            commands::remove_source,
+            commands::overview,
+            commands::start_index,
+            commands::cancel_index,
+            commands::reveal,
+            commands::open_default,
+            commands::months,
+            commands::text_lines,
+            commands::set_model_pack,
+            commands::remove_model_pack,
+            commands::use_custom_models,
+            commands::set_rating,
+            commands::set_flag,
+            commands::smart_albums,
+            commands::add_tags,
+            commands::remove_tag,
+            commands::all_tags,
+            commands::import_folder,
+            commands::cancel_import,
+            commands::rotate,
+            commands::set_crop,
+            commands::set_adjust,
+            commands::media_types,
+            commands::places,
+            commands::memories,
+            commands::cards,
+            commands::people,
+            commands::person_photos,
+            commands::name_person,
+            commands::hide_person,
+            commands::remove_from_person,
+            commands::create_smart_album,
+            commands::rename_smart_album,
+            commands::delete_smart_album,
+            commands::model_status,
+            commands::duplicates,
+            commands::trash_duplicates,
+            commands::failures,
+            commands::retry_failed,
+            commands::diagnostics,
+            commands::settings,
+            commands::set_setting,
+            commands::system_info,
+            look::window_look,
+            commands::download_models,
+            commands::cancel_download,
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to run Opal");
 }

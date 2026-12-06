@@ -1,0 +1,91 @@
+use super::{Kind, SearchPlan};
+use crate::library::{decode::RAW_EXTENSIONS, is_video, meta::Facts};
+use crate::store::ImageRow;
+
+fn is_kind(rel: &str, kind: Kind) -> bool {
+    let path = std::path::Path::new(rel);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+    match kind {
+        Kind::Video => is_video(path),
+        Kind::Photo => !is_video(path),
+        Kind::Raw => path.extension().and_then(|e| e.to_str()).is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())),
+        // macOS "Screenshot 2024-…", Windows "Screenshot 2024-…", Android "Screenshot_2024…", "Screen Shot" (older macOS).
+        Kind::Screenshot => name.contains("screenshot") || name.contains("screen shot"),
+    }
+}
+
+/// How many photos of each media type besides plain photos the library holds; types it has none of are left out.
+pub fn kind_counts(store: &crate::store::Store) -> crate::error::Result<Vec<(Kind, usize)>> {
+    let paths = store.visible_paths()?;
+    Ok([Kind::Video, Kind::Screenshot, Kind::Raw]
+        .into_iter()
+        .map(|k| (k, paths.iter().filter(|p| is_kind(p, k)).count()))
+        .filter(|(_, n)| *n > 0)
+        .collect())
+}
+
+fn in_folder(rel: &str, folder: &str) -> bool {
+    let (rel, folder) = (rel.to_lowercase(), folder.to_lowercase().trim_matches('/').to_string());
+    rel == folder || rel.starts_with(&format!("{folder}/"))
+}
+
+/// The calendar day (`YYYY-MM-DD`) of `secs` on this machine, the day the timeline shows it under.
+pub(crate) fn date_of(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()).unwrap_or_default()
+}
+
+pub(crate) fn has_text(ocr: &str) -> bool {
+    ocr.chars().filter(|c| !c.is_whitespace()).count() >= 3
+}
+
+/// Every non-ranking constraint of the plan, applied to one image row, its OCR text and (when the plan needs
+/// them) its facts, tags and the names of the people in it.
+pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>, tags: &[String], people: &[String]) -> bool {
+    let rel = &row.file.rel_path;
+    if !plan.tags.iter().all(|t| tags.iter().any(|have| have.to_lowercase() == t.to_lowercase())) {
+        return false;
+    }
+    if !plan.people.iter().all(|t| people.iter().any(|have| have.to_lowercase() == t.to_lowercase())) {
+        return false;
+    }
+    if plan.min_rating.is_some_and(|n| row.rating < n) || plan.flag.is_some_and(|f| row.flag != f) {
+        return false;
+    }
+    if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| is_kind(rel, k)) {
+        return false;
+    }
+    if let Some(want) = &plan.place {
+        let here = facts.and_then(|f| crate::geo::nearest(f.lat?, f.lon?));
+        if !here.is_some_and(|h| h.cc == want.cc && want.city.as_deref().is_none_or(|c| c == h.city)) {
+            return false;
+        }
+    }
+    if let Some(camera) = &plan.camera {
+        let want = camera.to_lowercase().replace(' ', "");
+        let have = facts.map(|f| format!("{} {}", f.make.as_deref().unwrap_or(""), f.model.as_deref().unwrap_or("")).to_lowercase().replace(' ', ""));
+        if !have.is_some_and(|h| h.contains(&want)) {
+            return false;
+        }
+    }
+    if !plan.include_folders.is_empty() && !plan.include_folders.iter().any(|f| in_folder(rel, f)) {
+        return false;
+    }
+    if plan.exclude_folders.iter().any(|f| in_folder(rel, f)) {
+        return false;
+    }
+    let hay = format!("{ocr} {rel}").to_lowercase();
+    if plan.exclude_words.iter().any(|w| hay.contains(&w.to_lowercase())) {
+        return false;
+    }
+    if plan.has_text.is_some_and(|want| want != has_text(ocr)) {
+        return false;
+    }
+    let date = date_of(row.taken_at.unwrap_or(row.file.mtime));
+    if plan.date_after.as_deref().is_some_and(|a| date.as_str() < a) {
+        return false;
+    }
+    if plan.date_before.as_deref().is_some_and(|b| date.as_str() >= b) {
+        return false;
+    }
+    true
+}

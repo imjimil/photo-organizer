@@ -1,0 +1,293 @@
+mod common;
+use common::{seed, store_with_source};
+use opal_core::store::{FtsQuery, Store};
+use opal_core::types::{Stage, VecKind};
+
+fn words(w: &[&str]) -> FtsQuery {
+    FtsQuery { words: w.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+}
+
+#[test]
+fn open_twice_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("opal.db");
+    let v1 = Store::open(&path).unwrap().schema_version().unwrap();
+    let v2 = Store::open(&path).unwrap().schema_version().unwrap();
+    assert!(v1 >= 1);
+    assert_eq!(v1, v2);
+}
+
+#[test]
+fn fts_finds_phrase_and_partial_word() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h1 = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h1, "vision", "The sun will rise again").unwrap();
+    let phrase = FtsQuery { phrases: vec!["sun will rise".into()], ..Default::default() };
+    assert_eq!(s.fts(&phrase, 10).unwrap()[0].0, h1);
+    assert!(s.fts(&words(&["risi"]), 10).unwrap().is_empty());
+    assert_eq!(s.fts(&words(&["rise"]), 10).unwrap()[0].0, h1);
+}
+
+#[test]
+fn fts_handles_unicode() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h1 = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h1, "vision", "Ne me quitte pas 💔 — 心").unwrap();
+    assert_eq!(s.fts(&words(&["quitte"]), 10).unwrap()[0].0, h1);
+    s.fts(&words(&["💔"]), 10).unwrap();
+    s.fts(&words(&["心"]), 10).unwrap();
+}
+
+#[test]
+fn knn_orders_by_cosine() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let hs: Vec<_> = ["a", "b", "c"].iter().map(|n| seed(&s, &src, n, n.as_bytes())).collect();
+    s.ensure_vec_table(VecKind::Image, "m", 3).unwrap();
+    for (h, v) in hs.iter().zip([[1.0, 0.0, 0.0], [0.9, 0.1, 0.0], [0.0, 1.0, 0.0]]) {
+        s.put_vector(VecKind::Image, "m", h, &v).unwrap();
+    }
+    let got: Vec<_> = s.knn(VecKind::Image, "m", &[1.0, 0.0, 0.0], 3).unwrap().into_iter().map(|x| x.0).collect();
+    assert_eq!(got, hs);
+}
+
+#[test]
+fn failed_stage_is_not_pending_and_is_listed() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    assert_eq!(s.pending(Stage::Ocr, "fake", 10).unwrap().len(), 1);
+    s.mark_failed(Stage::Ocr, &h, "decode error").unwrap();
+    assert!(s.pending(Stage::Ocr, "fake", 10).unwrap().is_empty());
+    let f = s.failures().unwrap();
+    assert_eq!((f[0].content_hash.clone(), f[0].stage, f[0].reason.as_str()), (h, Stage::Ocr, "decode error"));
+}
+
+#[test]
+fn pending_path_of_a_copy_in_two_folders_is_one_real_file() {
+    // Folder and file name must come from the same row: /a/z/x.png and /b/a.png hold the same content.
+    let (s, a) = store_with_source(std::path::Path::new("/a"));
+    let b = s.add_source("b", std::path::Path::new("/b")).unwrap();
+    seed(&s, &a, "z/x.png", b"same");
+    seed(&s, &b, "a.png", b"same");
+    let w = s.pending(Stage::Ocr, "fake", 10).unwrap();
+    assert_eq!(w.len(), 1);
+    assert!(
+        [std::path::Path::new("/a/z/x.png"), std::path::Path::new("/b/a.png")].contains(&w[0].abs_path.as_path()),
+        "{} is not a file in either folder",
+        w[0].abs_path.display()
+    );
+}
+
+#[test]
+fn offline_source_hidden_not_deleted() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.set_source_online(&src, false).unwrap();
+    assert!(!s.visible_hashes().unwrap().contains(&h));
+    assert_eq!(s.images_for_hash(&h).unwrap().len(), 0);
+    s.set_source_online(&src, true).unwrap();
+    assert!(s.visible_hashes().unwrap().contains(&h));
+}
+
+#[test]
+fn fts_phrase_matches_across_line_breaks() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h, "vision", "the grief stays\nand  we grow").unwrap();
+    for p in ["the grief stays and we grow", "stays  and\twe"] {
+        let q = FtsQuery { phrases: vec![p.into()], ..Default::default() };
+        assert_eq!(s.fts(&q, 10).unwrap().len(), 1, "{p}");
+    }
+    let short = FtsQuery { phrases: vec!["stays\nand".into()], words: vec!["we".into()], ..Default::default() };
+    assert_eq!(s.fts(&short, 10).unwrap().len(), 1, "LIKE fallback");
+    assert_eq!(s.ocr_text(&h).unwrap().unwrap(), "the grief stays\nand  we grow", "display text keeps line breaks");
+}
+
+#[test]
+fn library_page_shows_each_content_once_newest_first() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    seed(&s, &src, "copy/a.png", b"a");
+    seed(&s, &src, "b.png", b"b");
+    let page = s.page_sorted(&opal_core::store::View::All, opal_core::store::Sort::Newest, 0, 10).unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(s.page_sorted(&opal_core::store::View::All, opal_core::store::Sort::Newest, 1, 10).unwrap().len(), 1);
+    let first = s.image(page.iter().find(|r| r.file.content_hash == a).unwrap().id.clone()).unwrap().unwrap();
+    assert_eq!(first.file.content_hash, a);
+}
+
+#[test]
+fn stats_count_visible_content_and_stages() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    seed(&s, &src, "copy/a.png", b"a");
+    let b = seed(&s, &src, "b.png", b"b");
+    s.mark_done(Stage::Ocr, &a, "x").unwrap();
+    s.mark_failed(Stage::Ocr, &b, "bad").unwrap();
+    let st = s.stats().unwrap();
+    assert_eq!((st.images, st.ocr_done, st.text_done, st.image_done, st.failed), (2, 1, 0, 0, 1));
+}
+
+#[test]
+fn remove_source_deletes_its_images() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    seed(&s, &src, "a.png", b"a");
+    s.remove_source(&src).unwrap();
+    assert!(s.list_sources().unwrap().is_empty());
+    assert_eq!(s.stats().unwrap().images, 0);
+}
+
+#[test]
+fn settings_roundtrip() {
+    let store = Store::open_in_memory().unwrap();
+    assert_eq!(store.setting("index_on_battery").unwrap(), None);
+    store.set_setting("index_on_battery", "1").unwrap();
+    store.set_setting("index_on_battery", "0").unwrap();
+    assert_eq!(store.setting("index_on_battery").unwrap().as_deref(), Some("0"));
+}
+
+#[test]
+fn failures_include_visible_files() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    seed(&s, &src, "copy/a.png", b"a");
+    s.mark_failed(Stage::ImageEmbed, &h, "bad pixels").unwrap();
+    let f = s.failures().unwrap();
+    assert_eq!(f.len(), 1);
+    let mut files: Vec<_> = f[0].files.iter().map(|r| r.file.rel_path.clone()).collect();
+    files.sort();
+    assert_eq!(files, vec!["a.png", "copy/a.png"]);
+}
+
+#[test]
+fn retry_one_hash_only() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    let b = seed(&s, &src, "b.png", b"b");
+    s.mark_failed(Stage::Ocr, &a, "x").unwrap();
+    s.mark_failed(Stage::Ocr, &b, "y").unwrap();
+    s.retry_failed_hash(&a).unwrap();
+    let left: Vec<_> = s.failures().unwrap().into_iter().map(|f| f.content_hash).collect();
+    assert_eq!(left, vec![b]);
+    assert_eq!(s.pending(Stage::Ocr, "fake", 10).unwrap().len(), 1);
+}
+
+#[test]
+fn has_pending_reports_any_stage_with_work() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    let stages = [(Stage::Ocr, "ocr"), (Stage::ImageEmbed, "img")];
+    assert!(s.has_pending(&stages).unwrap());
+    s.mark_done(Stage::Ocr, &h, "ocr").unwrap();
+    assert!(s.has_pending(&stages).unwrap());
+    s.mark_done(Stage::ImageEmbed, &h, "img").unwrap();
+    assert!(!s.has_pending(&stages).unwrap());
+}
+
+#[test]
+fn add_source_rejects_nested_and_aliased_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (pics, quotes, other) = (root.join("Pictures"), root.join("Pictures/Quotes"), root.join("Other"));
+    for d in [&quotes, &other] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let s = Store::open_in_memory().unwrap();
+    let id = s.add_source("Pictures", &pics).unwrap();
+    assert_eq!(s.add_source("Pictures", &pics).unwrap(), id, "same folder again is the same source");
+    assert!(s.add_source("Quotes", &quotes).is_err(), "inside an existing source");
+    assert!(s.add_source("Root", &root).is_err(), "contains an existing source");
+    #[cfg(unix)]
+    {
+        let link = root.join("link-to-pictures");
+        std::os::unix::fs::symlink(&pics, &link).unwrap();
+        assert!(s.add_source("Link", &link).is_err(), "same folder through a symlink");
+    }
+    assert!(s.add_source("Other", &other).is_ok());
+}
+
+#[test]
+fn changed_ocr_text_invalidates_its_meaning_vector() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.ensure_vec_table(VecKind::TextQuote, "txt", 2).unwrap();
+    s.put_ocr(&h, "fast", "keep goign").unwrap();
+    s.mark_done(Stage::Ocr, &h, "fast").unwrap();
+    s.put_vector(VecKind::TextQuote, "txt", &h, &[1.0, 0.0]).unwrap();
+    s.mark_done(Stage::TextEmbed, &h, "txt").unwrap();
+    s.put_ocr(&h, "accurate", "keep goign").unwrap(); // same words: nothing to redo
+    assert!(s.pending(Stage::TextEmbed, "txt", 10).unwrap().is_empty());
+    s.put_ocr(&h, "accurate", "keep going").unwrap();
+    assert_eq!(s.pending(Stage::TextEmbed, "txt", 10).unwrap().len(), 1);
+    assert_eq!(s.vector(VecKind::TextQuote, "txt", &h).unwrap(), None);
+}
+
+#[test]
+fn has_pending_can_ignore_fallback_results() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.mark_done(Stage::Ocr, &h, "vision-fast").unwrap();
+    assert!(s.has_pending(&[(Stage::Ocr, "vision")]).unwrap());
+    assert!(!s.has_pending_except(Stage::Ocr, "vision", "vision-fast").unwrap());
+}
+
+#[test]
+fn text_lines_are_kept_until_the_words_change() {
+    use opal_core::ocr::TextLine;
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    assert_eq!(s.ocr_lines(&h).unwrap(), None, "never read");
+    s.put_ocr(&h, "vision", "keep going").unwrap();
+    assert_eq!(s.ocr_lines(&h).unwrap(), None, "read before lines were stored: unknown, not empty");
+    let line = TextLine { text: "keep going".into(), x: 0.1, y: 0.2, w: 0.5, h: 0.1 };
+    s.put_ocr_lines(&h, std::slice::from_ref(&line)).unwrap();
+    assert_eq!(s.ocr_lines(&h).unwrap(), Some(vec![line]));
+    s.put_ocr(&h, "vision", "keep going").unwrap(); // same words again: boxes still valid
+    assert!(s.ocr_lines(&h).unwrap().is_some());
+    s.put_ocr(&h, "vision", "stop").unwrap();
+    assert_eq!(s.ocr_lines(&h).unwrap(), None, "new words: old boxes dropped");
+}
+
+#[test]
+fn ratings_and_flags_follow_the_content() {
+    use opal_core::store::Flag;
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"same");
+    let copy = seed(&s, &src, "b/a-copy.png", b"same");
+    assert_eq!(h, copy);
+    s.set_rating(std::slice::from_ref(&h), 4).unwrap();
+    s.set_flag(std::slice::from_ref(&h), Flag::Pick).unwrap();
+    for r in s.images_for_hash(&h).unwrap() {
+        assert_eq!((r.rating, r.flag), (4, Flag::Pick), "{}", r.file.rel_path);
+    }
+    s.set_rating(std::slice::from_ref(&h), 9).unwrap(); // clamped
+    s.set_flag(std::slice::from_ref(&h), Flag::None).unwrap();
+    let r = &s.images_for_hash(&h).unwrap()[0];
+    assert_eq!((r.rating, r.flag), (5, Flag::None));
+}
+
+#[test]
+fn smart_albums_keep_their_query() {
+    let (s, _) = store_with_source(std::path::Path::new("/lib"));
+    let id = s.create_smart_album("Summer picks", "picks last summer").unwrap();
+    s.create_smart_album("Five stars", "5 stars").unwrap();
+    let all = s.smart_albums().unwrap();
+    assert_eq!(all.iter().map(|a| (a.name.as_str(), a.query.as_str())).collect::<Vec<_>>(), [("Five stars", "5 stars"), ("Summer picks", "picks last summer")]);
+    s.rename_smart_album(id, "Best of summer").unwrap();
+    s.delete_smart_album(all[0].id).unwrap();
+    let left = s.smart_albums().unwrap();
+    assert_eq!((left.len(), left[0].name.as_str()), (1, "Best of summer"));
+}
+
+#[test]
+fn tags_are_per_content_case_insensitive_and_counted() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    let b = seed(&s, &src, "b.png", b"b");
+    s.add_tags(&[a.clone(), b.clone()], &["Beach", " family "]).unwrap();
+    s.add_tags(std::slice::from_ref(&a), &["beach", ""]).unwrap(); // same tag, other case; blanks ignored
+    assert_eq!(s.tags_for(&a).unwrap(), ["Beach", "family"]);
+    assert_eq!(s.all_tags().unwrap(), [("Beach".to_string(), 2), ("family".to_string(), 2)]);
+    s.remove_tag(std::slice::from_ref(&b), "BEACH").unwrap();
+    assert_eq!(s.tags_for(&b).unwrap(), ["family"]);
+    assert_eq!(s.all_tags().unwrap()[0], ("Beach".to_string(), 1));
+}

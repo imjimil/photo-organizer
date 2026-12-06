@@ -8,7 +8,7 @@ venv/
 
 # Runtime data
 my_quote_library/
-data/
+/data/
 .cache/
 deleted_duplicates.json
 duplicates_report.json
@@ -33,3 +33,11 @@ opal.env
 # Tauri
 src-tauri/target/
 src-tauri/gen/
+.superpowers/
+target/
+eval/bakeoff/.venv/
+eval/bakeoff/.cache/
+target/
+
+# dev-only design mock data
+frontend/src/dev/mock-data.json

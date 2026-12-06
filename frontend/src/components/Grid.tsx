@@ -1,0 +1,518 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { api, showsOriginal, type Card } from '../api'
+import { durationLabel } from '../lib/facts'
+import { dateOf, type GroupBy } from '../lib/dates'
+import { HEADER, layoutSections, tilesIn, type Layout } from '../lib/layout'
+import { pop } from '../lib/pop'
+import { Icon } from './Icon'
+
+interface Props {
+  cards: Card[]
+  group: GroupBy
+  layout: Layout
+  rowHeight: number
+  /** Feature blocks: an occasional large tile (favorites first). */
+  features: boolean
+  animate: boolean
+  /** Holds the current layout while the sidebar slides; the grid re-flows once, animated, when it settles. */
+  frozen?: boolean
+  selection: Set<number>
+  hiddenId: number | null
+  showWhy: boolean
+  scroller: RefObject<HTMLDivElement | null>
+  onTile: (index: number, e: MouseEvent<HTMLElement>) => void
+  onOpen: (index: number, el: HTMLElement) => void
+  onToggle: (id: number) => void
+  onToggleDay: (ids: number[]) => void
+  onFavorite: (card: Card) => void
+  /** Drag selection: the full new selection. */
+  onSelect: (ids: Set<number>) => void
+  onContext: (index: number, e: MouseEvent) => void
+  /** Scrolls so this item (or its section header, when it starts one) is at the top; `seq` repeats a jump. */
+  scrollTo?: { index: number; seq: number }
+  /** First and last item indices on screen (null when none), for "dates in view". */
+  onInView?: (range: [number, number] | null) => void
+  onEnd?: () => void
+}
+
+const OVERSCAN = 1000
+const WHY = { words: 'Words', meaning: 'Meaning', look: 'Look' } as const
+/** Pointer travel before a press becomes a drag selection, so clicks stay clicks. */
+const DRAG_START = 6
+/** Distance from the scroller's top/bottom edge where a drag scrolls, and its top speed (px per frame). */
+const EDGE = 56
+const EDGE_SPEED = 22
+
+type Rect = { x: number; y: number; w: number; h: number }
+
+export function Grid(p: Props) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const [view, setView] = useState({ top: 0, height: 1000 })
+  const [band, setBand] = useState<Rect | null>(null)
+
+  const latestWidth = useRef(0)
+  const frozen = useRef(false)
+  useLayoutEffect(() => {
+    const el = ref.current!
+    const ro = new ResizeObserver(([e]) => {
+      latestWidth.current = Math.floor(e.contentRect.width)
+      if (!frozen.current) setWidth(latestWidth.current)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    frozen.current = !!p.frozen
+    if (!p.frozen && latestWidth.current) setWidth(latestWidth.current)
+  }, [p.frozen])
+
+  useEffect(() => {
+    const sc = p.scroller.current
+    if (!sc) return
+    const update = () => setView({ top: sc.scrollTop, height: sc.clientHeight })
+    update()
+    sc.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    return () => {
+      sc.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [p.scroller])
+
+  const layout = useMemo(
+    () => layoutSections(p.cards, width, p.rowHeight, p.group, { features: p.features, layout: p.layout }),
+    [p.cards, width, p.rowHeight, p.group, p.features, p.layout],
+  )
+
+  const { scrollTo, scroller } = p
+  useEffect(() => {
+    const sc = scroller.current
+    if (!scrollTo || !sc) return
+    let top: number | null = null
+    let header: number | null = null
+    for (const it of layout.items) {
+      if (it.kind === 'header') header = it.top
+      else if (it.index === scrollTo.index) {
+        top = header !== null && it.top - header <= HEADER + 1 ? header : it.top - 8
+        break
+      } else header = null
+    }
+    if (top !== null) sc.scrollTo({ top })
+  }, [scrollTo, layout.items, scroller])
+
+  const { onEnd, onInView } = p
+  useEffect(() => {
+    if (onEnd && layout.height > 0 && view.top + view.height > layout.height - 2000) onEnd()
+  }, [onEnd, view, layout.height])
+
+  const lastRange = useRef('')
+  useEffect(() => {
+    if (!onInView) return
+    // The grid starts below the floating toolbar (the scroller's top padding), and the toolbar covers that
+    // same band of the viewport: in grid coordinates the visible part is [scrollTop, scrollTop + height - pad].
+    const pad = ref.current?.offsetTop ?? 0
+    const top = view.top
+    const bottom = view.top + view.height - pad
+    let lo = Infinity
+    let hi = -1
+    for (const it of layout.items) {
+      if (it.kind !== 'tile' || it.top + it.height < top || it.top > bottom) continue
+      lo = Math.min(lo, it.index)
+      hi = Math.max(hi, it.index)
+    }
+    const range: [number, number] | null = hi < 0 ? null : [lo, hi]
+    const key = range ? range.join() : ''
+    if (key === lastRange.current) return
+    lastRange.current = key
+    onInView(range)
+  }, [onInView, view, layout.items])
+
+  // ---------- drag selection ----------
+  // Latest values for the native listeners below, which are attached once per scroller.
+  const live = useRef({ layout, cards: p.cards, selection: p.selection, onSelect: p.onSelect })
+  useEffect(() => {
+    live.current = { layout, cards: p.cards, selection: p.selection, onSelect: p.onSelect }
+  })
+
+  useEffect(() => {
+    const sc = p.scroller.current
+    const grid = ref.current
+    if (!sc || !grid) return
+    let drag: {
+      id: number
+      x0: number
+      y0: number
+      cx: number
+      cy: number
+      active: boolean
+      base: Set<number>
+      additive: boolean
+      raf: number
+    } | null = null
+    let swallowClick = false
+
+    const point = (cx: number, cy: number) => {
+      const r = grid.getBoundingClientRect()
+      return { x: cx - r.left, y: cy - r.top }
+    }
+
+    const apply = () => {
+      if (!drag?.active) return
+      const { x, y } = point(drag.cx, drag.cy)
+      const rect = { x: Math.min(x, drag.x0), y: Math.min(y, drag.y0), w: Math.abs(x - drag.x0), h: Math.abs(y - drag.y0) }
+      setBand(rect)
+      const { layout, cards, onSelect } = live.current
+      const next = drag.additive ? new Set(drag.base) : new Set<number>()
+      for (const i of tilesIn(layout.items, rect)) next.add(cards[i].id)
+      onSelect(next)
+    }
+
+    // Scrolls while the pointer rests near the top or bottom edge, extending the band.
+    const tick = () => {
+      if (!drag?.active) return
+      const r = sc.getBoundingClientRect()
+      const up = r.top + EDGE - drag.cy
+      const down = drag.cy - (r.bottom - EDGE)
+      const v = up > 0 ? -Math.min(1, up / EDGE) * EDGE_SPEED : down > 0 ? Math.min(1, down / EDGE) * EDGE_SPEED : 0
+      if (v) {
+        sc.scrollTop += v
+        apply()
+      }
+      drag.raf = requestAnimationFrame(tick)
+    }
+
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || e.pointerType === 'touch') return
+      const t = e.target as HTMLElement
+      if (t.closest('button, input, a')) return
+      // The scrollbar gutter: let the native scrollbar have it.
+      if (e.clientX >= sc.getBoundingClientRect().left + sc.clientWidth) return
+      const { x, y } = point(e.clientX, e.clientY)
+      const sel = live.current.selection
+      drag = { id: e.pointerId, x0: x, y0: y, cx: e.clientX, cy: e.clientY, active: false, base: sel, additive: e.shiftKey || e.metaKey || e.ctrlKey || sel.size > 0, raf: 0 }
+    }
+
+    const move = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return
+      drag.cx = e.clientX
+      drag.cy = e.clientY
+      if (!drag.active) {
+        const { x, y } = point(e.clientX, e.clientY)
+        if (Math.hypot(x - drag.x0, y - drag.y0) < DRAG_START) return
+        drag.active = true
+        sc.setPointerCapture(e.pointerId)
+        sc.classList.add('banding')
+        drag.raf = requestAnimationFrame(tick)
+      }
+      apply()
+    }
+
+    const end = (e: PointerEvent, cancelled = false) => {
+      if (!drag || e.pointerId !== drag.id) return
+      if (drag.active) {
+        cancelAnimationFrame(drag.raf)
+        if (cancelled) live.current.onSelect(drag.base)
+        swallowClick = true // the click that ends a drag must not open or toggle a tile
+        setTimeout(() => (swallowClick = false), 0)
+        sc.classList.remove('banding')
+        setBand(null)
+      }
+      drag = null
+    }
+    const up = (e: PointerEvent) => end(e)
+    const cancel = (e: PointerEvent) => end(e, true)
+
+    const click = (e: globalThis.MouseEvent) => {
+      if (swallowClick) {
+        e.stopPropagation()
+        e.preventDefault()
+        swallowClick = false
+        return
+      }
+      // A plain click on empty space clears the selection (Finder, Explorer, Photos).
+      const t = e.target as HTMLElement
+      if (!t.closest('.tile, .day, button') && !e.shiftKey && !e.metaKey && !e.ctrlKey && live.current.selection.size) live.current.onSelect(new Set())
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && drag?.active) {
+        e.stopPropagation()
+        cancel(new PointerEvent('pointercancel', { pointerId: drag.id }))
+      }
+    }
+
+    sc.addEventListener('pointerdown', down)
+    sc.addEventListener('pointermove', move)
+    sc.addEventListener('pointerup', up)
+    sc.addEventListener('pointercancel', cancel)
+    sc.addEventListener('click', click, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      if (drag) cancelAnimationFrame(drag.raf)
+      sc.removeEventListener('pointerdown', down)
+      sc.removeEventListener('pointermove', move)
+      sc.removeEventListener('pointerup', up)
+      sc.removeEventListener('pointercancel', cancel)
+      sc.removeEventListener('click', click, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [p.scroller])
+
+  const lo = view.top - OVERSCAN
+  const hi = view.top + view.height + OVERSCAN
+  const selecting = p.selection.size > 0
+  return (
+    <div ref={ref} className={['grid', selecting && 'selecting', !p.animate && 'no-anim'].filter(Boolean).join(' ')} style={{ height: layout.height }}>
+      {layout.items.map((it) => {
+        if (it.kind === 'header') {
+          if (it.top + HEADER < lo || it.top > hi) return null
+          const all = it.ids.every((id) => p.selection.has(id))
+          return (
+            <div key={`h${it.key}`} className="day" style={{ top: it.top, height: HEADER }}>
+              <span>{it.label}</span>
+              <button className={all ? 'check on' : 'check'} onClick={() => p.onToggleDay(it.ids)} aria-label={`Select ${it.label}`} aria-pressed={all}>
+                <Icon name="check" />
+              </button>
+            </div>
+          )
+        }
+        if (it.top + it.height < lo || it.top > hi) return null
+        const c = p.cards[it.index]
+        if (p.layout === 'list')
+          return (
+            <ListRow
+              key={c.id}
+              card={c}
+              box={it}
+              index={it.index}
+              selected={p.selection.has(c.id)}
+              onTile={p.onTile}
+              onOpen={p.onOpen}
+              onToggle={p.onToggle}
+              onFavorite={p.onFavorite}
+              onContext={p.onContext}
+            />
+          )
+        return (
+          <Tile
+            key={c.id}
+            card={c}
+            box={it}
+            index={it.index}
+            feature={it.feature}
+            selected={p.selection.has(c.id)}
+            hidden={c.id === p.hiddenId}
+            showWhy={p.showWhy}
+            onTile={p.onTile}
+            onOpen={p.onOpen}
+            onToggle={p.onToggle}
+            onFavorite={p.onFavorite}
+            onContext={p.onContext}
+          />
+        )
+      })}
+      {band && <div className="band" style={{ left: band.x, top: band.y, width: band.w, height: band.h }} />}
+    </div>
+  )
+}
+
+/** The thumbnail, or a labelled placeholder for a file Opal could not decode. */
+function Thumb({ card, small, loaded, onLoad }: { card: Card; small: boolean; loaded: boolean; onLoad: () => void }) {
+  if (card.unreadable)
+    return (
+      <div className="unreadable" title="Opal can't open this file. The reason is in Settings, under Need attention.">
+        <Icon name="warning" />
+        {!small && <span>{card.name.split('.').pop()?.toUpperCase()}</span>}
+      </div>
+    )
+  return (
+    <img
+      src={api.src(card.thumb)}
+      alt=""
+      draggable={false}
+      decoding="async"
+      className={loaded ? 'loaded' : undefined}
+      onLoad={onLoad}
+      onError={(e) => {
+        // Thumbnail not written yet (fresh index): fall back to the original file, when it is an image the
+        // web view can show (not RAW, not a video).
+        const img = e.currentTarget
+        if (!img.dataset.fallback && showsOriginal(card)) {
+          img.dataset.fallback = '1'
+          img.src = api.src(card.path)
+        }
+      }}
+    />
+  )
+}
+
+type RowProps = Pick<TileProps, 'card' | 'box' | 'index' | 'selected' | 'onTile' | 'onOpen' | 'onToggle' | 'onFavorite' | 'onContext'>
+
+/** Details list: thumbnail, name, date, kind and size, folder. */
+const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOpen, onToggle, onFavorite, onContext }: RowProps) {
+  const [loaded, setLoaded] = useState(false)
+  const ext = card.name.includes('.') ? card.name.split('.').pop()!.toUpperCase() : ''
+  const kind = card.video ? `Video · ${durationLabel(card.duration)}` : card.unreadable ? `${ext} · can't open` : `${ext} · ${card.fullWidth} × ${card.fullHeight}`
+  return (
+    <div
+      className={['tile', 'row', selected && 'selected'].filter(Boolean).join(' ')}
+      style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
+      tabIndex={0}
+      role="button"
+      aria-label={card.name}
+      aria-pressed={selected}
+      data-id={card.id}
+      data-index={index}
+      onClick={(e) => onTile(index, e)}
+      onDoubleClick={(e) => onOpen(index, e.currentTarget)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onContext(index, e)
+      }}
+    >
+      <button
+        className={selected ? 'check on' : 'check'}
+        tabIndex={-1}
+        aria-label={selected ? 'Deselect' : 'Select'}
+        onClick={(e) => {
+          e.stopPropagation()
+          onToggle(card.id)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Icon name="check" />
+      </button>
+      <div className="row-thumb">
+        <Thumb card={card} small loaded={loaded} onLoad={() => setLoaded(true)} />
+        {card.video && <Icon name="play" filled className="row-play" />}
+      </div>
+      <span className="row-name">
+        {card.name}
+        <Marks card={card} />
+      </span>
+      <span className="row-date">{dateOf(card).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>
+      <span className="row-kind">{kind}</span>
+      <span className="row-folder">{card.folder}</span>
+      <button
+        className={card.favorite ? 'fav on' : 'fav'}
+        tabIndex={-1}
+        aria-label={card.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+        title={card.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+        onClick={(e) => {
+          e.stopPropagation()
+          onFavorite(card)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Icon name="heart" filled={card.favorite} />
+      </button>
+    </div>
+  )
+})
+
+/** Stars and the pick/reject flag, when set. */
+function Marks({ card }: { card: Card }) {
+  const stars = card.rating ?? 0
+  if (!stars && (card.flag ?? 'none') === 'none') return null
+  const flag = card.flag === 'pick' ? 'Pick' : card.flag === 'reject' ? 'Rejected' : null
+  return (
+    <span className="marks" aria-label={[stars && `${stars} of 5 stars`, flag].filter(Boolean).join(', ')}>
+      {card.flag === 'pick' && <Icon name="flag" filled />}
+      {card.flag === 'reject' && <Icon name="reject" />}
+      {stars > 0 && <span className="stars">{'★'.repeat(stars)}</span>}
+    </span>
+  )
+}
+
+interface TileProps {
+  card: Card
+  box: { top: number; left: number; width: number; height: number }
+  index: number
+  feature: boolean
+  selected: boolean
+  hidden: boolean
+  showWhy: boolean
+  onTile: Props['onTile']
+  onOpen: Props['onOpen']
+  onToggle: Props['onToggle']
+  onFavorite: Props['onFavorite']
+  onContext: Props['onContext']
+}
+
+const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, showWhy, onTile, onOpen, onToggle, onFavorite, onContext }: TileProps) {
+  const [loaded, setLoaded] = useState(false)
+  // Large tiles ask for the original once the thumbnail is up: a 2× tile from a small thumbnail looks soft.
+  const [sharp, setSharp] = useState(false)
+  const small = box.width < 120 || box.height < 90
+  return (
+    <div
+      className={['tile', selected && 'selected', hidden && 'hidden', feature && 'feature', small && 'small', card.flag === 'reject' && 'rejected'].filter(Boolean).join(' ')}
+      style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
+      tabIndex={0}
+      role="button"
+      aria-label={card.name}
+      aria-pressed={selected}
+      data-id={card.id}
+      data-index={index}
+      onClick={(e) => onTile(index, e)}
+      onDoubleClick={(e) => onOpen(index, e.currentTarget)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onContext(index, e)
+      }}
+    >
+      <Thumb card={card} small={small} loaded={loaded} onLoad={() => setLoaded(true)} />
+      {feature && loaded && showsOriginal(card) && <img className={sharp ? 'sharp loaded' : 'sharp'} src={api.src(card.path)} alt="" draggable={false} decoding="async" onLoad={() => setSharp(true)} />}
+      <button
+        className={selected ? 'check on' : 'check'}
+        tabIndex={-1}
+        aria-label={selected ? 'Deselect' : 'Select'}
+        onClick={(e) => {
+          e.stopPropagation()
+          pop(e.currentTarget)
+          onToggle(card.id)
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        <Icon name="check" />
+      </button>
+      {!small && (
+        <button
+          className={card.favorite ? 'fav on' : 'fav'}
+          tabIndex={-1}
+          aria-label={card.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+          title={card.favorite ? 'Remove from Favorites' : 'Add to Favorites'}
+          onClick={(e) => {
+            e.stopPropagation()
+            if (!card.favorite) pop(e.currentTarget)
+            onFavorite(card)
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <Icon name="heart" filled={card.favorite} />
+        </button>
+      )}
+      {small && card.favorite && <Icon name="heart" filled className="fav-mark" />}
+      {!small && <Marks card={card} />}
+      {card.live && (
+        <span className="duration" aria-label="Live Photo">
+          <Icon name="live" />
+          {!small && 'LIVE'}
+        </span>
+      )}
+      {card.video && (
+        <span className="duration" aria-label={`Video, ${durationLabel(card.duration)}`}>
+          <Icon name="play" filled />
+          {!small && durationLabel(card.duration)}
+        </span>
+      )}
+      {showWhy && card.matched.length > 0 && (
+        <div className="why">
+          {card.matched.map((m) => (
+            <span key={m}>{WHY[m]}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+})

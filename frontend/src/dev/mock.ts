@@ -1,0 +1,418 @@
+import type { Flag } from '../lib/marks'
+// Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
+// mock-data.json is generated locally from a real index (gitignored).
+// Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
+import type { Album, Api, Card, DownloadEvent, IndexStatus, Settings, SmartAlbum } from '../api'
+import { isMac } from '../lib/platform'
+
+type Row = Omit<Card, 'matched'> & { text: string }
+// Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
+const data = import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
+const rows: Row[] = data['./mock-data.json'] ? await data['./mock-data.json']() : []
+// Spread the sample over a few years of capture dates, so the timeline has history to show.
+const NOW = Math.floor(Date.now() / 1000)
+rows.forEach((r, i) => (r.taken = NOW - i * 6 * 86_400 - (i % 5) * 3_600))
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
+const ratings = new Map<number, number>(rows.slice(0, 12).map((r, i) => [r.id, (i % 5) + 1]))
+const flags = new Map<number, Flag>([
+  [rows[1].id, 'pick'],
+  [rows[4].id, 'reject'],
+])
+const tags = new Map<number, string[]>([[rows[0].id, ['grief', 'poetry']], [rows[2].id, ['poetry']]])
+let smart: SmartAlbum[] = [{ id: 1, name: 'Five stars', query: '5 stars' }]
+let albums: (Album & { ids: number[] })[] = [
+  { id: 1, name: 'Grief', count: 0, cover: null, ids: rows.slice(10, 22).map((r) => r.id) },
+  { id: 2, name: 'Courage', count: 0, cover: null, ids: rows.slice(40, 48).map((r) => r.id) },
+  { id: 3, name: 'Love letters', count: 0, cover: null, ids: rows.slice(60, 75).map((r) => r.id) },
+]
+const turns = new Map<number, number>()
+const crops = new Map<number, [number, number, number, number] | null>()
+const adjusts = new Map<number, [number, number, number, number]>()
+const card = (r: Row, matched: Card['matched'] = []): Card => {
+  const { text, ...c } = r
+  void text
+  if ((turns.get(r.id) ?? 0) % 2) Object.assign(c, { width: c.height, height: c.width, fullWidth: c.fullHeight, fullHeight: c.fullWidth })
+  const crop = crops.get(r.id) ?? null
+  if (crop) Object.assign(c, { width: Math.round(c.fullWidth * crop[2]), height: Math.round(c.fullHeight * crop[3]), fullWidth: Math.round(c.fullWidth * crop[2]), fullHeight: Math.round(c.fullHeight * crop[3]) })
+  const adjust = adjusts.get(r.id)
+  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
+}
+
+let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }
+const listeners = new Set<(s: IndexStatus) => void>()
+setInterval(() => {
+  status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 3 }
+  listeners.forEach((l) => l(status))
+}, 1500)
+
+// `?setup=1` previews the first-run model download.
+const MODEL_BYTES = 6_369_027_516
+let modelsReady = !new URLSearchParams(location.search).has('setup')
+const downloadListeners = new Set<(e: DownloadEvent) => void>()
+let pack = 'best'
+let downloadTimer: number | undefined
+
+let dupes: { ids: number[]; trash: number[] }[] = [
+  { ids: [rows[2]?.id, rows[30]?.id], trash: [rows[30]?.id] },
+  { ids: [rows[5]?.id, rows[50]?.id, rows[90]?.id], trash: [rows[50]?.id, rows[90]?.id] },
+  { ids: [rows[12]?.id, rows[13]?.id], trash: [rows[13]?.id] },
+].filter((g) => g.ids.every((id) => id !== undefined))
+
+let failed = rows.slice(100, 103).map((r, i) => ({
+  id: r.id,
+  name: r.name,
+  path: r.path,
+  thumb: r.thumb,
+  stage: (['reading', 'looking', 'looking'] as const)[i],
+  reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
+}))
+const settings: Settings = { indexOnBattery: false, people: true, useGpu: false, indexSpeed: 'balanced' }
+/** Who is in which photo: person p is in every row whose index is a multiple of `every`. */
+const people = [
+  { id: 1, name: 'Maya' as string | null, hidden: false, every: 3 },
+  { id: 2, name: 'Sam Lee' as string | null, hidden: false, every: 5 },
+  { id: 3, name: null as string | null, hidden: false, every: 7 },
+  { id: 4, name: null as string | null, hidden: false, every: 11 },
+  { id: 5, name: null as string | null, hidden: true, every: 13 },
+]
+const notIn = new Set<string>()
+let importStop = false
+const importListeners = new Set<(done: number, total: number) => void>()
+const personIn = (p: (typeof people)[number], i: number) => i % p.every === 0 && !notIn.has(`${p.id} ${rows[i]?.id}`)
+const peopleIn = (id: number) => {
+  const i = rows.findIndex((r) => r.id === id)
+  return people.filter((p) => !p.hidden && personIn(p, i)).map((p) => ({ id: p.id, name: p.name }))
+}
+
+export const mock: Api = {
+  onMenu() {
+    return () => {}
+  },
+  async failures() {
+    await wait(80)
+    return failed
+  },
+  async retryFailed(ids) {
+    failed = ids ? failed.filter((f) => !ids.includes(f.id)) : []
+  },
+  async diagnostics() {
+    return 'Opal 0.1.0 (mock)'
+  },
+  async settings() {
+    return { ...settings }
+  },
+  async setSetting(key, value) {
+    settings[key] = value
+  },
+  async windowLook() {
+    return { mica: true, accent: '#005fb8', accentDark: '#60cdff' }
+  },
+  window: {
+    minimize: async () => {},
+    toggleMaximize: async () => {},
+    close: async () => {},
+    isMaximized: async () => false,
+    onResized: () => () => {},
+    setTheme: async () => {},
+  },
+  async systemInfo() {
+    await wait(60)
+    return {
+      version: '0.1.0',
+      models: [
+        { title: 'Meaning', role: 'Finds photos by what their words mean', name: 'EmbeddingGemma 300M', repo: 'onnx-community/embeddinggemma-300m-ONNX', bytes: 1_255_324_332, ready: true },
+        { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 4_579_703_184, ready: true },
+      ],
+      packs: [
+        { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 6_355_350_000, downloaded: true, onDisk: pack === 'best' ? 0 : 4_563_000_000, active: pack === 'best', recommended: true },
+        { id: 'compact', name: 'Compact', summary: 'Lighter and about three times faster to index. Finds a little less by feeling.', bytes: 2_792_132_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false },
+      ],
+      customModels: null,
+      modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',
+      ocr: isMac ? 'Apple Vision' : 'Windows OCR',
+      accelerator: isMac ? 'Core ML' : 'DirectML',
+      cores: 10,
+      memoryBytes: 16 * 2 ** 30,
+    }
+  },
+  async duplicates() {
+    await wait(120)
+    return dupes.map((g) => ({ cards: g.ids.map((id) => card(rows.find((r) => r.id === id)!)), trash: g.trash }))
+  },
+  async trashDuplicates(groups) {
+    const gone = new Set(groups.flat())
+    dupes = dupes.map((g) => ({ ids: g.ids.filter((id) => !gone.has(id)), trash: [] })).filter((g) => g.ids.length > 1)
+    return gone.size
+  },
+  async similar(id, limit) {
+    await wait(60)
+    const i = rows.findIndex((r) => r.id === id)
+    return rows.filter((_, j) => j !== i && (j * 7 + i) % 5 === 0).slice(0, limit).map((r) => card(r))
+  },
+  async modelStatus() {
+    return { ready: modelsReady, missingBytes: modelsReady ? 0 : MODEL_BYTES, dir: '~/Library/Application Support/com.opal.gallery/models' }
+  },
+  async downloadModels() {
+    let done = 0
+    downloadTimer = window.setInterval(() => {
+      done = Math.min(MODEL_BYTES, done + 180_000_000)
+      const finished = done >= MODEL_BYTES
+      downloadListeners.forEach((l) => l({ file: 'onnx/text_model.onnx_data', done, total: MODEL_BYTES, error: null, finished: false }))
+      if (finished) {
+        window.clearInterval(downloadTimer)
+        modelsReady = true
+        downloadListeners.forEach((l) => l({ file: '', done: 0, total: 0, error: null, finished: true }))
+      }
+    }, 300)
+  },
+  async setModelPack(id) {
+    pack = id
+  },
+  async useCustomModels() {
+    await wait(1500)
+    throw 'The image model did not match “red” first; it chose “blue”.'
+  },
+  async removeModelPack() {
+    return 0
+  },
+  async cancelDownload() {
+    window.clearInterval(downloadTimer)
+    downloadListeners.forEach((l) => l({ file: '', done: 0, total: 0, error: 'cancelled', finished: true }))
+  },
+  onModelDownload(cb) {
+    downloadListeners.add(cb)
+    return () => downloadListeners.delete(cb)
+  },
+
+  async months(view) {
+    if (view.kind !== 'all' && view.kind !== 'folder') return []
+    const counts = new Map<string, number>()
+    for (const r of rows) {
+      const d = new Date(r.taken! * 1000)
+      const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      counts.set(m, (counts.get(m) ?? 0) + 1)
+    }
+    return [...counts]
+  },
+  async page(view, offset, limit, sort) {
+    await wait(40)
+    let list = rows
+    if (sort?.kind === 'oldest') list = [...rows].reverse()
+    if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
+    if (view.kind === 'favorites') list = rows.filter((r) => favs.has(r.id))
+    if (view.kind === 'album') list = rows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
+    if (view.kind === 'recent') list = rows.slice(0, 60)
+    return list.slice(offset, offset + limit).map((r) => card(r))
+  },
+  async search(query, limit) {
+    await wait(220)
+    const named = /^person:"([^"]+)"$/.exec(query.trim())?.[1]
+    const who = named && people.find((p) => p.name?.toLowerCase() === named.toLowerCase())
+    if (who) return { cards: rows.filter((_, i) => personIn(who, i)).slice(0, limit).map((r) => card(r)), exact: [], understood: [], elapsedMs: 3 }
+    const exact = [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1])
+    const words = query
+      .replace(/"[^"]*"/g, ' ')
+      .replace(/\b\w+:\S*/g, ' ')
+      .toLowerCase()
+      .split(/\W+/)
+      .filter((w) => w.length > 2)
+    const scored = rows
+      .map((r) => {
+        const t = r.text.toLowerCase()
+        const hit = exact.length > 0 && exact.every((p) => t.includes(p.toLowerCase()))
+        const n = words.filter((w) => t.includes(w)).length
+        return { r, s: (hit ? 10 : 0) + n, hit, n }
+      })
+      .filter((x) => x.s > 0 && (!query.includes('has:text') || x.r.text.trim()))
+      .sort((a, b) => b.s - a.s)
+    return {
+      cards: scored.slice(0, limit).map(({ r, hit, n }, i) => card(r, [...(hit || n > 1 ? (['words'] as const) : []), 'meaning', ...(i % 3 ? [] : (['look'] as const))])),
+      exact,
+      // A taste of the engine's plain-language reading, for previewing the chips.
+      understood: [
+        ...(/last summer/i.test(query) ? [{ what: 'date' as const, label: 'Summer 2026', text: 'last summer' }] : []),
+        ...(/\bscreenshots\b/i.test(query) ? [{ what: 'kind' as const, label: 'Screenshots', text: 'screenshots' }] : []),
+      ],
+      elapsedMs: 84,
+    }
+  },
+  async openDefault() {},
+  async displayImage(id) {
+    return rows.find((x) => x.id === id)?.thumb ?? ''
+  },
+  async imageDetail(id) {
+    const r = rows.find((x) => x.id === id)!
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], people: peopleIn(id) }
+  },
+  async textLines(id) {
+    // Mock lines stacked down the middle, enough to preview selecting text.
+    const lines = (rows.find((x) => x.id === id)?.text ?? '').split(/(?<=[.!?,])\s+/).filter(Boolean).slice(0, 8)
+    return lines.map((text, i) => ({ text, x: 0.08, y: 0.18 + i * 0.09, w: 0.84, h: 0.06 }))
+  },
+  async setFavorite(ids, on) {
+    ids.forEach((id) => (on ? favs.add(id) : favs.delete(id)))
+  },
+  async setRating(ids, stars) {
+    ids.forEach((id) => ratings.set(id, stars))
+  },
+  async setAdjust(id, adjust) {
+    adjusts.set(id, adjust)
+    return card(rows.find((r) => r.id === id)!)
+  },
+  async setCrop(id, crop) {
+    crops.set(id, crop)
+    return card(rows.find((r) => r.id === id)!)
+  },
+  async rotate(ids, quarters) {
+    ids.forEach((id) => turns.set(id, (((turns.get(id) ?? 0) + quarters) % 4 + 4) % 4))
+    return ids.map((id) => card(rows.find((r) => r.id === id)!))
+  },
+  async setFlag(ids, flag) {
+    ids.forEach((id) => flags.set(id, flag))
+  },
+  async albums() {
+    return albums.map((a) => {
+      const first = rows.find((r) => r.id === a.ids[0])
+      return { id: a.id, name: a.name, count: a.ids.length, cover: first?.thumb ?? null }
+    })
+  },
+  async createAlbum(name) {
+    const id = Math.max(0, ...albums.map((a) => a.id)) + 1
+    albums.push({ id, name, count: 0, cover: null, ids: [] })
+    return id
+  },
+  async renameAlbum(id, name) {
+    albums = albums.map((a) => (a.id === id ? { ...a, name } : a))
+  },
+  async deleteAlbum(id) {
+    albums = albums.filter((a) => a.id !== id)
+  },
+  async addTags(ids, add) {
+    ids.forEach((id) => tags.set(id, [...new Set([...(tags.get(id) ?? []), ...add])].sort()))
+  },
+  async removeTag(ids, tag) {
+    ids.forEach((id) => tags.set(id, (tags.get(id) ?? []).filter((t) => t.toLowerCase() !== tag.toLowerCase())))
+  },
+  async allTags() {
+    const n = new Map<string, number>()
+    for (const list of tags.values()) list.forEach((t) => n.set(t, (n.get(t) ?? 0) + 1))
+    return [...n.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  },
+  async memories() {
+    await wait(80)
+    const day = (s: string) => Date.parse(`${s}T12:00:00`) / 1000
+    const at = (kind: 'this_week' | 'trip', title: string, start: string, end: string, from: number, n: number) => {
+      const ids = rows.slice(from, from + n).map((r) => r.id)
+      return { kind, title, start: day(start), end: day(end), ids, coverCard: rows[from] ? card(rows[from]) : null }
+    }
+    return [at('this_week', 'This week in 2025', '2025-12-03', '2025-12-07', 30, 14), at('this_week', 'This week in 2023', '2023-12-05', '2023-12-05', 50, 3), at('trip', 'Japan', '2025-04-01', '2025-04-09', 60, 40), at('trip', 'Lisbon', '2024-09-12', '2024-09-15', 110, 22), at('trip', 'France, Italy & Spain', '2023-06-20', '2023-07-08', 140, 61)]
+  },
+  async cards(ids) {
+    return ids.map((id) => rows.find((r) => r.id === id)).filter((r) => r !== undefined).map((r) => card(r))
+  },
+  async mediaTypes() {
+    return [['video', 3], ['screenshot', 41]]
+  },
+  async importFolder() {
+    importStop = false
+    for (let done = 0; done <= 40; done++) {
+      if (importStop) return { copied: done, already: 0, failed: [], stopped: true }
+      importListeners.forEach((f) => f(done, 40))
+      await wait(50)
+    }
+    return { copied: 37, already: 3, failed: [], stopped: false }
+  },
+  async cancelImport() {
+    importStop = true
+  },
+  onImportProgress(f) {
+    importListeners.add(f)
+    return () => importListeners.delete(f)
+  },
+  async people() {
+    await wait(60)
+    return people.map((p) => ({
+      id: p.id,
+      name: p.name,
+      hidden: p.hidden,
+      photos: rows.filter((_, i) => personIn(p, i)).length,
+      face: rows[p.every * 2] ? card(rows[p.every * 2]).thumb : '',
+    }))
+  },
+  async personPhotos(id) {
+    const p = people.find((x) => x.id === id)!
+    return rows.filter((_, i) => personIn(p, i)).map((r) => card(r))
+  },
+  async namePerson(id, name) {
+    const other = people.find((p) => p.id !== id && p.name?.toLowerCase() === name.toLowerCase())
+    if (other) {
+      const from = people.find((p) => p.id === id)!
+      people.splice(people.indexOf(from), 1)
+      return other.id
+    }
+    people.find((p) => p.id === id)!.name = name
+    return id
+  },
+  async hidePerson(id, hidden) {
+    people.find((p) => p.id === id)!.hidden = hidden
+  },
+  async removeFromPerson(person, ids) {
+    ids.forEach((i) => notIn.add(`${person} ${i}`))
+  },
+  async places() {
+    await wait(80)
+    const at = (city: string, country: string, cc: string, count: number, lat: number, lon: number, i: number) => ({ city, country, cc, count, lat, lon, cover: rows[i] ? card(rows[i]) : null })
+    return [
+      at('Paris', 'France', 'FR', 48, 48.86, 2.34, 3),
+      at('Lisbon', 'Portugal', 'PT', 31, 38.72, -9.14, 7),
+      at('New York City', 'United States', 'US', 22, 40.71, -74.0, 11),
+      at('Nice', 'France', 'FR', 12, 43.7, 7.27, 15),
+      at('Kyoto', 'Japan', 'JP', 9, 35.01, 135.77, 19),
+      at('San Francisco', 'United States', 'US', 4, 37.77, -122.42, 23),
+    ]
+  },
+  async smartAlbums() {
+    return [...smart].sort((a, b) => a.name.localeCompare(b.name))
+  },
+  async createSmartAlbum(name, query) {
+    const id = Math.max(0, ...smart.map((a) => a.id)) + 1
+    smart.push({ id, name, query })
+    return id
+  },
+  async renameSmartAlbum(id, name) {
+    smart = smart.map((a) => (a.id === id ? { ...a, name } : a))
+  },
+  async deleteSmartAlbum(id) {
+    smart = smart.filter((a) => a.id !== id)
+  },
+  async addToAlbum(album, ids) {
+    const a = albums.find((x) => x.id === album)!
+    a.ids = [...new Set([...ids, ...a.ids])]
+  },
+  async removeFromAlbum(album, ids) {
+    const a = albums.find((x) => x.id === album)!
+    a.ids = a.ids.filter((i) => !ids.includes(i))
+  },
+  async sources() {
+    return [
+      { id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1 },
+      { id: 's2', name: 'Instagram saves', path: '/Volumes/Archive/Instagram saves', online: false, lastScanAt: 1 },
+    ]
+  },
+  addSource: async () => {},
+  removeSource: async () => {},
+  async overview() {
+    return { status, images: rows.length, read: 244, understood: 241, seen: status.done, failed: failed.length }
+  },
+  startIndex: async () => {},
+  cancelIndex: async () => {},
+  reveal: async () => {},
+  pickFolder: async (title) => (title?.includes('models') ? '/Users/me/my-models' : title?.startsWith('Import') ? '/Volumes/EOS_DIGITAL' : null),
+  onIndexStatus(cb) {
+    listeners.add(cb)
+    return () => listeners.delete(cb)
+  },
+  onDrop: () => () => {},
+  src: (path) => `/@fs${path}`,
+}

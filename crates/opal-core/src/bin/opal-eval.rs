@@ -1,0 +1,79 @@
+//! Indexes a library with Tier 1 and scores search quality against `eval/`.
+//! Usage: opal-eval --library DIR --db FILE --models-dir DIR [--eval-dir eval] [--config FILE] [--baseline FILE] [--update-baseline]
+//! `--config` scores another model set (default `<eval-dir>/models.toml`).
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use opal_core::eval::{load_labels, load_queries, regressed, run_eval, EvalReport};
+use opal_core::jobs::{Gate, Tier1};
+use opal_core::library::{scan_source, CancelToken};
+use opal_core::models::{load_image_embedder, load_image_text_embedder, load_text_embedder, ModelConfig};
+use opal_core::ocr::native_ocr;
+use opal_core::search::SearchEngine;
+use opal_core::store::Store;
+
+fn arg(name: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
+}
+
+fn flag(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run() -> opal_core::error::Result<ExitCode> {
+    let need = |n: &str| arg(n).map(PathBuf::from).ok_or_else(|| opal_core::error::Error::InvalidInput(format!("missing {n}")));
+    let (library, db, models_dir) = (need("--library")?, need("--db")?, need("--models-dir")?);
+    let eval_dir = arg("--eval-dir").map_or_else(|| PathBuf::from("eval"), PathBuf::from);
+    let baseline = arg("--baseline").map_or_else(|| eval_dir.join("baseline.json"), PathBuf::from);
+
+    let cfg = ModelConfig::load(&arg("--config").map_or_else(|| eval_dir.join("models.toml"), PathBuf::from))?;
+    let (text, image, ocr) = (load_text_embedder(&cfg, &models_dir)?, load_image_embedder(&cfg, &models_dir)?, native_ocr()?);
+    let store = Store::open(&db)?;
+    store.add_source("eval", &library)?;
+    let src = store.list_sources()?.into_iter().find(|s| s.path == library).expect("source just added");
+    let cancel = CancelToken::new();
+    let scan = scan_source(&store, &src, &db.with_extension("thumbs"), &cancel)?;
+    eprintln!("scan: {scan:?}");
+    let stats = Tier1 { store: &store, ocr: ocr.as_ref(), text: text.as_ref(), image: image.as_ref(), faces: None, gate: &|| Gate::Go }.run(&cancel, &|p| {
+        if p.done == p.total {
+            eprintln!("{:?}: {}/{} ({} failed) {:.1} img/s", p.stage, p.done, p.total, p.failed, p.images_per_sec);
+        }
+    })?;
+    eprintln!("tier1: {stats:?}");
+    drop(image); // the app frees the image tower after indexing; search needs only the text towers
+    let image_text = load_image_text_embedder(&cfg, &models_dir)?;
+
+    let engine = SearchEngine { store: &store, text: text.as_ref(), image_text: image_text.as_ref(), weights: cfg.fusion };
+    let report = run_eval(&engine, &load_queries(&eval_dir)?, &load_labels(&eval_dir)?)?;
+    println!("{:<5} {:<8} {:>7} {:>8} {:>6} {:>7}", "id", "kind", "nDCG10", "Rec20", "MRR", "ms");
+    for q in &report.per_query {
+        println!("{:<5} {:<8} {:>7.3} {:>8.3} {:>6.3} {:>7.1}", q.id, q.kind, q.ndcg10, q.recall20, q.mrr, q.ms);
+    }
+    println!("mean nDCG@10 {:.3}  Recall@20 {:.3}  MRR {:.3}  p95 {:.0} ms", report.mean_ndcg10, report.mean_recall20, report.mean_mrr, report.p95_ms);
+
+    if flag("--update-baseline") {
+        std::fs::write(&baseline, serde_json::to_string_pretty(&report).expect("report serializes"))?;
+        println!("baseline written to {}", baseline.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let Ok(text) = std::fs::read_to_string(&baseline) {
+        let base: EvalReport = serde_json::from_str(&text).map_err(|e| opal_core::error::Error::InvalidInput(e.to_string()))?;
+        if regressed(report.mean_ndcg10, base.mean_ndcg10) {
+            println!("REGRESSION: nDCG@10 {:.3} < baseline {:.3}", report.mean_ndcg10, base.mean_ndcg10);
+            return Ok(ExitCode::from(1));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}

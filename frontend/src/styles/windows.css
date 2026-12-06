@@ -1,0 +1,818 @@
+/* Windows 11 (Fluent 2). Everything here is scoped to body.win; macOS keeps app.css as is.
+   Mica is drawn behind the window by the OS; the page leaves the title bar and navigation pane clear so it
+   shows through, and puts the content on a lighter layer with a rounded top-left corner, as Windows apps do. */
+
+/* ---------------- tokens ---------------- */
+
+.win {
+  --accent: var(--sys-accent, #005fb8);
+  --label: rgb(0 0 0 / 0.9);
+  --label-2: rgb(0 0 0 / 0.61);
+  --label-3: rgb(0 0 0 / 0.45);
+  --sep: rgb(0 0 0 / 0.08);
+  --fill: rgb(0 0 0 / 0.037);
+  --fill-2: rgb(0 0 0 / 0.058);
+  --field: rgb(255 255 255 / 0.7);
+
+  --win-titlebar: 48px;
+  --win-layer: rgb(255 255 255 / 0.5);
+  --win-layer-solid: #f9f9f9;
+  --win-backdrop: #f3f3f3;
+  --win-stroke: rgb(0 0 0 / 0.058);
+  --win-stroke-strong: rgb(0 0 0 / 0.16);
+  --win-control: rgb(255 255 255 / 0.7);
+  --win-control-hover: rgb(249 249 249 / 0.5);
+  --win-control-pressed: rgb(249 249 249 / 0.3);
+  --win-subtle-hover: rgb(0 0 0 / 0.037);
+  --win-subtle-pressed: rgb(0 0 0 / 0.024);
+  --win-field-line: rgb(0 0 0 / 0.45);
+  --win-switch-off: rgb(0 0 0 / 0.61);
+  --win-on-accent: #ffffff;
+  --win-flyout: rgb(252 252 252 / 0.85);
+  --win-flyout-shadow: 0 8px 16px rgb(0 0 0 / 0.14), 0 0 0 1px rgb(0 0 0 / 0.06);
+  --win-scroll: rgb(0 0 0 / 0.45);
+
+  /* Fluent motion: quick, decelerating, no overshoot. */
+  --spring-smooth: cubic-bezier(0.1, 0.9, 0.2, 1);
+  --t-smooth: 333ms;
+  --spring-snappy: cubic-bezier(0, 0, 0, 1);
+  --t-snappy: 250ms;
+  --spring-bouncy: cubic-bezier(0, 0, 0, 1);
+  --t-bouncy: 250ms;
+  --ease-zoom: cubic-bezier(0.1, 0.9, 0.2, 1);
+  --t-zoom: 333ms;
+
+  --viewer: #f3f3f3;
+  --viewer-panel: #fbfbfb;
+
+  font: 14px/20px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .win {
+    --accent: var(--sys-accent-dark, #60cdff);
+    --label: #ffffff;
+    --label-2: rgb(255 255 255 / 0.79);
+    --label-3: rgb(255 255 255 / 0.54);
+    --sep: rgb(255 255 255 / 0.08);
+    --fill: rgb(255 255 255 / 0.06);
+    --fill-2: rgb(255 255 255 / 0.084);
+    --field: rgb(255 255 255 / 0.06);
+    --win-layer: rgb(58 58 58 / 0.3);
+    --win-layer-solid: #272727;
+    --win-backdrop: #202020;
+    --win-stroke: rgb(255 255 255 / 0.07);
+    --win-stroke-strong: rgb(255 255 255 / 0.14);
+    --win-control: rgb(255 255 255 / 0.06);
+    --win-control-hover: rgb(255 255 255 / 0.084);
+    --win-control-pressed: rgb(255 255 255 / 0.033);
+    --win-subtle-hover: rgb(255 255 255 / 0.06);
+    --win-subtle-pressed: rgb(255 255 255 / 0.042);
+    --win-field-line: rgb(255 255 255 / 0.54);
+    --win-switch-off: rgb(255 255 255 / 0.79);
+    --win-on-accent: #000000;
+    --win-flyout: rgb(44 44 44 / 0.9);
+    --win-flyout-shadow: 0 8px 16px rgb(0 0 0 / 0.26), 0 0 0 1px rgb(255 255 255 / 0.07);
+    --win-scroll: rgb(255 255 255 / 0.5);
+    --viewer: #1c1c1c;
+    --viewer-panel: #2b2b2b;
+  }
+}
+
+:root[data-theme='dark'] .win {
+  --accent: var(--sys-accent-dark, #60cdff);
+  --label: #ffffff;
+  --label-2: rgb(255 255 255 / 0.79);
+  --label-3: rgb(255 255 255 / 0.54);
+  --sep: rgb(255 255 255 / 0.08);
+  --fill: rgb(255 255 255 / 0.06);
+  --fill-2: rgb(255 255 255 / 0.084);
+  --field: rgb(255 255 255 / 0.06);
+  --win-layer: rgb(58 58 58 / 0.3);
+  --win-layer-solid: #272727;
+  --win-backdrop: #202020;
+  --win-stroke: rgb(255 255 255 / 0.07);
+  --win-stroke-strong: rgb(255 255 255 / 0.14);
+  --win-control: rgb(255 255 255 / 0.06);
+  --win-control-hover: rgb(255 255 255 / 0.084);
+  --win-control-pressed: rgb(255 255 255 / 0.033);
+  --win-subtle-hover: rgb(255 255 255 / 0.06);
+  --win-subtle-pressed: rgb(255 255 255 / 0.042);
+  --win-field-line: rgb(255 255 255 / 0.54);
+  --win-switch-off: rgb(255 255 255 / 0.79);
+  --win-on-accent: #000000;
+  --win-flyout: rgb(44 44 44 / 0.9);
+  --win-flyout-shadow: 0 8px 16px rgb(0 0 0 / 0.26), 0 0 0 1px rgb(255 255 255 / 0.07);
+  --win-scroll: rgb(255 255 255 / 0.5);
+  --viewer: #1c1c1c;
+  --viewer-panel: #2b2b2b;
+}
+
+/* Without Mica (Windows 10, or effects off) the window paints the backdrop itself, and the content layer
+   becomes solid so nothing behind the window ever shows through. */
+.win.no-mica,
+.win.browser {
+  background: var(--win-backdrop);
+}
+
+.win.no-mica .content,
+.win.browser .content {
+  background: var(--win-layer-solid);
+}
+
+/* Fluent's focus rectangle; text boxes show focus with their accent underline instead. */
+.win :focus-visible:not(input) {
+  outline: 2px solid var(--label);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+/* Thin scrollbars that don't shout, like Windows 11's overlay bars. */
+.win ::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+.win ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.win ::-webkit-scrollbar-thumb {
+  border: 4px solid transparent;
+  border-radius: 6px;
+  background: var(--win-scroll) content-box;
+}
+
+.win ::-webkit-scrollbar-thumb:hover {
+  border-width: 3px;
+}
+
+/* ---------------- layout ---------------- */
+
+.win .app {
+  grid-template-rows: var(--win-titlebar) minmax(0, 1fr);
+}
+
+/* Collapsed, the navigation pane becomes a rail of icons (NavigationView's compact mode). */
+.win .app.side-closed {
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+
+.win .titlebar {
+  position: relative;
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  height: var(--win-titlebar);
+  padding: 0 146px 0 52px;
+}
+
+.win .titlebar-app {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--label);
+  transition: color 83ms linear;
+}
+
+.win.inactive .titlebar-app,
+.win.inactive .win-controls button:not(:hover):not(.is-hovered) {
+  color: var(--label-3);
+}
+
+.win .titlebar-search {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  width: min(520px, 100% - 420px);
+}
+
+.win .titlebar-search .search,
+.win .titlebar-search .search.focused,
+.win .titlebar-search .search.filled {
+  width: 100%;
+}
+
+/* Caption buttons */
+.win-controls {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 70;
+  display: flex;
+  height: var(--win-titlebar);
+}
+
+.win-controls button {
+  width: 46px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--label);
+  transition:
+    background 83ms linear,
+    color 83ms linear;
+}
+
+.win-controls svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.win-controls button:hover,
+.win-controls button.is-hovered {
+  background: var(--win-subtle-hover);
+}
+
+.win-controls button:active {
+  background: var(--win-subtle-pressed);
+  color: var(--label-2);
+}
+
+.win-controls .close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+.win-controls .close:active {
+  background: rgb(196 43 28 / 0.9);
+  color: rgb(255 255 255 / 0.7);
+}
+
+.win .viewing .win-controls button:not(.close:hover) {
+  color: var(--viewer-label);
+}
+
+/* Navigation pane toggle (the "hamburger"), at the top-left of the title bar. */
+.win .side-toggle,
+.win .side-closed .side-toggle {
+  top: 6px;
+  left: 4px;
+  width: 40px;
+  height: 36px;
+  border-radius: 4px;
+  color: var(--label);
+}
+
+.win .side-toggle:hover {
+  background: var(--win-subtle-hover);
+}
+
+.win .side-toggle:active {
+  transform: none;
+  background: var(--win-subtle-pressed);
+  color: var(--label-2);
+}
+
+.win .side-toggle .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.win .side-handle {
+  top: var(--win-titlebar);
+}
+
+.win .side-closed .side-handle {
+  left: 44px;
+}
+
+/* ---------------- navigation pane ---------------- */
+
+.win .sidebar {
+  padding: 4px 4px 4px;
+}
+
+.win .sidebar > * {
+  min-width: calc(var(--sidebar-w, 236px) - 8px);
+}
+
+.win .side-closed .sidebar > * {
+  opacity: 1;
+}
+
+.win .side-scroll {
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.win .side-section {
+  margin-bottom: 12px;
+}
+
+.win .side-title {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.win .side-title button {
+  border-radius: 4px;
+}
+
+.win .side-row {
+  position: relative;
+  height: 36px;
+  gap: 14px;
+  padding: 0 12px;
+  margin: 2px 0;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.win .side-row .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.4;
+  color: var(--label);
+}
+
+.win .side-row:hover {
+  background: var(--win-subtle-hover);
+}
+
+.win .side-row:active {
+  background: var(--win-subtle-pressed);
+  color: var(--label-2);
+}
+
+.win .side-row[aria-current='true'] {
+  background: var(--win-subtle-hover);
+  font-weight: 400;
+}
+
+/* The selection pill, NavigationView's signature. */
+.win .side-row[aria-current='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: nav-pill var(--t-snappy) var(--spring-snappy);
+}
+
+@keyframes nav-pill {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.win .side-row .count {
+  font-size: 12px;
+}
+
+.win .side-empty {
+  padding-left: 42px;
+}
+
+.win .sidebar.compact .side-title,
+.win .sidebar.compact .side-row .label,
+.win .sidebar.compact .side-row .count,
+.win .sidebar.compact .side-empty,
+.win .sidebar.compact .side-row input {
+  display: none;
+}
+
+.win .sidebar.compact .side-row {
+  width: 40px;
+}
+
+.win .sidebar.compact .side-section {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--win-stroke);
+}
+
+.win .side-foot {
+  order: 3;
+  padding-top: 4px;
+}
+
+.win .status {
+  order: 2;
+  margin: 6px 0 2px;
+  border-radius: 4px;
+  background: var(--win-control);
+  box-shadow: inset 0 0 0 1px var(--win-stroke);
+}
+
+/* ---------------- content layer ---------------- */
+
+.win .content {
+  overflow: hidden;
+  border-left: 0;
+  border-top-left-radius: 8px;
+  background: var(--win-layer);
+  box-shadow:
+    inset 1px 0 0 var(--win-stroke),
+    inset 0 1px 0 var(--win-stroke);
+}
+
+.win .side-closed .content {
+  border-left-color: transparent;
+}
+
+.win .topbar::before {
+  inset: 0;
+  background: var(--win-layer-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+  box-shadow: 0 1px 0 var(--win-stroke);
+}
+
+.win .toolbar,
+.win .side-closed .toolbar {
+  height: 68px;
+  padding: 0 20px 0 28px;
+}
+
+.win .tb-title h1 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.win .tb-title p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.win .tb-controls {
+  gap: 4px;
+}
+
+.win .filters,
+.win .side-closed .filters {
+  padding: 0 28px 12px;
+}
+
+.win .scroller {
+  padding-left: 28px;
+  padding-right: 20px;
+}
+
+.win .day {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* ---------------- controls: subtle command buttons instead of glass ---------------- */
+
+.win .glass {
+  border-radius: 4px;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+.win .glass .icon {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.4;
+}
+
+.win .glass.group {
+  height: 36px;
+  padding: 0;
+  gap: 2px;
+}
+
+.win .glass.group > button,
+.win .glass.circle {
+  height: 36px;
+  min-width: 40px;
+  border-radius: 4px;
+}
+
+.win .glass.circle {
+  width: 40px;
+}
+
+.win .glass.group > button:hover,
+.win .glass.circle:hover {
+  background: var(--win-subtle-hover);
+}
+
+.win .glass.group > button:active,
+.win .glass.circle:active {
+  transform: none;
+  background: var(--win-subtle-pressed);
+  color: var(--label-2);
+}
+
+.win .glass.group.labeled > button {
+  padding: 0 11px;
+  gap: 8px;
+  font-weight: 400;
+}
+
+.win .btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 4px;
+  font-weight: 400;
+  background: var(--win-control);
+  box-shadow:
+    inset 0 0 0 1px var(--win-stroke),
+    inset 0 -1px 0 var(--win-stroke-strong);
+}
+
+.win .btn:hover {
+  filter: none;
+  background: var(--win-control-hover);
+}
+
+.win .btn:active {
+  transform: none;
+  background: var(--win-control-pressed);
+  color: var(--label-2);
+}
+
+.win .btn.primary {
+  background: var(--accent);
+  color: var(--win-on-accent);
+  box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.2);
+}
+
+.win .btn.primary:hover {
+  background: color-mix(in srgb, var(--accent) 90%, var(--win-backdrop));
+}
+
+/* Text box: a bottom line that turns into a 2px accent underline when focused. */
+.win .search-box {
+  height: 32px;
+  padding: 0 10px 0 12px;
+  border-radius: 4px;
+  background: var(--win-control);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow:
+    inset 0 0 0 1px var(--win-stroke),
+    inset 0 -1px 0 var(--win-field-line);
+}
+
+.win .search-box:hover {
+  background: var(--win-control-hover);
+}
+
+.win .search.focused .search-box {
+  background: var(--win-layer-solid);
+  box-shadow:
+    inset 0 0 0 1px var(--win-stroke),
+    inset 0 -2px 0 var(--accent);
+}
+
+.win .search-box input {
+  font-size: 14px;
+}
+
+.win .search-box > .icon {
+  order: 3;
+  color: var(--label-2);
+}
+
+.win .chip {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: var(--win-control);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px var(--win-stroke);
+}
+
+.win .chip:hover {
+  background: var(--win-control-hover);
+}
+
+.win .chip:active {
+  transform: none;
+}
+
+.win .chip[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--win-on-accent);
+  box-shadow: none;
+}
+
+/* Toggle switch */
+.win .switch {
+  width: 40px;
+  height: 20px;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--win-switch-off);
+}
+
+.win .switch::after {
+  top: 4px;
+  left: 4px;
+  width: 12px;
+  height: 12px;
+  background: var(--win-switch-off);
+  box-shadow: none;
+  transition:
+    transform var(--t-snappy) var(--spring-snappy),
+    width 83ms linear,
+    height 83ms linear,
+    top 83ms linear;
+}
+
+.win .switch:hover::after {
+  top: 3px;
+  width: 14px;
+  height: 14px;
+}
+
+.win .switch:checked {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.win .switch:checked::after {
+  background: var(--win-on-accent);
+  transform: translateX(20px);
+}
+
+.win .switch:checked:hover::after {
+  transform: translateX(18px);
+}
+
+/* Checkboxes on tiles: Fluent squares in the top-right corner (Photos). */
+.win .check {
+  border-radius: 4px;
+  border-width: 1px;
+}
+
+.win .tile .check {
+  left: auto;
+  right: 8px;
+}
+
+.win .tile.small .check {
+  left: auto;
+  right: 5px;
+}
+
+/* Selected tiles: an accent frame, the image stays put. */
+.win .tile.selected img {
+  transform: none;
+  border-radius: 0;
+}
+
+.win .tile.selected::after {
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+
+/* Lists and settings cards */
+.win .list {
+  border-radius: 4px;
+  background: var(--win-control);
+  box-shadow: inset 0 0 0 1px var(--win-stroke);
+}
+
+.win .list-row + .list-row {
+  border-top: 1px solid var(--win-stroke);
+}
+
+.win .stat,
+.win .speed {
+  border-radius: 4px;
+}
+
+.win .speed {
+  box-shadow: inset 0 0 0 1px var(--win-stroke);
+  background: var(--win-control);
+}
+
+.win .speed[aria-checked='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.win .swatch {
+  border-radius: 4px;
+}
+
+/* ---------------- flyouts, dialogs ---------------- */
+
+.win .menu,
+.win .popover {
+  border-radius: 8px;
+  padding: 4px;
+  background: var(--win-flyout);
+  box-shadow: var(--win-flyout-shadow);
+}
+
+.win .menu .pop-item,
+.win .popover .pop-item {
+  min-height: 32px;
+  padding: 0 12px;
+  gap: 12px;
+  border-radius: 4px;
+  margin: 2px 0;
+}
+
+.win .pop-item[aria-selected='true'],
+.win .pop-item:hover {
+  background: var(--win-subtle-hover);
+  color: var(--label);
+}
+
+.win .pop-item[aria-selected='true'] .icon,
+.win .pop-item:hover .icon,
+.win .pop-item[aria-selected='true'] .note,
+.win .pop-item:hover .note {
+  color: var(--label-2);
+}
+
+.win .menu hr {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--win-stroke);
+}
+
+.win .sheet,
+.win .prefs {
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px var(--win-stroke),
+    0 32px 64px rgb(0 0 0 / 0.19),
+    0 2px 21px rgb(0 0 0 / 0.15);
+}
+
+.win .sheet-backdrop {
+  background: rgb(0 0 0 / 0.3);
+}
+
+.win .prefs-nav {
+  background: var(--win-backdrop);
+  border-right: 1px solid var(--win-stroke);
+}
+
+.win .prefs-body h2 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.win .sheet header .tb-btn,
+.win .prefs-body > header .tb-btn,
+.win .tb-btn {
+  border-radius: 4px;
+}
+
+.win .toast {
+  border-radius: 8px;
+}
+
+/* ---------------- viewer ---------------- */
+
+.win .viewer {
+  --bar: 48px;
+}
+
+.win .viewer-bar {
+  padding: 0 146px 0 8px;
+}
+
+.win .viewer-bar .glass.group > button[aria-pressed='true'] {
+  background: var(--win-subtle-hover);
+}
+
+.win .details {
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px var(--win-stroke),
+    0 8px 16px rgb(0 0 0 / 0.14);
+}
+
+.win .viewer-nav {
+  border-radius: 4px !important;
+  background: var(--win-flyout);
+  box-shadow: var(--win-flyout-shadow);
+}
+
+.win .viewer-zoom-badge {
+  border-radius: 4px;
+  background: var(--win-flyout);
+  box-shadow: var(--win-flyout-shadow);
+}

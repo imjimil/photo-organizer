@@ -1,0 +1,307 @@
+import { useState, type MouseEvent } from 'react'
+import { isMac, type Album, type DownloadEvent, type IndexStatus, type MediaType, type Overview, type SmartAlbum, type Source, type View } from '../api'
+import { MEDIA } from '../lib/media'
+import { Icon, type IconName } from './Icon'
+
+interface Props {
+  view: View
+  searching: boolean
+  overview: Overview | null
+  status: IndexStatus
+  albums: Album[]
+  sources: Source[]
+  renaming: number | 'new' | null
+  onView: (v: View) => void
+  onRename: (id: number | 'new' | null, name?: string) => void
+  onAlbumMenu: (a: Album, e: MouseEvent) => void
+  smartAlbums: SmartAlbum[]
+  /** The smart album whose search is showing. */
+  openSmart: number | null
+  renamingSmart: number | null
+  onSmart: (a: SmartAlbum) => void
+  onRenameSmart: (id: number | null, name?: string) => void
+  onSmartMenu: (a: SmartAlbum, e: MouseEvent) => void
+  /** Media types the library holds, with counts. */
+  media: [MediaType, number][]
+  /** The media type whose search is showing. */
+  openMedia: MediaType | null
+  onMedia: (t: MediaType) => void
+  /** Every tag and how many photos carry it. */
+  tags: [string, number][]
+  /** The tag whose photos are showing. */
+  openTag: string | null
+  onTag: (tag: string) => void
+  onFolderMenu: (s: Source, e: MouseEvent) => void
+  onAddFolder: () => void
+  onPause: () => void
+  onResume: () => void
+  /** Windows: Settings sits at the foot of the navigation pane. */
+  onSettings?: () => void
+  /** Windows: the collapsed pane is a rail of icons. */
+  compact?: boolean
+  /** Set while the search models are not on this computer: browsing works, smart search waits for them. */
+  models?: { missingBytes: number; progress: DownloadEvent | null; downloading: boolean; error: string | null }
+  onDownload: () => void
+  onCancelDownload: () => void
+}
+
+const PHASE: Record<IndexStatus['phase'], string> = {
+  idle: '',
+  scanning: 'Checking folders',
+  reading: 'Reading text',
+  understanding: 'Learning meaning',
+  looking: 'Analyzing images',
+  people: 'Finding people',
+}
+
+const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
+
+const same = (a: View, b: View) => a.kind === b.kind && ('id' in a ? a.id : null) === ('id' in b ? b.id : null)
+const n = (x: number) => x.toLocaleString()
+
+const FOLDED = 'opal.sidebar.folded'
+
+export function Sidebar(p: Props) {
+  // Sections the user folded, remembered on this device.
+  const [folded, setFolded] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? '[]') as string[])
+    } catch {
+      return new Set()
+    }
+  })
+  const open = (id: string) => !folded.has(id)
+  const title = (id: string, label: string, action?: React.ReactNode) => (
+    <div className="side-title">
+      <button
+        className="side-fold"
+        aria-expanded={open(id)}
+        onClick={() =>
+          setFolded((f) => {
+            const next = new Set(f)
+            if (!next.delete(id)) next.add(id)
+            try {
+              localStorage.setItem(FOLDED, JSON.stringify([...next]))
+            } catch {
+              /* per-device preference only */
+            }
+            return next
+          })
+        }
+      >
+        {label}
+        <Icon name="right" className="chev" />
+      </button>
+      {action}
+    </div>
+  )
+  const row = (v: View, icon: IconName, label: string, count?: number) => (
+    <button className="side-row" aria-current={!p.searching && same(p.view, v)} onClick={() => p.onView(v)} title={p.compact ? label : undefined}>
+      <Icon name={icon} />
+      <span className="label">{label}</span>
+      {count !== undefined && count > 0 && <span className="count">{n(count)}</span>}
+    </button>
+  )
+  const o = p.overview
+  const pending = o ? o.images > 0 && (o.read < o.images || o.understood < o.read || o.seen < o.images) : false
+
+  return (
+    <nav className={p.compact ? 'sidebar compact' : 'sidebar'} aria-label="Sidebar" {...(isMac && { 'data-tauri-drag-region': '' })}>
+      <div className="side-scroll">
+        <div className="side-section">
+          {title('library', 'Library')}
+          {open('library') && (
+            <>
+              {row({ kind: 'all' }, 'photos', 'Library', o?.images)}
+              {row({ kind: 'favorites' }, 'heart', 'Favorites')}
+              {row({ kind: 'recent' }, 'clock', 'Recently Added')}
+              {row({ kind: 'memories' }, 'calendar', 'Memories')}
+              {row({ kind: 'people' }, 'person', 'People')}
+              {row({ kind: 'places' }, 'pin', 'Places')}
+              {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
+            </>
+          )}
+        </div>
+
+        {p.media.length > 0 && (
+          <div className="side-section">
+            {title('media', 'Media Types')}
+            {open('media') && p.media.map(([t, count]) => (
+              <button key={t} className="side-row" aria-current={p.openMedia === t} onClick={() => p.onMedia(t)} title={p.compact ? MEDIA[t].label : undefined}>
+                <Icon name={MEDIA[t].icon} />
+                <span className="label">{MEDIA[t].label}</span>
+                <span className="count">{n(count)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="side-section">
+          {title(
+            'albums',
+            'Albums',
+            <button onClick={() => p.onRename('new')} aria-label="New album" title="New album">
+              <Icon name="plus" />
+            </button>,
+          )}
+          {(open('albums') || p.renaming !== null) && p.albums.map((a) =>
+            p.renaming === a.id ? (
+              <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRename(a.id, name)} />
+            ) : (
+              <div
+                key={a.id}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  p.onAlbumMenu(a, e)
+                }}
+                onDoubleClick={() => p.onRename(a.id)}
+              >
+                {row({ kind: 'album', id: a.id }, 'album', a.name, a.count)}
+              </div>
+            ),
+          )}
+          {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
+          {open('albums') && !p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
+        </div>
+
+        {p.smartAlbums.length > 0 && (
+          <div className="side-section">
+            {title('smart', 'Smart Albums')}
+            {(open('smart') || p.renamingSmart !== null) && p.smartAlbums.map((a) =>
+              p.renamingSmart === a.id ? (
+                <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRenameSmart(a.id, name)} />
+              ) : (
+                <div
+                  key={a.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    p.onSmartMenu(a, e)
+                  }}
+                  onDoubleClick={() => p.onRenameSmart(a.id)}
+                >
+                  <button className="side-row" aria-current={p.openSmart === a.id} onClick={() => p.onSmart(a)} title={p.compact ? a.name : a.query}>
+                    <Icon name="sparkle" />
+                    <span className="label">{a.name}</span>
+                  </button>
+                </div>
+              ),
+            )}
+          </div>
+        )}
+
+        {p.tags.length > 0 && (
+          <div className="side-section">
+            {title('tags', 'Tags')}
+            {open('tags') && p.tags.map(([t, count]) => (
+              <button key={t} className="side-row" aria-current={p.openTag === t} onClick={() => p.onTag(t)} title={p.compact ? t : undefined}>
+                <Icon name="tag" />
+                <span className="label">{t}</span>
+                <span className="count">{n(count)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="side-section">
+          {title(
+            'folders',
+            'Folders',
+            <button onClick={p.onAddFolder} aria-label="Add folder" title="Add folder">
+              <Icon name="plus" />
+            </button>,
+          )}
+          {open('folders') && p.sources.map((s) => (
+            <div
+              key={s.id}
+              className={s.online ? undefined : 'offline'}
+              title={s.online ? s.path : `${s.path} is not connected`}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                p.onFolderMenu(s, e)
+              }}
+            >
+              {row({ kind: 'folder', id: s.id }, 'folder', s.online ? s.name : `${s.name} (not connected)`)}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {p.onSettings && (
+        <div className="side-foot">
+          <button className="side-row" onClick={p.onSettings} title={p.compact ? 'Settings' : undefined}>
+            <Icon name="gear" />
+            <span className="label">Settings</span>
+          </button>
+        </div>
+      )}
+      {p.compact ? null : p.models?.downloading ? (
+        <div className="status" aria-live="polite">
+          <div className="status-row">
+            <span>
+              Downloading models {gb(p.models.progress?.done ?? 0)} of {gb(p.models.progress?.total || p.models.missingBytes)}
+            </span>
+            <button onClick={p.onCancelDownload}>Cancel</button>
+          </div>
+          <div className="status-bar">
+            <div style={{ transform: `scaleX(${p.models.progress?.total ? Math.max(0.02, p.models.progress.done / p.models.progress.total) : 0.02})` }} />
+          </div>
+        </div>
+      ) : p.status.running ? (
+        <div className="status" aria-live="polite">
+          <div className="status-row">
+            <span>
+              {p.status.paused ?? PHASE[p.status.phase]}
+              {!p.status.paused && p.status.total > 0 && ` ${Math.floor((100 * p.status.done) / p.status.total)}%`}
+            </span>
+            <button onClick={p.onPause}>Pause</button>
+          </div>
+          <div className="status-bar">
+            <div style={{ transform: `scaleX(${p.status.total ? Math.max(0.02, p.status.done / p.status.total) : 0.02})` }} />
+          </div>
+        </div>
+      ) : p.status.error ? (
+        <div className="status" role="alert">
+          <span className="error">{p.status.error}</span>
+        </div>
+      ) : p.models ? (
+        <div className="status" role={p.models.error ? 'alert' : undefined}>
+          <div className="status-row">
+            <span>Smart search</span>
+            <button onClick={p.onDownload}>{p.models.error ? 'Try Again' : 'Download'}</button>
+          </div>
+          <p className={p.models.error ? 'status-note error' : 'status-note'}>
+            {p.models.error ?? `Find photos by their words, meaning and look. ${gb(p.models.missingBytes)}, once.`}
+          </p>
+        </div>
+      ) : pending ? (
+        <div className="status">
+          <div className="status-row">
+            <span>Indexing paused</span>
+            <button onClick={p.onResume}>Resume</button>
+          </div>
+        </div>
+      ) : null}
+    </nav>
+  )
+}
+
+function NameRow({ initial, onDone }: { initial: string; onDone: (name?: string) => void }) {
+  const [v, setV] = useState(initial)
+  return (
+    <div className="side-row" aria-current="true">
+      <Icon name="album" />
+      <input
+        autoFocus
+        value={v}
+        placeholder="Album name"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => onDone(v.trim() || undefined)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') onDone(v.trim() || undefined)
+          if (e.key === 'Escape') onDone(undefined)
+        }}
+      />
+    </div>
+  )
+}

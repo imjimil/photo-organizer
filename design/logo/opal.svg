@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Opal</title>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ececef"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="360" x2="0" y2="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#232325"/>
+      <stop offset="1" stop-color="#0c0c0e"/>
+    </linearGradient>
+    <filter id="drop" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000" flood-opacity=".2"/>
+    </filter>
+    <!-- one quote mark: ball terminal with a calligraphic hook that thins to a point -->
+    <g id="mark">
+      <circle cx="0" cy="0" r="74"/>
+      <path d="M-74 4 C-82-104-26-188 76-232 L88-212 C6-170-30-118-28-50 Z"/>
+    </g>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#paper)" filter="url(#drop)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="185.5" fill="none" stroke="#000" stroke-opacity=".07"/>
+
+  <!-- marker stroke: soft pressed entry, full body, then the ink runs dry into strands -->
+  <g transform="rotate(-3.5 512 604)">
+    <path fill="#ffd60a" d="
+      M224 566 C 232 540 252 532 280 530
+      C 400 524 540 522 660 524 C 708 525 742 527 766 530
+      C 760 560 762 620 770 664
+      C 720 666 660 667 600 668 C 470 670 360 672 274 676
+      C 248 677 230 668 226 648 C 220 620 219 592 224 566 Z"/>
+    <path fill="#ffd60a" d="M760 532 C 782 532 800 536 812 540 C 806 552 798 558 790 560 C 780 556 768 552 760 552 Z"/>
+    <path fill="#ffd60a" d="M762 566 C 790 568 816 572 830 578 C 822 592 806 596 790 596 C 778 594 768 590 762 588 Z"/>
+    <path fill="#ffd60a" d="M764 606 C 784 606 800 610 808 616 C 800 628 786 632 772 632 L 766 630 Z"/>
+    <path fill="#ffd60a" d="M766 640 C 794 642 820 648 838 656 C 824 668 798 670 770 666 Z"/>
+    <path d="M258 548 C 430 540 620 540 790 546" stroke="#fff3a6" stroke-width="8" stroke-linecap="round" fill="none" opacity=".7"/>
+    <path d="M262 652 C 430 650 620 650 796 646" stroke="#efb500" stroke-width="7" stroke-linecap="round" fill="none" opacity=".45"/>
+  </g>
+
+  <!-- the opening quote, set slightly off-axis like hand-set type -->
+  <g fill="url(#ink)">
+    <use href="#mark" transform="translate(402 598) scale(1.02) rotate(-2)"/>
+    <use href="#mark" transform="translate(628 592) scale(1.02) rotate(1)"/>
+  </g>
+</svg>

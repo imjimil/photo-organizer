@@ -1,57 +1,233 @@
-# Design System
+# Opal design (v3)
 
-## Visual Theme
+Opal is a private photo library (see PRODUCT.md). v2 was a quote finder modelled on Apple Photos and Google
+Photos; v3 keeps that native shell and grows it into a full library: photos, videos and RAW, several layouts,
+a timeline you can scrub, a command palette, and search that never blocks browsing.
 
-Daylight workbench. Warm stone chrome, paper canvas, iron type, oxide marks for selection only. Light is the primary scene (afternoon monitor, north window). Dark is the same system at night, not a gold darkroom.
+## References and what we take
 
-Color strategy: Restrained. Images supply chroma. Accent is used for current nav, selection, and primary commit.
+| From | Take |
+|---|---|
+| Apple Photos | Toolbar in the title bar; sidebar Library / Albums / Folders on system materials; zoom (⌘+ / ⌘−); viewer that follows the appearance with an info panel; favorites heart; Years/Months/Days grouping; square grid. |
+| Google Photos | Big rounded search field; justified rows under date headers; hover checkmark per tile and per section; selection bar replacing the toolbar; the date scrubber on the right edge. |
+| Finder / Explorer | Details list: thumbnail, name, date, kind and size, folder; columns drop out as the window narrows. |
+| Raycast / Spotlight | ⌘K / Ctrl+K command palette, high on the window, accent row highlight, shortcuts on the right. |
+| Opal only | Words are first class: transcribed text in the info panel with matches highlighted; Copy Text everywhere; results say why they matched ("Words", "Meaning", "Look"). |
 
-## Color
+## Shell
 
-OKLCH. Neutrals tinted toward hue 75 (warm iron). Accent hue 32 (oxide).
+```
+┌─────────────┬──────────────────────────────────────────────────────────────────────┐
+│ ● ● ●       │ Library                         − +  ≡ ⚙   ⌕ Search photos            │ toolbar, in title bar
+│             │ Aug 14, 2019 – Dec 5, 2026                                            │ dates in view
+│ Library     ├──────────────────────────────────────────────────────────────────┬───┤
+│  ▦ Library  │ November                                                ◯        │2026│ section header (sticky)
+│  ♡ Favorites│ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢  justified / square / list                   │ ─  │ scrubber thumb
+│  ◷ Recent   │ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▶0:12                                              │2025│
+│  ⧉ Dupes    │ October                                                          │    │
+│ Albums    + │ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢                                               │2024│
+│ Folders   + │                                                                  │    │
+│             │                                                                  │    │
+│ Smart search│                                                                  │2019│
+│ Download    │                                                                  │    │
+└─────────────┴──────────────────────────────────────────────────────────────────┴───┘
+```
 
-### Light
-- Canvas: `oklch(0.972 0.006 80)`
-- Surface: `oklch(0.945 0.008 75)`
-- Elevated: `oklch(0.99 0.004 80)`
-- Text: `oklch(0.22 0.018 40)`
-- Accent: `oklch(0.50 0.16 32)`
-- Border: `oklch(0.875 0.008 75)`
+- **Toolbar**: view title + dates in view (left); zoom; View Options (sort, layout, grouping); settings;
+  search (⌘F). Selection mode swaps it for `✕  3 selected   ♡ Favorite  ＋ Add to Album  ⧉ Copy Text`.
+- **Sidebar**: Library (Library, Favorites, Recently Added, Duplicates), Albums, Folders. The foot shows
+  indexing (phase, %, Pause), or, until the search models are downloaded, "Smart search · Download". Browsing
+  never waits for models; searching before they exist shows the download in place of results.
+- **Command palette** (⌘K / Ctrl+K, also View ▸ Command Palette…): go to any view, album or folder; switch
+  layout, grouping, zoom, sidebar, appearance; add folder, rescan, settings, shortcuts. Prefix, word-start,
+  substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
+  group starts.
 
-### Dark
-- Canvas: `oklch(0.155 0.010 55)`
-- Surface: `oklch(0.19 0.012 55)`
-- Elevated: `oklch(0.23 0.012 55)`
-- Text: `oklch(0.93 0.008 75)`
-- Accent: `oklch(0.70 0.13 38)`
-- Border: `oklch(0.30 0.010 55)`
+- **Search models** (Settings ▸ Models): two packs as radio cards, Best (6.4 GB) and Compact (2.8 GB), the one
+  this machine's memory suits marked "Suggested"; switching downloads if needed and looks at photos again with
+  the new image model. A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
+  and ONNX files, loaded and checked (obvious sentence and colour matches must rank first) before switching;
+  a failed check says what failed under the row.
 
-Never `#000` or `#fff`.
+## Layouts (View Options and palette; remembered)
 
-## Typography
+- **Justified** (default): rows at the zoom's target height `[96, 132, 176, 232, 300]`, gap 4 (6 from 180),
+  extreme shapes clamped to 0.5–2.6. Optional feature blocks: one tile at double height beside two rows.
+- **Square**: an even grid of cropped tiles about the zoom height wide, columns fill the width.
+- **Details list**: 52px rows; check, 40px thumbnail, name, date and time, kind (`JPG · 4032 × 3024`,
+  `Video · 0:12`), folder, heart. Hairline separators start at the name. Folder drops below 820px of content,
+  kind below 600px.
+- **Grouping** in the library and folders (newest first): Days ("Today", "Tue, Nov 18", "Nov 18, 2024"),
+  Months ("November", "November 2024"), Years ("2024"). Each section header selects its items.
+- **Scrubber** (library and folders, more than one month): a 48px rail replacing the scrollbar; years
+  label their newest month, spaced by item count, colliding labels dropped; accent thumb marks the top of
+  the screen; hover draws a line and a "Feb 2024" bubble; click or drag jumps (pages load until the month is
+  there); ↑/↓ step a month, Home/End go to the ends.
 
-IBM Plex Sans for all UI. IBM Plex Mono for keyboard hints and paths. No display serif.
+## Tiles
 
-Scale (1.2): 11 / 13 / 14 / 16 / 20 / 28. Fixed rem, not fluid headings. Page titles 20px / 600. Body 14px. Meta 11–13px, no uppercase tracking.
+- Thumbnails upright (EXIF orientation applied in the engine), letterbox bars trimmed, 4px radius, hairline
+  inner edge.
+- Hover: checkmark circle (top left), heart (bottom left); right-click menu.
+- **Video**: play glyph and length bottom right, white with a soft shadow; only the glyph on small tiles.
+- **Unreadable file** (decode failed): fill with a warning glyph and the file type (`CR2`); tooltip points to
+  Settings ▸ Need attention. The viewer says "Opal can't open name" with Open in Default App.
+- Tiles fall back to the original file only when the web view can show it (not RAW, not video).
 
-## Layout
+## Ratings and flags
 
-Titlebar 32px. Sidebar 216px. Canvas is the remaining field; photo grids are edge-aware with a 4px gap. No max-width cages on image feeds. Toolbars are 40–48px strips, not stacked cards.
+Stars 0–5 and a pick/reject flag, per content (all copies), as in Lightroom and Capture One: 1–5 rate the
+selection or focused tile (the same number again clears; 0 stays "fit" in the viewer), P / X / U pick, reject,
+clear. Tiles show a small dark badge top right (flag glyph, stars); rejected tiles dim and desaturate; the list
+shows marks after the name. The info panel has five stars and Pick / Reject toggles above the facts. Search
+reads "4 stars", "picks", "rejected", `rating:3`, `flag:reject`. Ratings already in files come in on scan:
+`xmp:Rating` from a Lightroom (`IMG.xmp`) or darktable (`IMG.CR2.xmp`) sidecar or the file's own XMP, −1 as
+a reject; only while Opal has no mark for that content, so changes made in Opal win. Opal does not write
+files back (yet).
 
-Radii: photos 2px, controls 6px, sheets 10px. No stadium pills.
+## Import
 
-## Elevation
+File ▸ Import… (⇧⌘I, also in the command palette) copies from a camera card, phone or any folder into a
+library folder (asked which when there are several), filed by capture day: `2023/2023-07-14/IMG_0001.JPG`, the
+file's date when it has none. The source is only read. Content the library already holds, or that an earlier
+import already copied, is skipped; a taken name gets " (2)"; nothing is overwritten. Each file is copied
+under a `.opal-part` name and renamed when whole, keeping its modified date. A Live Photo's motion goes beside
+its still under the same final name. Progress shows as toasts; indexing starts when anything came in. Importing
+from a folder inside the destination is refused.
+One import runs at a time, shown in a bar with its progress and Stop; Stop ends it between files (whole files
+only) and reports what was copied. Ctrl+Shift+I on Windows (mapped in `KEY_COMMANDS`, as there is no menu bar).
 
-Borders and spacing, not glass. One 8px shadow on floating sheets only. No backdrop-blur on chrome.
+## Rotate
 
-## Components
+Non-destructive: quarter turns per content (`marks.turns`), never written to the file. ⌘[ and ⌘] (Ctrl on
+Windows), the right-click menu or the viewer's ⋯ menu turn the photo or the selection; videos are left as they
+are. Opal's copies follow: the grid thumbnail and the viewer's display copy are made turned, each under its own
+name per edit (`<hash>-e<edit key>.jpg`) so the web view never shows a stale cached copy, and a turned card swaps its
+width and height. Text, its meaning and the look are queued again and read from a turned copy (a scratch folder
+removed when the run ends), so search and the selectable-text overlay match what is shown.
 
-- Sidebar: text + icon rows, active = soft fill + weight, never a side stripe
-- Search: full-width command field, 6px radius, filters as a panel not a modal
-- Tiles: 2px radius, no hover lift, selection = oxide inset ring
-- Buttons: 6px, primary = oxide fill, ghost = text + hover fill
-- Mobile nav: full-width tab bar, top hairline, no floating capsule
+## People
+
+Faces are found and grouped on the computer, as the last indexing stage (search comes first). YuNet (MIT)
+finds faces in the edited picture read at up to 1920 px (score ≥ 0.8, at least 40 px); each face is lined up on
+the ArcFace five-point template and read by SFace (Apache 2.0) into a unit 128-number vector. Both models
+(~39 MB, pinned in `models::FACES`) download on their own the first time indexing runs with People on.
+`examples/face_pairs` checks the pipeline on LFW: 99.1% pair accuracy at SFace's published 0.363.
+
+Grouping compares each new face with the *mean* of every person's faces and joins at cosine ≥ 0.5; faces that
+match no one start groups, which become people at three faces. Linking face to face (single linkage) chained
+different people together: strangers match at 0.5 about four times in a million pairs, and a family library has
+millions. Measured on LFW (people with 4+ photos among 3,000 one-photo strangers): 99.1% of same-person pairs
+end up together, 0.3% of grouped pairs are wrong. Grouping only adds: it never moves a placed face.
+
+The People view shows round faces (a 128 px crop saved per face in the cache) with names; clicking the name
+names them in place, and a name someone else has merges the two after a confirm. Hidden people fold away at the
+end and leave the photo info. A named person opens as `person:"Name"` (refinable like any search); plain names
+in a query are read too ("Maya at the beach", "Sam's birthday"), shown as a removable chip. Someone unnamed
+opens as a set. "Not This Person" (menu or selection bar) takes them out of those photos for good. The photo
+info lists the people in it, left to right. Settings ▸ People turns it off, which forgets every face and name
+after a confirm (and cancels a run in progress so nothing is written after).
+
+## Crop
+
+Non-destructive like rotate: `marks.crop` holds `x y w h`, fractions of the turned picture, and turning a photo
+turns its crop with it. In the viewer, C or ⋯ ▸ Crop… opens the editor over the photo: the whole turned picture
+(`display_image` with `whole`), the crop lit and the rest dimmed, eight handles and a thirds grid while dragging.
+Shapes (Free, Original, Square, 4:3, 3:2, 16:9) keep proportions and turn to match the crop's orientation.
+Enter or Done keeps it, Escape or Cancel leaves the photo as it was, Reset shows it whole. All edits share one
+copy per edit (`<hash>-e<edit key>.jpg`) for the thumbnail and display copy, read larger before cutting so a
+crop stays sharp; the card takes the cropped shape, and text and look are read again from the cropped picture.
+The rectangle is validated at the command (finite, on the picture, at least 1% a side); a near-whole crop is none.
+
+## Light and color
+
+Four sliders, each −100 to 100 and stored as `marks.adjust` (`light contrast color warmth`, −1 to 1): Light is
+±1.5 stops in linear light, Warmth scales red up and blue down by up to 15%, Contrast pivots on middle grey, and
+Color mixes each channel with Rec. 709 luminance (all the way down is black and white). E or ⋯ ▸ Adjust Light &
+Color… opens the editor: the photo as cropped, previewed live by an SVG filter (`feComponentTransfer` tables, then
+`feColorMatrix`, in sRGB) built from the same formulas as `library::adjust`, which renders the saved copies, and
+both test suites check the same numbers. Hold Compare or M for the original; double-click a slider to zero it.
+The crop editor shows the adjustment too. Adjusting redoes no indexing: the models read the photo without it.
+
+## Live Photos
+
+A still (HEIC, HEIF, JPEG) and a .MOV with the same name in the same folder are one item, as iPhone exports
+and Image Capture leave them. The .MOV stays on disk and in the database but out of every view, count and
+index queue (one visibility rule, `VISIBLE` in the store, keyed by a virtual `stem` column with an index).
+The still's card carries the motion's path: the grid marks it LIVE, and in the viewer pointing at the LIVE
+pill (or clicking it) plays the motion over the still, muted, once.
+
+## Media types
+
+The sidebar's Media Types section lists Videos, Screenshots and RAW with counts, only those the library
+holds. Each opens the plain-language search for it ("videos", "screenshots", "raw"), so the same rules apply
+(a screenshot is a file named like one) and the result can be refined or saved.
+
+## Tags
+
+Keywords per content, one spelling per tag (the first used). The info panel lists them as chips (click opens
+the tag, × removes) with a field that adds (Enter or comma, known tags suggested); the selection bar's Tag
+button opens the same field for many photos. The sidebar's Tags section lists every tag with its count;
+opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window with it. Keywords in XMP
+(`dc:subject`) come in on scan for content that has no tags yet.
+
+## Places
+
+Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,
+CC BY 4.0, credited under the map). A GPS position reads as the most populous city within 25 km (so the Eiffel
+Tower is Paris, not a suburb), else the nearest within 100 km, else nowhere (open sea). Search understands
+"in Japan", "from New York", "in the Netherlands" (countries, and cities of a million or more, so "in nice
+weather" stays words); any city by `place:Nice` or `place:"Paris, US"`. The Places view (⌘5) draws a dot per
+city on a Natural Earth outline framed to the photos, then lists cities by country with a cover each; opening
+one searches `place:"City, CC"` and titles the window with the city.
+
+## Memories
+
+Built from capture time and GPS only, no models. "This week in 2024": photos within three days of today's
+date in each past year (the week may straddle New Year), one memory per year, newest first. Trips: home is
+the city with the most photos; a trip is a run of photos more than 50 km from it, broken by a photo at home
+or two days without an away photo, kept when it has five or more photos. Photos without GPS between two away
+photos belong to the trip. Named for its one city, else its one country, else up to three countries
+("France, Italy & Spain"). The Memories view (⌘6) shows cover tiles; opening one shows its photos in time
+order with the title and dates, Escape or Back returns.
+
+## Smart albums
+
+A saved search in the sidebar (Smart Albums, sparkle glyph), run each time it opens, so it keeps up with new
+photos, ratings and indexing. "Save as Smart Album" in the filter row of any search; the name comes from the
+understood filters ("Summer 2026 · Screenshots") or the query, and is ready to edit in place. While open, the
+toolbar shows the album's name; editing the query turns it back into plain Results. Context menu: Rename,
+Delete Smart Album….
+
+## Viewer
+
+Follows the appearance; image fit with margin; opens and closes as a zoom from its tile (from the thumbnail in
+the list). Info panel: transcribed text, date taken, camera line (`FUJIFILM X100V`, plus the lens), exposure line
+(`ƒ/2 · 1/500 s · ISO 160 · 23 mm`), place (`48.8582° N, 2.2945° E`), file, folder, copies, albums, similar.
+Text in the photo is selectable where it sits (invisible until selected, accent highlight, like Live Text);
+⌘C copies the selection, or all the text when nothing is selected. Videos play with system controls on black; if the web view cannot play one: "This video can't play here" and
+Open in Default App. RAW and (on Windows) HEIC/TIFF show a 4096px JPEG display copy.
+
+## Visual system
+
+- **Type**: system UI font only (SF Pro / Segoe UI Variable). Toolbar title 15/600; section headers 13/600;
+  body 13; secondary 11–12; palette field 18. Transcribed text in the info panel: `ui-serif` 15/1.55.
+- **Color**: native. Accent = system accent (fallback `#0A84FF`) for selection, checkmarks, focus, primary
+  buttons, the scrubber thumb and the palette's active row. Neutrals in `styles/tokens.css` (`--label`,
+  `--label-2`, `--label-3`, `--sep`, `--fill`, `--fill-2`, `--tile-bg`, `--tile-edge`, `--menu`).
+  Search highlight `--mark` (system yellow).
+- **Shape**: tiles 4px, list rows 8px, controls 6–7px, search field 8px, popovers 10–14px with `--shadow-pop`.
+- **Icons**: one 16px stroke set (1.5px), SF Symbols-like, in `components/Icon.tsx`.
+- **App icon**: a black opal whose play of color is a mosaic of tiny photos. macOS: the stone on a paper tile
+  (Big Sur grid, 824/1024). Windows: the free-standing stone. Source: `frontend/public/favicon.svg`.
 
 ## Motion
 
-160ms color/opacity. 220ms panels (`cubic-bezier(0.16, 1, 0.3, 1)`). Tile entrance: 180ms fade. No layout-property animation, no bounce.
+Answers actions only. Curves: `--ease`, `--spring-*` in tokens. Viewer zoom 380ms; selection 120ms; popovers
+and the palette scale .98→1 + fade 160ms; layout changes move tiles (FLIP) ~260ms; scrubber thumb 120ms.
+Reduced motion: fades only.
+
+## Voice
+
+Sentence case, plain verbs: "Add Folder…", "Copy Text", "Add to Album", "3 items selected", "Smart search".
+Errors say what happened and the fix. No em dashes in UI copy.

@@ -1,16 +1,18 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import '@fontsource-variable/ibm-plex-sans'
-import '@fontsource/ibm-plex-mono/400.css'
-import '@fontsource/ibm-plex-mono/500.css'
-import './index.css'
-import App from './App.tsx'
-import { ToastProvider } from './hooks/useToast.tsx'
+import App from './App'
+import { isMac } from './api'
+import './styles/tokens.css'
+import './styles/app.css'
+import './styles/viewer.css'
+import './styles/windows.css'
+
+if (!('__TAURI_INTERNALS__' in window)) document.body.classList.add('browser')
+// macOS draws traffic lights inside our toolbar; on Windows the app draws its own title bar and controls.
+document.body.classList.add(isMac ? 'mac' : 'win')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ToastProvider>
-      <App />
-    </ToastProvider>
+    <App />
   </StrictMode>,
 )
