@@ -94,6 +94,9 @@ pub fn video_size(path: &Path) -> Result<(u32, u32), String> {
 /// Why a video has no poster frame when Windows cannot draw one for its format.
 const NO_POSTER: &str = "Windows cannot show a frame of this video";
 
+/// The shell's answer while it is still making a file's thumbnail for an earlier request (E_PENDING).
+const E_PENDING: i32 = 0x8000_000A_u32 as i32;
+
 /// A video's poster frame (the system thumbnail, upright), at most `max_edge` on its long side.
 pub fn video_frame(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage, String> {
     let (w, h) = video_size(path)?;
@@ -116,7 +119,17 @@ pub fn video_frame(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage, S
             .get()?;
         Ok(Some((d.OrientedPixelWidth()?, d.OrientedPixelHeight()?, pixels.DetachPixelData()?.to_vec())))
     };
-    let (tw, th, data) = run().map_err(|e| e.to_string())?.ok_or(NO_POSTER)?;
+    let mut tries = 0;
+    let frame = loop {
+        match run() {
+            Err(e) if e.code().0 == E_PENDING && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            r => break r,
+        }
+    };
+    let (tw, th, data) = frame.map_err(|e| e.to_string())?.ok_or(NO_POSTER)?;
     let img = RgbaImage::from_raw(tw, th, data).map(DynamicImage::ImageRgba8).ok_or("bad bitmap size")?;
     // The shell may hand back a cached thumbnail of another size: keep the bound exact.
     Ok(if tw.max(th) > want { img.resize(want, want, image::imageops::FilterType::Lanczos3) } else { img })

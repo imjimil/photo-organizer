@@ -145,7 +145,7 @@ folder of photos. You can browse right away. Search turns on once the models fin
 
 | | |
 |---|---|
-| macOS | Apple silicon recommended (Core ML acceleration) |
+| macOS | macOS 13.4 or later on Apple silicon (M1 or later). Core ML acceleration |
 | Windows | Windows 10 or 11 with WebView2 (built into Windows 11). DirectML acceleration on any DirectX 12 GPU |
 | Memory | 16 GB for the Best models, 8 GB for Compact. Opal suggests the right pack for your machine |
 | Disk | 6.4 GB (Best) or 2.8 GB (Compact) for models, plus about 40 MB for People |

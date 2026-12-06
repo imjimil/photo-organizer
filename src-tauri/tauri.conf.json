@@ -41,8 +41,7 @@
         "enable": true,
         "scope": []
       }
-    },
-    "macOSPrivateApi": true
+    }
   },
   "bundle": {
     "active": true,
@@ -55,6 +54,9 @@
       "icons/icon.ico"
     ],
     "category": "Photography",
+    "macOS": {
+      "minimumSystemVersion": "13.4"
+    },
     "shortDescription": "A private photo library with deep search",
     "longDescription": "Browse your photos and videos by time, place and albums, and find any of them by its words, meaning or look. Everything stays on your computer."
   }

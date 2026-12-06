@@ -122,7 +122,10 @@ impl Tier1<'_> {
         self.store.ensure_vec_table(VecKind::Image, self.image.model_id(), self.image.dim())?;
         self.store.ensure_vec_table(VecKind::TextQuote, self.text.model_id(), self.text.dim())?;
         let mut stats = Tier1Stats::default();
-        let scratch = Scratch(std::env::temp_dir().join(format!("opal-upright-{}", std::process::id())));
+        // Per run, not per process: a run removes its folder at the end, under any other run still using it.
+        static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let scratch = Scratch(std::env::temp_dir().join(format!("opal-upright-{}-{run}", std::process::id())));
         let pool = rayon::ThreadPoolBuilder::new().num_threads(crate::runtime::ocr_threads()).build().map_err(|e| Error::Ocr(e.to_string()))?;
 
         let work = self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?;

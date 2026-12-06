@@ -1,0 +1,69 @@
+name: release
+# Push a version tag (git tag v0.1.0 && git push origin v0.1.0) to build the installers into a draft GitHub
+# release; publish the draft by hand once they are tried. Secrets: docs/releasing.md.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple Silicon only: ONNX Runtime ships no Intel Mac build with Core ML.
+          - os: macos-latest
+            args: --bundles dmg
+          - os: windows-latest
+            args: --bundles nsis,msi --config src-tauri/tauri.directml.conf.json
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: '**/package-lock.json' }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci && npm ci --prefix frontend
+
+      # Unsigned until the secrets exist; an empty variable would make the bundler try (and fail) to sign.
+      - name: Signing and notarization (when the secrets are set)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then echo "::warning::No APPLE_CERTIFICATE secret: the Mac build is not signed"; exit 0; fi
+          { echo "APPLE_CERTIFICATE=$(printf '%s' "$APPLE_CERTIFICATE" | tr -d '\n')"; echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"; } >> "$GITHUB_ENV"
+          if [ -z "$APPLE_API_KEY" ]; then echo "::warning::No APPLE_API_KEY secret: the Mac build is not notarized"; exit 0; fi
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY.p8"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key"
+          { echo "APPLE_API_KEY=$APPLE_API_KEY"; echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"; echo "APPLE_API_KEY_PATH=$key"; } >> "$GITHUB_ENV"
+
+      # ONNX Runtime's DirectML build needs its own DirectML.dll beside Opal.exe (Windows' copy is older).
+      - name: DirectML.dll for the installer
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --release -p opal-core
+          Copy-Item target/release/DirectML.dll src-tauri/
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tauriScript: npx tauri
+          args: ${{ matrix.args }}
+          tagName: v__VERSION__
+          releaseName: Opal __VERSION__
+          releaseDraft: true
+          releaseBody: |
+            **Mac** (Apple silicon, macOS 13.4 or later): download the `.dmg`, open it and drag Opal to Applications.
+            **Windows** (10 or 11, 64-bit): download the `-setup.exe` (or the `.msi`) and run it. Until the installer is code-signed, Windows SmartScreen may say it is unrecognized: choose More info ▸ Run anyway.
+
+            On first launch Opal downloads its search models once (2.8 or 6.4 GB); after that it never goes online.
