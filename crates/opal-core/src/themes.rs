@@ -1,177 +1,215 @@
-//! Themes: the scenes and moods that recur in a library ("Golden hour", "Cozy moments", "Dogs"), found by
-//! matching every photo's image vector against a hand-written vocabulary read by the same model's text tower.
-//! A photo joins a theme only when the match clearly stands out, both for that phrase within this library and
-//! against all matches at all; a theme needs enough photos to be one. Better a theme missing than a wrong one.
+//! Themes: the scenes, moods and subjects that recur in a library ("Golden hour", "Dogs", "Love", "Grief and
+//! healing"), found by matching every photo against a hand-written vocabulary in two readings: how the photo
+//! looks (its image vector against each phrase's look, read by the image model's text tower) and what the words
+//! in it mean (its text vector against each phrase's meaning, read by the text model). A photo joins a theme only
+//! when the match clearly stands out, both for that phrase within this library and against all matches at all;
+//! a theme needs enough photos to be one. Better a theme missing than a wrong one.
 
 use rayon::prelude::*;
 
-/// A theme the vocabulary can name: what the user sees, and what the model reads.
+/// A theme the vocabulary can name: the title the user sees, and what each reading compares against. A phrase
+/// with no `look` is never read in the pictures, one with no `meaning` never in the words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Phrase {
     pub title: &'static str,
-    pub prompt: &'static str,
+    /// For the image model: what a photo of it looks like ("a photo of …").
+    pub look: Option<&'static str>,
+    /// For the text model, as a search query: what words about it say.
+    pub meaning: Option<&'static str>,
 }
 
-const fn p(title: &'static str, prompt: &'static str) -> Phrase {
-    Phrase { title, prompt }
+const fn look(title: &'static str, look: &'static str) -> Phrase {
+    Phrase { title, look: Some(look), meaning: None }
+}
+
+const fn meaning(title: &'static str, meaning: &'static str) -> Phrase {
+    Phrase { title, look: None, meaning: Some(meaning) }
+}
+
+const fn both(title: &'static str, look: &'static str, meaning: &'static str) -> Phrase {
+    Phrase { title, look: Some(look), meaning: Some(meaning) }
 }
 
 /// Every theme Opal can find. Titles must be ones a person is glad to see over a group of their own photos:
 /// warm and specific, never a category ("Outdoor", "Object").
 pub const VOCABULARY: &[Phrase] = &[
     // Light
-    p("Golden hour", "a photo taken at golden hour with warm, low sunlight"),
-    p("Blue hour", "a photo taken at blue hour under a deep blue twilight sky"),
-    p("Sunsets", "a photo of a colorful sunset sky"),
-    p("Sunrises", "a photo of a sunrise at dawn"),
-    p("City lights", "a photo of city lights at night"),
-    p("Neon nights", "a photo of glowing neon signs at night"),
-    p("Candlelight", "a photo lit by warm candlelight"),
-    p("Silhouettes", "a photo of a dark silhouette against a bright sky"),
-    p("Light and shadow", "a photo of strong sunlight casting long, graphic shadows"),
-    p("Starry skies", "a photo of a starry night sky"),
-    p("Northern lights", "a photo of the northern lights, a green aurora in the night sky"),
-    p("Fireworks", "a photo of fireworks exploding in the night sky"),
+    look("Golden hour", "a photo taken at golden hour with warm, low sunlight"),
+    look("Blue hour", "a photo taken at blue hour under a deep blue twilight sky"),
+    look("Sunrise and sunset", "a photo of the sun low on the horizon at sunrise or sunset"),
+    look("City lights", "a photo of city lights at night"),
+    look("Neon nights", "a photo of glowing neon signs at night"),
+    look("Candlelight", "a photo lit by warm candlelight"),
+    look("Silhouettes", "a photo of a dark silhouette against a bright sky"),
+    look("Light and shadow", "a photo of strong sunlight casting long, graphic shadows"),
+    look("Starry skies", "a photo of a starry night sky"),
+    look("Northern lights", "a photo of the northern lights, a green aurora in the night sky"),
+    look("Fireworks", "a photo of fireworks exploding in the night sky"),
     // Weather and seasons
-    p("Rainy days", "a photo of a rainy day with raindrops and wet streets"),
-    p("Snowy days", "a photo of a snowy day with everything covered in snow"),
-    p("Foggy mornings", "a photo of a misty, foggy morning"),
-    p("Stormy skies", "a photo of dramatic, dark storm clouds"),
-    p("Autumn colors", "a photo of autumn leaves in orange and red"),
-    p("Spring blossoms", "a photo of cherry blossoms and spring flowers on trees"),
-    p("Summer days", "a photo of a bright, hot summer day"),
-    p("Rainbows", "a photo of a rainbow in the sky"),
-    p("Blue skies", "a photo of a clear blue sky with white clouds"),
+    look("Rainy days", "a photo of a rainy day with raindrops and wet streets"),
+    look("Snowy days", "a photo of a snowy day with everything covered in snow"),
+    look("Foggy mornings", "a photo of a misty, foggy morning"),
+    look("Stormy skies", "a photo of dramatic, dark storm clouds"),
+    look("Autumn colors", "a photo of autumn leaves in orange and red"),
+    look("Spring blossoms", "a photo of cherry blossoms and spring flowers on trees"),
+    look("Summer days", "a photo of a bright, hot summer day"),
+    look("Rainbows", "a photo of a rainbow in the sky"),
+    look("Blue skies", "a photo of a clear blue sky with white clouds"),
     // Places and scenes
-    p("Beach days", "a photo of a sandy beach by the sea"),
-    p("Ocean waves", "a photo of ocean waves crashing"),
-    p("Still waters", "a photo of a calm lake with mirror-like reflections"),
-    p("Waterfalls", "a photo of a waterfall"),
-    p("Rivers", "a photo of a river winding through the landscape"),
-    p("Mountain views", "a photo of a mountain landscape with high peaks"),
-    p("Forest walks", "a photo of a path through a green forest"),
-    p("Deserts", "a photo of a desert landscape with sand dunes"),
-    p("Fields and meadows", "a photo of open fields and meadows in the countryside"),
-    p("Gardens", "a photo of a lush, well-kept garden"),
-    p("City streets", "a photo of a busy city street"),
-    p("Skylines", "a photo of a city skyline with tall buildings"),
-    p("Architecture", "a photo of striking architecture and building facades"),
-    p("Old towns", "a photo of historic old town streets with old buildings"),
-    p("Bridges", "a photo of a bridge"),
-    p("Train journeys", "a photo of a train, a railway station or a view from a train window"),
-    p("Above the clouds", "a photo taken from an airplane window above the clouds"),
-    p("Road trips", "a photo of an open road on a road trip"),
-    p("Camping", "a photo of a tent at a campsite in nature"),
-    p("Cozy cafés", "a photo inside a cozy café"),
-    p("Bookshops and libraries", "a photo of shelves full of books in a bookshop or library"),
-    p("Museums and galleries", "a photo inside a museum or an art gallery"),
-    p("Markets", "a photo of a busy street market with stalls"),
-    p("At home", "a photo of a cozy living room at home"),
-    p("Window views", "a photo looking out through a window"),
-    p("Rooftops", "a photo of a view over the rooftops of a city"),
-    p("Harbors and boats", "a photo of boats moored in a harbor"),
-    p("Parks", "a photo of people relaxing in a green city park"),
-    p("Snowy peaks", "a photo of snow-capped mountain peaks"),
-    p("Islands", "a photo of a tropical island with palm trees and turquoise water"),
-    p("Churches and temples", "a photo of a church, cathedral or temple"),
-    p("Castles", "a photo of a castle"),
-    p("Lighthouses", "a photo of a lighthouse on the coast"),
-    p("Street art", "a photo of a colorful mural or graffiti on a wall"),
+    look("Beach days", "a photo of a sandy beach by the sea"),
+    look("Ocean waves", "a photo of ocean waves crashing"),
+    look("Still waters", "a photo of a calm lake with mirror-like reflections"),
+    look("Waterfalls", "a photo of a waterfall"),
+    look("Rivers", "a photo of a river winding through the landscape"),
+    look("Mountain views", "a photo of a mountain landscape with high peaks"),
+    look("Forest walks", "a photo of a path through a green forest"),
+    look("Deserts", "a photo of a desert landscape with sand dunes"),
+    look("Fields and meadows", "a photo of open fields and meadows in the countryside"),
+    look("Gardens", "a photo of a lush, well-kept garden"),
+    look("City streets", "a photo of a busy city street"),
+    look("Skylines", "a photo of a city skyline with tall buildings"),
+    look("Architecture", "a photo of striking architecture and building facades"),
+    look("Old towns", "a photo of historic old town streets with old buildings"),
+    look("Bridges", "a photo of a bridge"),
+    look("Train journeys", "a photo of a train, a railway station or a view from a train window"),
+    look("Above the clouds", "a photo taken from an airplane window above the clouds"),
+    look("Road trips", "a photo of an open road on a road trip"),
+    look("Camping", "a photo of a tent at a campsite in nature"),
+    look("Cozy cafés", "a photo inside a cozy café"),
+    look("Bookshops and libraries", "a photo of shelves full of books in a bookshop or library"),
+    look("Museums and galleries", "a photo inside a museum or an art gallery"),
+    look("Markets", "a photo of a busy street market with stalls"),
+    look("At home", "a photo of a cozy living room at home"),
+    look("Window views", "a photo looking out through a window"),
+    look("Rooftops", "a photo of a view over the rooftops of a city"),
+    look("Harbors and boats", "a photo of boats moored in a harbor"),
+    look("Parks", "a photo of people relaxing in a green city park"),
+    look("Snowy peaks", "a photo of snow-capped mountain peaks"),
+    look("Islands", "a photo of a tropical island with palm trees and turquoise water"),
+    look("Churches and temples", "a photo of a church, cathedral or temple"),
+    look("Castles", "a photo of a castle"),
+    look("Lighthouses", "a photo of a lighthouse on the coast"),
+    look("Street art", "a photo of a colorful mural or graffiti on a wall"),
     // Moments and activities
-    p("Celebrations", "a photo of people celebrating at a party"),
-    p("Birthdays", "a photo of a birthday cake with lit candles"),
-    p("Weddings", "a photo of a wedding with a bride and groom"),
-    p("Live music", "a photo of a band playing live music at a concert"),
-    p("Festivals", "a photo of a crowded outdoor festival"),
-    p("Dinners with friends", "a photo of friends sharing a meal around a table"),
-    p("Family time", "a photo of a family spending time together"),
-    p("Kids at play", "a photo of children playing"),
-    p("Little ones", "a photo of a baby"),
-    p("Selfies", "a selfie photo of a smiling face taken at arm's length"),
-    p("Group photos", "a photo of a group of friends posing together"),
-    p("Hiking", "a photo of people hiking on a mountain trail"),
-    p("On two wheels", "a photo of someone riding a bicycle"),
-    p("Swimming", "a photo of people swimming in a pool or the sea"),
-    p("Ski days", "a photo of skiing or snowboarding on a snowy slope"),
-    p("Surfing", "a photo of a surfer riding a wave"),
-    p("Game day", "a photo of a sports match in a stadium"),
-    p("Workouts", "a photo of someone working out at the gym"),
-    p("Yoga", "a photo of someone doing yoga"),
-    p("Reading time", "a photo of a person reading a book"),
-    p("Desk setups", "a photo of a desk with a laptop and a workspace"),
-    p("Making music", "a photo of someone playing a musical instrument"),
-    p("Art and making", "a photo of paintings, drawings and art supplies"),
-    p("Gardening", "a photo of someone gardening and planting"),
-    p("Cooking at home", "a photo of someone cooking in a home kitchen"),
-    p("Baking", "a photo of baking with dough, flour and a rolling pin"),
-    p("Picnics", "a photo of a picnic on a blanket in the grass"),
-    p("Christmas", "a photo of Christmas with a decorated tree and lights"),
-    p("Halloween", "a photo of Halloween with carved pumpkins and costumes"),
-    p("Graduation", "a photo of a graduation ceremony with caps and gowns"),
-    p("Dancing", "a photo of people dancing"),
-    p("Nights out", "a photo of friends having drinks at a bar at night"),
-    p("Slow mornings", "a photo of a slow, quiet morning with coffee in soft light"),
-    p("Fishing", "a photo of someone fishing"),
-    p("Sailing", "a photo of a sailboat on the water"),
+    look("Celebrations", "a photo of people celebrating at a party"),
+    look("Birthdays", "a photo of a birthday cake with lit candles"),
+    look("Weddings", "a photo of a wedding with a bride and groom"),
+    look("Live music", "a photo of a band playing live music at a concert"),
+    look("Festivals", "a photo of a crowded outdoor festival"),
+    look("Dinners with friends", "a photo of friends sharing a meal around a table"),
+    both("Family time", "a photo of a family spending time together", "love for family, parents, children and siblings"),
+    look("Kids at play", "a photo of children playing"),
+    look("Little ones", "a photo of a baby"),
+    look("Selfies", "a selfie photo of a smiling face taken at arm's length"),
+    look("Group photos", "a photo of a group of friends posing together"),
+    look("Hiking", "a photo of people hiking on a mountain trail"),
+    look("On two wheels", "a photo of someone riding a bicycle"),
+    look("Swimming", "a photo of people swimming in a pool or the sea"),
+    look("Ski days", "a photo of skiing or snowboarding on a snowy slope"),
+    look("Surfing", "a photo of a surfer riding a wave"),
+    look("Game day", "a photo of a sports match in a stadium"),
+    look("Workouts", "a photo of someone working out at the gym"),
+    look("Yoga", "a photo of someone doing yoga"),
+    look("Reading time", "a photo of a person reading a book"),
+    look("Desk setups", "a photo of a desk with a laptop and a workspace"),
+    look("Making music", "a photo of someone playing a musical instrument"),
+    look("Art and making", "a photo of paintings, drawings and art supplies"),
+    look("Gardening", "a photo of someone gardening and planting"),
+    look("Cooking at home", "a photo of someone cooking in a home kitchen"),
+    look("Baking", "a photo of baking with dough, flour and a rolling pin"),
+    look("Picnics", "a photo of a picnic on a blanket in the grass"),
+    look("Christmas", "a photo of Christmas with a decorated tree and lights"),
+    look("Halloween", "a photo of Halloween with carved pumpkins and costumes"),
+    look("Graduation", "a photo of a graduation ceremony with caps and gowns"),
+    look("Dancing", "a photo of people dancing"),
+    look("Nights out", "a photo of friends having drinks at a bar at night"),
+    look("Slow mornings", "a photo of a slow, quiet morning with coffee in soft light"),
+    look("Fishing", "a photo of someone fishing"),
+    look("Sailing", "a photo of a sailboat on the water"),
     // Food and drink
-    p("Coffee moments", "a photo of a cup of coffee"),
-    p("Tea time", "a photo of a cup of tea and a teapot"),
-    p("Breakfast", "a photo of breakfast with eggs, toast and fruit"),
-    p("Pizza night", "a photo of a pizza"),
-    p("Sushi", "a photo of sushi"),
-    p("Pasta", "a photo of a plate of pasta"),
-    p("Burgers", "a photo of a burger and fries"),
-    p("Sweet treats", "a photo of desserts, cakes and sweets"),
-    p("Ice cream", "a photo of an ice cream cone"),
-    p("Street food", "a photo of street food from a food stall"),
-    p("Fine dining", "a photo of an elegant plated dish at a fine restaurant"),
-    p("Fresh fruit", "a photo of fresh, colorful fruit"),
-    p("Cocktails", "a photo of a cocktail in a glass"),
-    p("Wine", "a photo of glasses of wine"),
-    p("Beer", "a photo of a glass of beer"),
-    p("Fresh bread", "a photo of bread and pastries from a bakery"),
-    p("Barbecue", "a photo of food grilling on a barbecue"),
+    look("Coffee moments", "a photo of a cup of coffee"),
+    look("Tea time", "a photo of a cup of tea and a teapot"),
+    look("Breakfast", "a photo of breakfast with eggs, toast and fruit"),
+    look("Pizza night", "a photo of a pizza"),
+    look("Sushi", "a photo of sushi"),
+    look("Pasta", "a photo of a plate of pasta"),
+    look("Burgers", "a photo of a burger and fries"),
+    look("Sweet treats", "a photo of desserts, cakes and sweets"),
+    look("Ice cream", "a photo of an ice cream cone"),
+    look("Street food", "a photo of street food from a food stall"),
+    look("Fine dining", "a photo of an elegant plated dish at a fine restaurant"),
+    look("Fresh fruit", "a photo of fresh, colorful fruit"),
+    look("Cocktails", "a photo of a cocktail in a glass"),
+    look("Wine", "a photo of glasses of wine"),
+    look("Beer", "a photo of a glass of beer"),
+    look("Fresh bread", "a photo of bread and pastries from a bakery"),
+    look("Barbecue", "a photo of food grilling on a barbecue"),
     // Animals
-    p("Dogs", "a photo of a dog"),
-    p("Cats", "a photo of a cat"),
-    p("Birds", "a photo of a bird"),
-    p("Horses", "a photo of a horse"),
-    p("Wildlife", "a photo of wild animals in nature"),
-    p("Farm animals", "a photo of cows, sheep or goats on a farm"),
-    p("Under the sea", "a photo of fish and sea life underwater"),
-    p("Little creatures", "a photo of a butterfly or a small insect up close"),
+    look("Dogs", "a photo of a dog"),
+    look("Cats", "a photo of a cat"),
+    look("Birds", "a photo of a bird"),
+    look("Horses", "a photo of a horse"),
+    look("Wildlife", "a photo of wild animals in nature"),
+    look("Farm animals", "a photo of cows, sheep or goats on a farm"),
+    look("Under the sea", "a photo of fish and sea life underwater"),
+    look("Little creatures", "a photo of a butterfly or a small insect up close"),
     // Moods
-    p("Cozy moments", "a cozy, warm and comfortable scene"),
-    p("Calm and quiet", "a calm, peaceful and quiet scene"),
-    p("Pure joy", "a photo of people laughing, full of joy"),
-    p("Moody", "a moody, melancholic scene with muted colors"),
-    p("Love", "a photo of a romantic moment between a couple"),
-    p("Nostalgia", "a nostalgic photo with a faded, vintage look"),
-    p("Adventure", "a photo of an adventurous journey through wild landscapes"),
-    p("Solitude", "a photo of a lone person in a vast, empty landscape"),
-    p("Playful", "a playful, fun and silly scene"),
-    p("Dreamy", "a dreamy, soft and hazy scene"),
-    p("Awe", "a photo of an awe-inspiring view that feels enormous"),
+    look("Cozy moments", "a cozy, warm and comfortable scene"),
+    both("Calm and quiet", "a calm, peaceful and quiet scene", "calm, peace and quiet"),
+    both("Pure joy", "a photo of people laughing, full of joy", "joy, happiness and laughter"),
+    both("Melancholy", "a moody, melancholic scene with muted colors", "sadness and melancholy"),
+    both("Love", "a photo of a romantic moment between a couple", "being in love and loving someone deeply"),
+    both("Nostalgia", "a nostalgic photo with a faded, vintage look", "nostalgia and memories of the past"),
+    look("Adventure", "a photo of an adventurous journey through wild landscapes"),
+    both("Solitude", "a photo of a lone person in a vast, empty landscape", "peaceful solitude, enjoying time alone"),
+    look("Playful", "a playful, fun and silly scene"),
+    look("Dreamy", "a dreamy, soft and hazy scene"),
+    both("Awe", "a photo of an awe-inspiring view that feels enormous", "awe and wonder at the world and the universe"),
     // Style and subject
-    p("Black and white", "a black and white photo"),
-    p("Minimal", "a minimalist photo with lots of empty space"),
-    p("Bursts of color", "a vividly colorful photo full of bright colors"),
-    p("Pastels", "a photo in soft pastel colors"),
-    p("Reflections", "a photo of reflections in water, glass or a mirror"),
-    p("Symmetry", "a perfectly symmetrical photo"),
-    p("Up close", "a macro close-up photo of tiny details"),
-    p("Portraits", "a portrait photo of a person's face"),
-    p("Street life", "a candid street photo of strangers going about their day"),
-    p("Patterns and textures", "a photo of repeating patterns and textures"),
-    p("Flowers", "a close-up photo of flowers"),
-    p("Green leaves", "a photo of houseplants and green leaves"),
-    p("Trees", "a photo of a single big tree"),
-    p("Cars", "a photo of a car"),
-    p("Books", "a photo of books"),
-    p("Handwritten", "a photo of handwritten notes or a letter"),
-    p("Words to remember", "a photo of a printed quote or a page of text"),
-    p("Signs", "a photo of a street sign or a shop sign"),
-    p("Receipts and documents", "a photo of a receipt or a paper document"),
+    look("Black and white", "a black and white photo"),
+    look("Minimal", "a minimalist photo with lots of empty space"),
+    look("Bursts of color", "a vividly colorful photo full of bright colors"),
+    look("Pastels", "a photo in soft pastel colors"),
+    look("Reflections", "a photo of reflections in water, glass or a mirror"),
+    look("Symmetry", "a perfectly symmetrical photo"),
+    look("Up close", "a macro close-up photo of tiny details"),
+    look("Portraits", "a portrait photo of a person's face"),
+    look("Street life", "a candid street photo of strangers going about their day"),
+    look("Patterns and textures", "a photo of repeating patterns and textures"),
+    look("Flowers", "a close-up photo of flowers"),
+    look("Green leaves", "a photo of houseplants and green leaves"),
+    look("Trees", "a photo of a single big tree"),
+    look("Cars", "a photo of a car"),
+    look("Books", "a photo of books"),
+    look("Handwritten", "a photo of handwritten notes or a letter"),
+    look("Words to remember", "a photo of a printed quote or a page of text"),
+    look("Signs", "a photo of a street sign or a shop sign"),
+    look("Receipts and documents", "a photo of a receipt or a paper document"),
+    // What the words say (quotes, notes, posts): read from the text in the image
+    meaning("Grief and healing", "grief after losing someone, and slowly healing"),
+    meaning("Missing someone", "missing someone who is far away or gone"),
+    meaning("Loneliness", "feeling lonely and alone, even around people"),
+    meaning("Heartbreak", "heartbreak after a breakup"),
+    meaning("Hope", "hope that things will get better"),
+    meaning("Be gentle with yourself", "being gentle, soft and kind to yourself"),
+    meaning("Friendship", "friendship and best friends"),
+    meaning("Growing up", "growing up, childhood and getting older"),
+    meaning("Finding home", "longing for home and a place to belong"),
+    meaning("Faith", "faith, God and prayer"),
+    meaning("Courage", "courage and being brave when afraid"),
+    meaning("Letting go", "letting go, moving on and endings"),
+    meaning("A busy mind", "anxiety and an overwhelmed, restless mind"),
+    meaning("Gratitude", "gratitude and appreciating the small things"),
+    meaning("New beginnings", "change, new beginnings and starting over"),
+    meaning("On writing", "writing, poetry and the life of a writer"),
+    meaning("Myths and legends", "Greek myths, gods and legends"),
+    meaning("From great writers", "a quote from a famous author, poet or philosopher"),
+    meaning("Made me laugh", "a funny joke or something silly"),
+    meaning("Life lessons", "advice about how to live a good life"),
+    meaning("Dreams", "dreams and wishes for the future"),
+    meaning("Running on empty", "exhaustion, burnout and being tired of everything"),
+    meaning("Kindness", "being kind to other people"),
+    meaning("Recipes", "a recipe with ingredients and cooking steps"),
 ];
 
 /// How sure a match must be. See [`discover`].
@@ -179,8 +217,6 @@ pub const VOCABULARY: &[Phrase] = &[
 pub struct Params {
     /// Robust standard deviations (MAD) above the phrase's median over this library.
     pub z: f32,
-    /// Robust standard deviations above the median of every photo–phrase match (nearly all non-matches).
-    pub floor_sigmas: f32,
     /// A photo joins at most this many themes: its strongest.
     pub top_k: usize,
     /// Fewest photos a theme may have (larger libraries need one in 400).
@@ -190,7 +226,14 @@ pub struct Params {
     pub merge_jaccard: f32,
 }
 
-pub const PARAMS: Params = Params { z: 1.5, floor_sigmas: 3.0, top_k: 3, min_theme: 6, max_themes: 40, merge_jaccard: 0.5 };
+pub const PARAMS: Params = Params { z: 1.5, top_k: 3, min_theme: 6, max_themes: 40, merge_jaccard: 0.5 };
+
+/// The floor of the pictures' reading, in robust standard deviations: at 2, a rain-on-a-leaf photo joined
+/// "Rainy days" and a gas pump "Cars" on 400 Unsplash photos; at 3, every member of every theme was right.
+pub const LOOK_FLOOR: f32 = 3.0;
+/// The floor of the words' reading. Text about anything is closer to text about anything else than pictures
+/// are to pictures, so all matches crowd together and 3 left a library of 241 quotes with one theme.
+pub const MEANING_FLOOR: f32 = 2.0;
 
 /// A theme found in a library.
 #[derive(Clone, Debug, PartialEq)]
@@ -202,40 +245,38 @@ pub struct Theme {
     pub score: f32,
 }
 
-/// The themes among `photos` (L2-normalized image vectors) for `phrases` (L2-normalized text vectors of the
-/// same model, titled by `titles`), strongest first.
-pub fn discover(photos: &[Vec<f32>], phrases: &[Vec<f32>], titles: &[&str], params: &Params) -> Vec<Theme> {
-    let (n, m) = (photos.len(), phrases.len());
-    if n == 0 || m == 0 {
-        return Vec::new();
-    }
-    // c[i * m + p]: how well photo i matches phrase p.
-    let c: Vec<f32> = photos.par_iter().flat_map_iter(|v| phrases.iter().map(move |t| v.iter().zip(t).map(|(a, b)| a * b).sum::<f32>())).collect();
-    // Center and spread of the non-matches: median and MAD, which the matches themselves cannot drag along
-    // (a library that is half dogs still finds its dogs).
-    let (all_center, all_spread) = center_spread(c.clone());
-    if all_spread < FLAT {
-        return Vec::new(); // every match the same: nothing stands out
-    }
-    let floor = all_center + params.floor_sigmas * all_spread;
-    let per_phrase: Vec<(f32, f32)> = (0..m).into_par_iter().map(|p| center_spread((0..n).map(|i| c[i * m + p]).collect())).collect();
-    let z = |i: usize, p: usize| {
-        let (center, spread) = per_phrase[p];
-        if spread < FLAT { f32::NEG_INFINITY } else { (c[i * m + p] - center) / spread }
-    };
-    let mut members: Vec<Vec<(usize, f32)>> = vec![Vec::new(); m];
-    let mut best: Vec<(usize, f32)> = Vec::with_capacity(m);
-    for i in 0..n {
-        best.clear();
-        best.extend((0..m).map(|p| (p, z(i, p))));
-        best.sort_by(|a, b| b.1.total_cmp(&a.1));
-        for &(p, zp) in best.iter().take(params.top_k) {
-            if zp >= params.z && c[i * m + p] >= floor {
-                members[p].push((i, zp));
+/// One reading of the library: vectors of the photos it can read, and of the phrases, in one model's space.
+pub struct Channel<'a> {
+    /// `(photo index, L2-normalized vector)` for the photos this reading has (not every photo has words).
+    pub photos: &'a [(usize, Vec<f32>)],
+    /// Per phrase, in vocabulary order: its L2-normalized vector here, or `None` when it has no form here.
+    pub phrases: &'a [Option<Vec<f32>>],
+    /// A match must clear the median of every photo–phrase match here (nearly all non-matches) by this many
+    /// robust standard deviations: [`LOOK_FLOOR`] or [`MEANING_FLOOR`].
+    pub floor_sigmas: f32,
+}
+
+/// The themes among `photo_count` photos, read through `channels`, named by `titles` (vocabulary order),
+/// strongest first. Each reading keeps its own statistics, so models with different score scales combine.
+pub fn discover(channels: &[Channel], titles: &[&str], photo_count: usize, params: &Params) -> Vec<Theme> {
+    // Per photo, its candidate themes: (phrase, z), the best z when both readings match.
+    let mut candidates: Vec<Vec<(usize, f32)>> = vec![Vec::new(); photo_count];
+    for ch in channels {
+        for (i, p, z) in matches(ch, params) {
+            match candidates[i].iter_mut().find(|c| c.0 == p) {
+                Some(c) => c.1 = c.1.max(z),
+                None => candidates[i].push((p, z)),
             }
         }
     }
-    let min = params.min_theme.max(n / 400);
+    let mut members: Vec<Vec<(usize, f32)>> = vec![Vec::new(); titles.len()];
+    for (i, mut cs) in candidates.into_iter().enumerate() {
+        cs.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (p, z) in cs.into_iter().take(params.top_k) {
+            members[p].push((i, z));
+        }
+    }
+    let min = params.min_theme.max(photo_count / 400);
     let mut themes: Vec<Theme> = members
         .into_iter()
         .enumerate()
@@ -260,6 +301,42 @@ pub fn discover(photos: &[Vec<f32>], phrases: &[Vec<f32>], titles: &[&str], para
         }
     }
     kept.into_iter().map(|(t, _)| t).collect()
+}
+
+/// `(photo index, phrase, z)` for every match in one reading that clears both bars and is among the photo's
+/// `top_k` there.
+fn matches(ch: &Channel, params: &Params) -> Vec<(usize, usize, f32)> {
+    let present: Vec<(usize, &Vec<f32>)> = ch.phrases.iter().enumerate().filter_map(|(p, v)| v.as_ref().map(|v| (p, v))).collect();
+    let (n, m) = (ch.photos.len(), present.len());
+    if n == 0 || m == 0 {
+        return Vec::new();
+    }
+    // c[i * m + k]: how well photo i matches present phrase k.
+    let c: Vec<f32> = ch.photos.par_iter().flat_map_iter(|(_, v)| present.iter().map(move |(_, t)| v.iter().zip(*t).map(|(a, b)| a * b).sum::<f32>())).collect();
+    // Center and spread of the non-matches: median and MAD, which the matches themselves cannot drag along
+    // (a library that is half dogs still finds its dogs).
+    let (all_center, all_spread) = center_spread(c.clone());
+    if all_spread < FLAT {
+        return Vec::new(); // every match the same: nothing stands out
+    }
+    let floor = all_center + ch.floor_sigmas * all_spread;
+    let per_phrase: Vec<(f32, f32)> = (0..m).into_par_iter().map(|k| center_spread((0..n).map(|i| c[i * m + k]).collect())).collect();
+    let mut out = Vec::new();
+    let mut zs: Vec<(usize, f32)> = Vec::with_capacity(m);
+    for (i, (photo, _)) in ch.photos.iter().enumerate() {
+        zs.clear();
+        zs.extend((0..m).map(|k| {
+            let (center, spread) = per_phrase[k];
+            (k, if spread < FLAT { f32::NEG_INFINITY } else { (c[i * m + k] - center) / spread })
+        }));
+        zs.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for &(k, z) in zs.iter().take(params.top_k) {
+            if z >= params.z && c[i * m + k] >= floor {
+                out.push((*photo, present[k].0, z));
+            }
+        }
+    }
+    out
 }
 
 /// Below this spread, values are all the same.
@@ -307,6 +384,13 @@ mod tests {
         (0..n).map(|_| unit((0..DIM).map(|d| if d < 2 { 0.05 * noise(seed) } else { noise(seed) }).collect())).collect()
     }
 
+    /// One reading over `photos` (indices in order) with every phrase present.
+    fn one(photos: &[Vec<f32>], phrases: &[Vec<f32>], titles: &[&str], params: &Params) -> Vec<Theme> {
+        let photos: Vec<(usize, Vec<f32>)> = photos.iter().cloned().enumerate().collect();
+        let phrases: Vec<Option<Vec<f32>>> = phrases.iter().cloned().map(Some).collect();
+        discover(&[Channel { photos: &photos, phrases: &phrases, floor_sigmas: LOOK_FLOOR }], titles, photos.len(), params)
+    }
+
     fn titles(ts: &[Theme]) -> Vec<&str> {
         ts.iter().map(|t| t.title.as_str()).collect()
     }
@@ -316,7 +400,7 @@ mod tests {
         let mut seed = 1;
         let mut photos = near(&axis(0), 10, &mut seed);
         photos.extend(background(30, &mut seed));
-        let found = discover(&photos, &[axis(0), axis(1)], &["Beach days", "Snowy days"], &PARAMS);
+        let found = one(&photos, &[axis(0), axis(1)], &["Beach days", "Snowy days"], &PARAMS);
         assert_eq!(titles(&found), ["Beach days"]);
         let mut members: Vec<usize> = found[0].members.iter().map(|m| m.0).collect();
         members.sort();
@@ -327,7 +411,7 @@ mod tests {
     fn a_phrase_nothing_matches_makes_no_theme() {
         let mut seed = 2;
         let photos = background(40, &mut seed);
-        assert!(discover(&photos, &[axis(0), axis(1)], &["Beach days", "Snowy days"], &PARAMS).is_empty());
+        assert!(one(&photos, &[axis(0), axis(1)], &["Beach days", "Snowy days"], &PARAMS).is_empty());
     }
 
     #[test]
@@ -335,13 +419,13 @@ mod tests {
         let mut seed = 3;
         let mut photos = near(&axis(0), 3, &mut seed);
         photos.extend(background(30, &mut seed));
-        assert!(discover(&photos, &[axis(0)], &["Beach days"], &PARAMS).is_empty());
+        assert!(one(&photos, &[axis(0)], &["Beach days"], &PARAMS).is_empty());
     }
 
     #[test]
     fn identical_vectors_do_not_make_nan_themes() {
         let photos = vec![axis(0); 20];
-        assert!(discover(&photos, &[axis(0), axis(1)], &["Beach days", "Snowy days"], &PARAMS).is_empty());
+        assert!(one(&photos, &[axis(0), axis(1)], &["Beach days", "Snowy days"], &PARAMS).is_empty());
     }
 
     #[test]
@@ -350,7 +434,7 @@ mod tests {
         let mut photos = near(&axis(0), 10, &mut seed);
         photos.extend(background(30, &mut seed));
         let twin = unit(axis(0).iter().zip(axis(1)).map(|(a, b)| a + 0.05 * b).collect());
-        let found = discover(&photos, &[axis(0), twin], &["Beach days", "Seaside"], &PARAMS);
+        let found = one(&photos, &[axis(0), twin], &["Beach days", "Seaside"], &PARAMS);
         assert_eq!(found.len(), 1, "{:?}", titles(&found));
     }
 
@@ -367,11 +451,50 @@ mod tests {
         photos.push(unit((0..DIM).map(|d| if d < 5 { 1.0 } else { 0.0 }).collect()));
         let phrases: Vec<Vec<f32>> = (0..5).map(axis).collect();
         let joined = |top_k| {
-            let found = discover(&photos, &phrases, &["A", "B", "C", "D", "E"], &Params { top_k, ..PARAMS });
+            let found = one(&photos, &phrases, &["A", "B", "C", "D", "E"], &Params { top_k, ..PARAMS });
             found.iter().filter(|t| t.members.iter().any(|m| m.0 == everywhere)).count()
         };
         assert!(joined(5) > 3, "control: it does match all five");
         assert!(joined(PARAMS.top_k) <= PARAMS.top_k);
+    }
+
+    #[test]
+    fn a_theme_found_in_both_readings_counts_each_photo_once() {
+        let mut seed = 8;
+        let mut pics = near(&axis(0), 8, &mut seed);
+        pics.extend(background(30, &mut seed));
+        let words = pics.clone();
+        let pics: Vec<(usize, Vec<f32>)> = pics.into_iter().enumerate().collect();
+        let words: Vec<(usize, Vec<f32>)> = words.into_iter().enumerate().collect();
+        let phrases = vec![Some(axis(0))];
+        let found = discover(&[Channel { photos: &pics, phrases: &phrases, floor_sigmas: LOOK_FLOOR }, Channel { photos: &words, phrases: &phrases, floor_sigmas: MEANING_FLOOR }], &["Love"], 38, &PARAMS);
+        assert_eq!(found[0].members.len(), 8);
+    }
+
+    #[test]
+    fn each_reading_clears_its_own_floor() {
+        let mut seed = 10;
+        let mut photos = near(&axis(0), 8, &mut seed);
+        photos.extend(background(40, &mut seed));
+        let photos: Vec<(usize, Vec<f32>)> = photos.into_iter().enumerate().collect();
+        let phrases = vec![Some(axis(0))];
+        let at = |floor_sigmas| discover(&[Channel { photos: &photos, phrases: &phrases, floor_sigmas }], &["Love"], 48, &PARAMS).len();
+        assert_eq!((at(MEANING_FLOOR), at(1000.0)), (1, 0));
+    }
+
+    #[test]
+    fn a_theme_can_come_from_the_words_alone() {
+        let mut seed = 9;
+        // Pictures say nothing; only photos 0..28 have words, and those of photos 20..28 say "Love".
+        let pics: Vec<(usize, Vec<f32>)> = background(40, &mut seed).into_iter().enumerate().collect();
+        let mut words: Vec<(usize, Vec<f32>)> = near(&axis(0), 8, &mut seed).into_iter().enumerate().map(|(i, v)| (i + 20, v)).collect();
+        words.extend(background(20, &mut seed).into_iter().enumerate());
+        let (no_look, meaning) = (vec![None], vec![Some(axis(0))]);
+        let found = discover(&[Channel { photos: &pics, phrases: &no_look, floor_sigmas: LOOK_FLOOR }, Channel { photos: &words, phrases: &meaning, floor_sigmas: MEANING_FLOOR }], &["Love"], 40, &PARAMS);
+        assert_eq!(titles(&found), ["Love"]);
+        let mut got: Vec<usize> = found[0].members.iter().map(|m| m.0).collect();
+        got.sort();
+        assert_eq!(got, (20..28).collect::<Vec<_>>(), "indices are the library's, not the reading's");
     }
 
     #[test]
@@ -380,7 +503,10 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for p in VOCABULARY {
             assert!(seen.insert(p.title.to_lowercase()), "{} twice", p.title);
-            assert!(!p.prompt.trim().is_empty() && p.prompt.starts_with("a "), "{}: {}", p.title, p.prompt);
+            assert!(p.look.is_some() || p.meaning.is_some(), "{} is read nowhere", p.title);
+            if let Some(look) = p.look {
+                assert!(look.starts_with("a "), "{}: {look}", p.title);
+            }
         }
     }
 }

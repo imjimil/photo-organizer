@@ -78,9 +78,9 @@
 - Consumes: Task 1 `discover`, `VOCABULARY`, `PARAMS`; existing `load_image_text_embedder(&ModelConfig, &Path)`, `Store::open`, `Store::vector`, `Store::visible_hashes`, `Store::images_for_hash`.
 - Produces: calibrated `PARAMS`; evidence recorded in this plan under "Calibration notes".
 
-- [ ] **Step 1:** Probe: `cargo run --release -p opal-core --example themes_probe -- <db copy> <models dir> <config toml>` prints each theme: title, count, mean z, and member file paths; plus, per vocabulary phrase, its top-5 c and z. Run on a copy of the app's DB (demo library, Best pack) in the scratchpad. Check free memory first (16 GB Mac rule).
-- [ ] **Step 2:** Look at the member photos of every theme (Read the images). Tune PARAMS and reword or drop phrases until: no theme has an obviously wrong member in its first 12, no generic titles, and the library yields at least 8 themes. Record the before/after per change in "Calibration notes".
-- [ ] **Step 3:** Repeat once with the Compact config to confirm the floor is scale-free (themes similar, not empty, not flooded).
+- [x] **Step 1:** Probe: `cargo run --release -p opal-core --example themes_probe -- <db copy> <models dir> <config toml>` prints each theme: title, count, mean z, and member file paths; plus, per vocabulary phrase, its top-5 c and z. Run on a copy of the app's DB (demo library, Best pack) in the scratchpad. Check free memory first (16 GB Mac rule).
+- [x] **Step 2:** Look at the member photos of every theme (Read the images). Tune PARAMS and reword or drop phrases until: no theme has an obviously wrong member in its first 12, no generic titles, and the library yields at least 8 themes. Record the before/after per change in "Calibration notes".
+- [x] **Step 3:** Repeat once with the Compact config to confirm the floor is scale-free (themes similar, not empty, not flooded).
 - [ ] **Step 4:** Unit tests still pass. Commit `tune(themes): calibrate thresholds and wording on a real library`.
 
 ### Task 3: Store: phrase cache, vector stream, themes and corrections
@@ -157,4 +157,27 @@
 
 ## Calibration notes
 
-(Filled in by Task 2.)
+Probe: `themes_probe db|dir <source> <models dir> <models.toml> <cache dir>` (writes a contact sheet per theme).
+Judged by looking at every theme's photos (pictures) or reading its OCR text (words).
+
+1. **Demo library (244 quote screenshots), pictures only, z 1.5 / floor 3: 0 themes.** Screenshots of text
+   look alike, so nothing stands out in the pictures. The words are what these photos are about.
+   → **Two readings.** `Phrase` gained `look` (SigLIP2 text tower vs image vectors) and `meaning`
+   (text model query vs the OCR text vector); `discover` takes one `Channel` per reading, each with its own
+   statistics. A photo found by both counts once, with the better z. 24 meaning-only phrases added
+   (Grief and healing, Missing someone, Finding home, Faith, …); 7 moods read both ways.
+2. **400 random Unsplash Lite photos, Best, floor 3: 11 themes, 110 photos, every member right** (Dogs,
+   Flowers, Starry skies, Cats, Snowy peaks, Mountain views, Waterfalls, Still waters, Ocean waves, Golden
+   hour). "Sunrises" held sunsets: the model cannot tell them apart → one phrase, "Sunrise and sunset".
+3. **Same, floor 2: 38 themes, 326 photos, wrong members** (Rainy days: a road, leaves; Cars: a gas pump,
+   skyscrapers; Dogs: a red panda). Floor 3 stays for pictures.
+4. **Demo words, floor 3: 1 theme; floor 2: 13 themes, 80 photos**, every theme on-topic when its text is read
+   (weakest member: a "saddest movies" list in Heartbreak). Text vectors crowd together, so the words' floor is
+   its own: `LOOK_FLOOR = 3.0`, `MEANING_FLOOR = 2.0`, a field of `Channel`.
+5. **Compact (siglip2-base) on the Unsplash set: 12 themes, 95 photos, all right** (adds Deserts). Same
+   thresholds work: the floor is scale-free.
+6. **500 random COCO val2017 snapshots, Best: 10 themes, 106 photos, all right** (Cats, Ski days, Pizza
+   night, Signs, Horses, Surfing, City streets, Wildlife, Desk setups, Birds).
+
+`PARAMS` unchanged otherwise (z 1.5, top_k 3, min 6). About a quarter of photos land in a theme: by design,
+better a theme missing than a wrong one.
