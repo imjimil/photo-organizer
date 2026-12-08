@@ -19,6 +19,7 @@ export type MenuId =
   | 'view-people'
   | 'view-themes'
   | 'shortcuts'
+  | 'welcome'
   | 'sidebar'
   | 'palette'
 

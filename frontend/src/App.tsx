@@ -18,6 +18,7 @@ import { Duplicates } from './components/Duplicates'
 import { Places } from './components/Places'
 import { Memories } from './components/Memories'
 import { Themes } from './components/Themes'
+import { WelcomeSheet } from './components/WelcomeSheet'
 import { memoryDates } from './lib/memories'
 import { placeQuery } from './lib/places'
 import { namedLike, personQuery } from './lib/people'
@@ -123,6 +124,9 @@ export default function App() {
   const topbar = useRef<HTMLDivElement>(null)
   const [topH, setTopH] = useState(52)
   const [shortcuts, setShortcuts] = useState(false)
+  /** The welcome sheet: shown on first run (no folders, never continued), or from Help. */
+  const [welcomed, setWelcomed] = useState(() => localStorage.getItem('opal.welcomed') !== null)
+  const [welcomeAgain, setWelcomeAgain] = useState(false)
   const [palette, setPalette] = useState(false)
   const [attention, setAttention] = useState<Failure[] | null | false>(false)
   const [prefs, setPrefs] = useState<Settings | null>(null)
@@ -942,6 +946,9 @@ export default function App() {
       case 'shortcuts':
         setShortcuts(true)
         break
+      case 'welcome':
+        setWelcomeAgain(true)
+        break
       case 'sidebar':
         toggleSidebar()
         break
@@ -1694,6 +1701,17 @@ export default function App() {
         />
       )}
       {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
+      {(welcomeAgain || (!welcomed && sources?.length === 0)) && (
+        <WelcomeSheet
+          missingBytes={models?.missingBytes ?? 0}
+          onContinue={() => {
+            localStorage.setItem('opal.welcomed', '1')
+            setWelcomed(true)
+            setWelcomeAgain(false)
+            if (models && models.missingBytes > 0 && !download.running) startDownload()
+          }}
+        />
+      )}
       {attention !== false && (
         <AttentionSheet
           failures={attention}

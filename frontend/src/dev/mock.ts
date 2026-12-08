@@ -438,6 +438,8 @@ export const mock: Api = {
     a.ids = a.ids.filter((i) => !ids.includes(i))
   },
   async sources() {
+    // `?first` previews first run: no folders yet.
+    if (new URLSearchParams(location.search).has('first')) return []
     return [
       { id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1 },
       { id: 's2', name: 'Instagram saves', path: '/Volumes/Archive/Instagram saves', online: false, lastScanAt: 1 },

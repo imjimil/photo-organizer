@@ -85,6 +85,6 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
     let window = Submenu::with_items(app, "Window", true, &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, Some("Zoom"))?])?;
-    let help = Submenu::with_items(app, "Help", true, &[&item(app, "shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?])?;
+    let help = Submenu::with_items(app, "Help", true, &[&item(app, "welcome", "Welcome to Opal", None)?, &item(app, "shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?])?;
     Menu::with_items(app, &[&opal, &file, &edit, &view, &window, &help])
 }
