@@ -13,7 +13,8 @@ next to it. A `.p12` or profile becomes a secret as one line of base64: `base64 
 
 ## Each release
 
-1. Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Cargo.toml`), commit, push.
+1. Bump `version` in `src-tauri/tauri.conf.json` (and `package.json`, `src-tauri/Cargo.toml`) and add a `## <version>`
+   entry to `CHANGELOG.md`: it becomes the release notes and TestFlight's What to Test. Commit, push.
 2. `git tag v0.1.0 && git push origin v0.1.0`. The release workflow builds a **draft** release.
 3. Try the installers from the draft, then press **Publish**. The website's Download button links to the
    latest published release.

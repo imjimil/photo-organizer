@@ -68,6 +68,15 @@ jobs:
           printf '%s\n' "$APPLE_API_PRIVATE_KEY" > ~/private_keys/AuthKey_$APPLE_API_KEY.p8
           xcrun altool --upload-app --type macos --file Opal.pkg --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER"
 
+      - name: TestFlight notes from CHANGELOG.md
+        if: inputs.upload
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          python3 -m pip install --quiet --break-system-packages 'pyjwt[crypto]'
+          python3 .github/scripts/testflight_notes.py "$(jq -r .identifier src-tauri/tauri.conf.json)" "$GITHUB_RUN_NUMBER" "$(jq -r .version src-tauri/tauri.conf.json)"
+
   microsoft-store:
     runs-on: windows-latest
     steps:
