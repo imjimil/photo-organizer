@@ -245,15 +245,33 @@ pub struct Theme {
     pub score: f32,
 }
 
-/// One reading of the library: vectors of the photos it can read, and of the phrases, in one model's space.
-pub struct Channel<'a> {
-    /// `(photo index, L2-normalized vector)` for the photos this reading has (not every photo has words).
-    pub photos: &'a [(usize, Vec<f32>)],
-    /// Per phrase, in vocabulary order: its L2-normalized vector here, or `None` when it has no form here.
-    pub phrases: &'a [Option<Vec<f32>>],
-    /// A match must clear the median of every photo–phrase match here (nearly all non-matches) by this many
-    /// robust standard deviations: [`LOOK_FLOOR`] or [`MEANING_FLOOR`].
-    pub floor_sigmas: f32,
+/// One reading of the library: the photos it can read, each scored against every phrase it has a form for.
+/// Filled a page of vectors at a time, so a library's vectors are never in memory at once, only its scores.
+pub struct Channel {
+    /// Vocabulary index of each column, and that phrase's L2-normalized vector here.
+    phrases: Vec<(usize, Vec<f32>)>,
+    /// Library index of each row.
+    photos: Vec<usize>,
+    /// Cosine similarity of row photo and column phrase, row-major.
+    scores: Vec<f32>,
+    floor_sigmas: f32,
+}
+
+impl Channel {
+    /// A reading with no photos yet. `phrases[p]` is vocabulary phrase p's L2-normalized vector here, `None`
+    /// when it has no form here. A match must clear the median of every photo–phrase match (nearly all
+    /// non-matches) by `floor_sigmas` robust standard deviations: [`LOOK_FLOOR`] or [`MEANING_FLOOR`].
+    pub fn new(phrases: &[Option<Vec<f32>>], floor_sigmas: f32) -> Channel {
+        let phrases = phrases.iter().enumerate().filter_map(|(p, v)| v.clone().map(|v| (p, v))).collect();
+        Channel { phrases, photos: Vec::new(), scores: Vec::new(), floor_sigmas }
+    }
+
+    /// Scores `(library index, L2-normalized vector)` photos (not every photo has words to read).
+    pub fn add(&mut self, page: &[(usize, Vec<f32>)]) {
+        let phrases = &self.phrases;
+        self.scores.par_extend(page.par_iter().flat_map_iter(|(_, v)| phrases.iter().map(move |(_, t)| v.iter().zip(t).map(|(a, b)| a * b).sum::<f32>())));
+        self.photos.extend(page.iter().map(|(i, _)| *i));
+    }
 }
 
 /// The themes among `photo_count` photos, read through `channels`, named by `titles` (vocabulary order),
@@ -306,13 +324,10 @@ pub fn discover(channels: &[Channel], titles: &[&str], photo_count: usize, param
 /// `(photo index, phrase, z)` for every match in one reading that clears both bars and is among the photo's
 /// `top_k` there.
 fn matches(ch: &Channel, params: &Params) -> Vec<(usize, usize, f32)> {
-    let present: Vec<(usize, &Vec<f32>)> = ch.phrases.iter().enumerate().filter_map(|(p, v)| v.as_ref().map(|v| (p, v))).collect();
-    let (n, m) = (ch.photos.len(), present.len());
+    let (n, m, c) = (ch.photos.len(), ch.phrases.len(), &ch.scores);
     if n == 0 || m == 0 {
         return Vec::new();
     }
-    // c[i * m + k]: how well photo i matches present phrase k.
-    let c: Vec<f32> = ch.photos.par_iter().flat_map_iter(|(_, v)| present.iter().map(move |(_, t)| v.iter().zip(*t).map(|(a, b)| a * b).sum::<f32>())).collect();
     // Center and spread of the non-matches: median and MAD, which the matches themselves cannot drag along
     // (a library that is half dogs still finds its dogs).
     let (all_center, all_spread) = center_spread(c.clone());
@@ -323,7 +338,7 @@ fn matches(ch: &Channel, params: &Params) -> Vec<(usize, usize, f32)> {
     let per_phrase: Vec<(f32, f32)> = (0..m).into_par_iter().map(|k| center_spread((0..n).map(|i| c[i * m + k]).collect())).collect();
     let mut out = Vec::new();
     let mut zs: Vec<(usize, f32)> = Vec::with_capacity(m);
-    for (i, (photo, _)) in ch.photos.iter().enumerate() {
+    for (i, photo) in ch.photos.iter().enumerate() {
         zs.clear();
         zs.extend((0..m).map(|k| {
             let (center, spread) = per_phrase[k];
@@ -332,7 +347,7 @@ fn matches(ch: &Channel, params: &Params) -> Vec<(usize, usize, f32)> {
         zs.sort_by(|a, b| b.1.total_cmp(&a.1));
         for &(k, z) in zs.iter().take(params.top_k) {
             if z >= params.z && c[i * m + k] >= floor {
-                out.push((*photo, present[k].0, z));
+                out.push((*photo, ch.phrases[k].0, z));
             }
         }
     }
@@ -386,9 +401,13 @@ mod tests {
 
     /// One reading over `photos` (indices in order) with every phrase present.
     fn one(photos: &[Vec<f32>], phrases: &[Vec<f32>], titles: &[&str], params: &Params) -> Vec<Theme> {
-        let photos: Vec<(usize, Vec<f32>)> = photos.iter().cloned().enumerate().collect();
-        let phrases: Vec<Option<Vec<f32>>> = phrases.iter().cloned().map(Some).collect();
-        discover(&[Channel { photos: &photos, phrases: &phrases, floor_sigmas: LOOK_FLOOR }], titles, photos.len(), params)
+        discover(&[reading(photos.iter().cloned().enumerate().collect(), &phrases.iter().cloned().map(Some).collect::<Vec<_>>(), LOOK_FLOOR)], titles, photos.len(), params)
+    }
+
+    fn reading(photos: Vec<(usize, Vec<f32>)>, phrases: &[Option<Vec<f32>>], floor_sigmas: f32) -> Channel {
+        let mut ch = Channel::new(phrases, floor_sigmas);
+        ch.add(&photos);
+        ch
     }
 
     fn titles(ts: &[Theme]) -> Vec<&str> {
@@ -467,7 +486,7 @@ mod tests {
         let pics: Vec<(usize, Vec<f32>)> = pics.into_iter().enumerate().collect();
         let words: Vec<(usize, Vec<f32>)> = words.into_iter().enumerate().collect();
         let phrases = vec![Some(axis(0))];
-        let found = discover(&[Channel { photos: &pics, phrases: &phrases, floor_sigmas: LOOK_FLOOR }, Channel { photos: &words, phrases: &phrases, floor_sigmas: MEANING_FLOOR }], &["Love"], 38, &PARAMS);
+        let found = discover(&[reading(pics.clone(), &phrases, LOOK_FLOOR), reading(words.clone(), &phrases, MEANING_FLOOR)], &["Love"], 38, &PARAMS);
         assert_eq!(found[0].members.len(), 8);
     }
 
@@ -478,7 +497,7 @@ mod tests {
         photos.extend(background(40, &mut seed));
         let photos: Vec<(usize, Vec<f32>)> = photos.into_iter().enumerate().collect();
         let phrases = vec![Some(axis(0))];
-        let at = |floor_sigmas| discover(&[Channel { photos: &photos, phrases: &phrases, floor_sigmas }], &["Love"], 48, &PARAMS).len();
+        let at = |floor_sigmas| discover(&[reading(photos.clone(), &phrases, floor_sigmas)], &["Love"], 48, &PARAMS).len();
         assert_eq!((at(MEANING_FLOOR), at(1000.0)), (1, 0));
     }
 
@@ -490,7 +509,7 @@ mod tests {
         let mut words: Vec<(usize, Vec<f32>)> = near(&axis(0), 8, &mut seed).into_iter().enumerate().map(|(i, v)| (i + 20, v)).collect();
         words.extend(background(20, &mut seed).into_iter().enumerate());
         let (no_look, meaning) = (vec![None], vec![Some(axis(0))]);
-        let found = discover(&[Channel { photos: &pics, phrases: &no_look, floor_sigmas: LOOK_FLOOR }, Channel { photos: &words, phrases: &meaning, floor_sigmas: MEANING_FLOOR }], &["Love"], 40, &PARAMS);
+        let found = discover(&[reading(pics.clone(), &no_look, LOOK_FLOOR), reading(words.clone(), &meaning, MEANING_FLOOR)], &["Love"], 40, &PARAMS);
         assert_eq!(titles(&found), ["Love"]);
         let mut got: Vec<usize> = found[0].members.iter().map(|m| m.0).collect();
         got.sort();

@@ -113,3 +113,91 @@ fn purge_removes_theme_items_of_purged_content() {
     seed(&s, &src, "a.png", b"a"); // back, as new content: not in the theme until the next recompute
     assert_eq!(titles(&s, "m"), [("Dogs".to_string(), 1)]);
 }
+
+mod refresh {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::common::{seed, store_with_source};
+    use opal_core::embed::{ImageTextEmbedder, TextEmbedder};
+    use opal_core::jobs::{refresh_themes, themes_basis};
+    use opal_core::themes::VOCABULARY;
+    use opal_core::types::VecKind;
+
+    const DIM: usize = 256;
+
+    fn axis(i: usize) -> Vec<f32> {
+        (0..DIM).map(|d| if d == i { 1.0 } else { 0.0 }).collect()
+    }
+
+    /// Reads each phrase as its own direction: the phrase's place in the vocabulary.
+    struct Phrases {
+        calls: AtomicUsize,
+    }
+
+    impl Phrases {
+        fn read(&self, text: &str) -> Vec<f32> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            axis(VOCABULARY.iter().position(|p| p.look == Some(text) || p.meaning == Some(text)).expect("a vocabulary phrase"))
+        }
+    }
+
+    impl ImageTextEmbedder for Phrases {
+        fn model_id(&self) -> &str {
+            "img"
+        }
+        fn dim(&self) -> usize {
+            DIM
+        }
+        fn embed_text(&self, q: &str) -> opal_core::error::Result<Vec<f32>> {
+            Ok(self.read(q))
+        }
+    }
+
+    impl TextEmbedder for Phrases {
+        fn model_id(&self) -> &str {
+            "txt"
+        }
+        fn dim(&self) -> usize {
+            DIM
+        }
+        fn embed_documents(&self, texts: &[&str]) -> opal_core::error::Result<Vec<Vec<f32>>> {
+            Ok(texts.iter().map(|t| self.read(t)).collect())
+        }
+        fn embed_query(&self, q: &str) -> opal_core::error::Result<Vec<f32>> {
+            Ok(self.read(q))
+        }
+    }
+
+    fn unit(v: Vec<f32>) -> Vec<f32> {
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.into_iter().map(|x| x / n).collect()
+    }
+
+    #[test]
+    fn refresh_embeds_phrases_once_and_stores_themes() {
+        let (s, src) = store_with_source(std::path::Path::new("/lib"));
+        s.ensure_vec_table(VecKind::Image, "img", DIM).unwrap();
+        let dogs = VOCABULARY.iter().position(|p| p.title == "Dogs").unwrap();
+        let mut seed_n = 1u64;
+        let mut noise = || {
+            seed_n = seed_n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed_n >> 33) as f32 / (1u64 << 31) as f32) - 0.5
+        };
+        for i in 0..48 {
+            let h = seed(&s, &src, &format!("{i}.png"), format!("{i}").as_bytes());
+            // 8 dogs; the rest point nowhere in particular, far from every phrase.
+            let v: Vec<f32> = (0..DIM).map(|d| if i < 8 && d == dogs { 2.0 + 0.2 * noise() } else if d >= 200 { noise() } else { 0.03 * noise() }).collect();
+            s.put_vector(VecKind::Image, "img", &h, &unit(v)).unwrap();
+        }
+        let (look, meaning) = (Phrases { calls: AtomicUsize::new(0) }, Phrases { calls: AtomicUsize::new(0) });
+
+        assert_eq!(refresh_themes(&s, &look, &meaning).unwrap(), 1);
+        let found = s.themes(&themes_basis("img", "txt")).unwrap();
+        assert_eq!((found[0].title.as_str(), found[0].count), ("Dogs", 8));
+
+        let calls = (look.calls.load(Ordering::SeqCst), meaning.calls.load(Ordering::SeqCst));
+        assert!(calls.0 > 0 && calls.1 > 0);
+        refresh_themes(&s, &look, &meaning).unwrap();
+        assert_eq!((look.calls.load(Ordering::SeqCst), meaning.calls.load(Ordering::SeqCst)), calls, "phrases are read once per model");
+    }
+}

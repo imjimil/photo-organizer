@@ -41,6 +41,8 @@ pub const SETTING_MODEL_PACK: &str = "model_pack";
 pub const SETTING_CUSTOM_MODELS: &str = "custom_models";
 /// "0": People is off (no faces are looked for or kept). Unset or "1": on.
 pub const SETTING_PEOPLE: &str = "people";
+/// What the kept themes were found from: their basis and the newest look and meaning then (see `refresh_themes`).
+const SETTING_THEMES_FROM: &str = "themes_from";
 
 /// The models in use: a built-in pack, or the user's own (`pack` None) loaded from `dir`.
 #[derive(Clone)]
@@ -84,6 +86,25 @@ impl ImageEmbedder for LazyVision<'_> {
     }
 }
 
+/// The image model's text tower for Themes, borrowed from search (~2.8 GB) only when a phrase is not cached yet.
+struct LazyLook<'a> {
+    engine: &'a Engine,
+    id: String,
+    dim: usize,
+}
+
+impl ImageTextEmbedder for LazyLook<'_> {
+    fn model_id(&self) -> &str {
+        &self.id
+    }
+    fn dim(&self) -> usize {
+        self.dim
+    }
+    fn embed_text(&self, q: &str) -> CoreResult<Vec<f32>> {
+        self.engine.search_models().map_err(opal_core::error::Error::Model)?.image_text.embed_text(q)
+    }
+}
+
 /// The text embedder for indexing, loaded on the first text it is given: a run with only faces (or images) to
 /// do never loads its ~1.2 GB.
 struct LazyText<'a> {
@@ -111,7 +132,7 @@ impl TextEmbedder for LazyText<'_> {
 #[serde(rename_all = "camelCase")]
 pub struct IndexStatus {
     pub running: bool,
-    /// "scanning" | "reading" (OCR) | "understanding" (text) | "looking" (image) | "idle"
+    /// "scanning" | "reading" (OCR) | "understanding" (text) | "looking" (image) | "themes" | "idle"
     pub phase: &'static str,
     pub done: usize,
     pub total: usize,
@@ -625,21 +646,46 @@ impl Engine {
             Some(f) => self.store.has_pending(&[(Stage::Faces, f.model_id())]).map_err(err)?,
             None => false,
         };
-        if !ocr_work && !face_work && !self.store.has_pending(&stages).map_err(err)? {
-            return Ok(()); // nothing new: don't load ~1.2 GB of models just to find that out
-        }
         let text = LazyText { engine: self, id: text_id.clone(), dim: cfg.text_embedder.dim };
-        let dir = self.models_dir();
-        let vision = LazyVision { cfg: &cfg, dir: &dir, id: image_id.clone(), slot: Mutex::new(None) };
-        let gate = || self.gate();
-        let faces = faces.as_ref().map(|f| FacePass { finder: f, crops: &self.faces });
-        let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: &text, image: &vision, faces, gate: &gate };
-        tier1
-            .run(cancel, &|p| {
-                set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) })
-            })
-            .map_err(err)?;
-        Ok(()) // `vision` drops here, freeing the image tower
+        // Nothing new: don't load ~1.2 GB of models just to find that out.
+        if ocr_work || face_work || self.store.has_pending(&stages).map_err(err)? {
+            let dir = self.models_dir();
+            let vision = LazyVision { cfg: &cfg, dir: &dir, id: image_id.clone(), slot: Mutex::new(None) };
+            let gate = || self.gate();
+            let faces = faces.as_ref().map(|f| FacePass { finder: f, crops: &self.faces });
+            let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: &text, image: &vision, faces, gate: &gate };
+            tier1
+                .run(cancel, &|p| {
+                    set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) })
+                })
+                .map_err(err)?;
+        } // `vision` drops here, freeing the image tower before Themes
+        let look = LazyLook { engine: self, id: image_id, dim: cfg.image_embedder.dim };
+        if let Err(e) = self.refresh_themes(&look, &text, set) {
+            tracing::warn!("finding themes failed: {e}"); // the library works without them; the next run retries
+        }
+        Ok(())
+    }
+
+    /// Finds the themes again when what they were found from changed: new or redone looks or meanings, or
+    /// other models. A few seconds; the phrases are read by the models once.
+    fn refresh_themes(&self, look: &LazyLook, text: &LazyText, set: &dyn Fn(IndexStatus)) -> Result<(), String> {
+        let latest = |stage, model: &str| self.store.latest_embed(stage, model).map_err(|e| e.to_string());
+        let basis = opal_core::jobs::themes_basis(&look.id, &text.id);
+        let from = format!("{basis}@{:?}/{:?}", latest(Stage::ImageEmbed, &look.id)?, latest(Stage::TextEmbed, &text.id)?);
+        if self.store.setting(SETTING_THEMES_FROM).map_err(|e| e.to_string())?.as_deref() == Some(from.as_str()) {
+            return Ok(());
+        }
+        set(IndexStatus { running: true, phase: "themes", ..Default::default() });
+        let found = opal_core::runtime::install(|| opal_core::jobs::refresh_themes(&self.store, look, text)).map_err(|e| e.to_string())?;
+        tracing::info!(themes = found, "found themes");
+        self.store.set_setting(SETTING_THEMES_FROM, &from).map_err(|e| e.to_string())
+    }
+
+    /// The themes the library shows, for the models in use.
+    pub fn themes_basis(&self) -> String {
+        let cfg = self.config();
+        opal_core::jobs::themes_basis(&cfg.image_model_id(), &cfg.text_model_id())
     }
 }
 

@@ -776,6 +776,54 @@ pub async fn memories(engine: Eng<'_>) -> Res<Vec<MemoryDto>> {
     .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeDto {
+    title: String,
+    count: usize,
+    cover: Card,
+}
+
+/// The scenes, moods and subjects that recur in the library, strongest first.
+#[tauri::command]
+pub async fn themes(engine: Eng<'_>) -> Res<Vec<ThemeDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::new();
+        for t in e.store.themes(&e.themes_basis()).map_err(s)? {
+            if let Some(r) = e.store.image(t.cover).map_err(s)? {
+                out.push(ThemeDto { title: t.title, count: t.count, cover: card(&e, r) });
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// A theme's photos, best match first.
+#[tauri::command]
+pub async fn theme_photos(engine: Eng<'_>, title: String) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    let ids = blocking({
+        let e = e.clone();
+        move || Ok(e.store.theme_images(&e.themes_basis(), &title).map_err(s)?.into_iter().map(|i| i.0).collect())
+    })
+    .await?;
+    cards_of(e, ids).await
+}
+
+/// Hides a theme for good: it is not shown again, whatever the next indexing finds.
+#[tauri::command(async)]
+pub fn hide_theme(engine: Eng<'_>, title: String) -> Res<()> {
+    engine.store.hide_theme(&title).map_err(s)
+}
+
+/// Takes photos out of a theme for good.
+#[tauri::command(async)]
+pub fn remove_from_theme(engine: Eng<'_>, title: String, ids: Vec<i64>) -> Res<()> {
+    engine.store.remove_from_theme(&title, &hashes(&engine, &ids)?).map_err(s)
+}
+
 /// The cards for these images, in this order (any no longer in the library are left out).
 #[tauri::command]
 pub async fn cards(engine: Eng<'_>, ids: Vec<i64>) -> Res<Vec<Card>> {

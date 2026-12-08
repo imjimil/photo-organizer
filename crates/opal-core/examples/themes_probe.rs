@@ -103,7 +103,10 @@ fn main() {
     let titles: Vec<&str> = VOCABULARY.iter().map(|p| p.title).collect();
     let t = std::time::Instant::now();
     let (look_floor, meaning_floor) = (env("THEME_LOOK_FLOOR", LOOK_FLOOR), env("THEME_MEANING_FLOOR", MEANING_FLOOR));
-    let channels = [Channel { photos: &pics, phrases: &look_phrases, floor_sigmas: look_floor }, Channel { photos: &words, phrases: &meaning_phrases, floor_sigmas: meaning_floor }];
+    let (mut look, mut meaning) = (Channel::new(&look_phrases, look_floor), Channel::new(&meaning_phrases, meaning_floor));
+    look.add(&pics);
+    meaning.add(&words);
+    let channels = [look, meaning];
     let themes = discover(&channels, &titles, files.len(), &params);
     println!("{} photos ({} pictures, {} with words), {:?}, floors {look_floor}/{meaning_floor}: {} themes in {:?}\n", files.len(), pics.len(), words.len(), params, themes.len(), t.elapsed());
 
