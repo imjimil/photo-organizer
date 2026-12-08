@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 /// A theme the vocabulary can name: the title the user sees, and what each reading compares against. A phrase
 /// with no `look` is never read in the pictures, one with no `meaning` never in the words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Phrase {
     pub title: &'static str,
     /// For the image model: what a photo of it looks like ("a photo of …").

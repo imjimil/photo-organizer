@@ -672,7 +672,14 @@ impl Engine {
     fn refresh_themes(&self, look: &LazyLook, text: &LazyText, set: &dyn Fn(IndexStatus)) -> Result<(), String> {
         let latest = |stage, model: &str| self.store.latest_embed(stage, model).map_err(|e| e.to_string());
         let basis = opal_core::jobs::themes_basis(&look.id, &text.id);
-        let from = format!("{basis}@{:?}/{:?}", latest(Stage::ImageEmbed, &look.id)?, latest(Stage::TextEmbed, &text.id)?);
+        // The vocabulary is in the key too: an update that adds or rewords phrases finds the themes again.
+        let vocabulary = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            opal_core::themes::VOCABULARY.hash(&mut h);
+            h.finish()
+        };
+        let from = format!("{basis}@{:?}/{:?}#{vocabulary:x}", latest(Stage::ImageEmbed, &look.id)?, latest(Stage::TextEmbed, &text.id)?);
         if self.store.setting(SETTING_THEMES_FROM).map_err(|e| e.to_string())?.as_deref() == Some(from.as_str()) {
             return Ok(());
         }
