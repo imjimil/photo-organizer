@@ -67,7 +67,7 @@ let failed = rows.slice(100, 103).map((r, i) => ({
   stage: (['reading', 'looking', 'looking'] as const)[i],
   reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
 }))
-const settings: Settings = { indexOnBattery: false, people: true, useGpu: false, indexSpeed: 'balanced' }
+const settings: Settings = { indexOnBattery: true, people: true, useGpu: false, indexSpeed: 'balanced' }
 /** Who is in which photo: person p is in every row whose index is a multiple of `every`. */
 const people = [
   { id: 1, name: 'Maya' as string | null, hidden: false, every: 3 },
@@ -104,6 +104,9 @@ export const mock: Api = {
   },
   async setSetting(key, value) {
     settings[key] = value
+  },
+  async symbols() {
+    return {}
   },
   async windowLook() {
     return { mica: true, accent: '#005fb8', accentDark: '#60cdff' }

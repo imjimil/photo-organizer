@@ -291,3 +291,15 @@ fn tags_are_per_content_case_insensitive_and_counted() {
     assert_eq!(s.tags_for(&b).unwrap(), ["family"]);
     assert_eq!(s.all_tags().unwrap()[0], ("Beach".to_string(), 1));
 }
+
+#[test]
+fn files_marked_gone_leave_the_library_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, src) = store_with_source(dir.path());
+    seed(&store, &src, "a.png", b"a");
+    seed(&store, &src, "b.png", b"b");
+    assert_eq!(store.stats().unwrap().images, 2);
+    let ids: Vec<_> = (1..=2).filter_map(|i| store.image(opal_core::types::ImageId(i)).unwrap()).map(|r| r.id).collect();
+    store.mark_gone(&ids[..1]).unwrap();
+    assert_eq!(store.stats().unwrap().images, 1);
+}

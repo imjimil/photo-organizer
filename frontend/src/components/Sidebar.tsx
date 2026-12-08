@@ -13,6 +13,8 @@ interface Props {
   renaming: number | 'new' | null
   onView: (v: View) => void
   onRename: (id: number | 'new' | null, name?: string) => void
+  /** Shows the name field for a new album or for renaming one. */
+  onStartRename: (id: number | 'new') => void
   onAlbumMenu: (a: Album, e: MouseEvent) => void
   smartAlbums: SmartAlbum[]
   /** The smart album whose search is showing. */
@@ -20,6 +22,7 @@ interface Props {
   renamingSmart: number | null
   onSmart: (a: SmartAlbum) => void
   onRenameSmart: (id: number | null, name?: string) => void
+  onStartRenameSmart: (id: number) => void
   onSmartMenu: (a: SmartAlbum, e: MouseEvent) => void
   /** Media types the library holds, with counts. */
   media: [MediaType, number][]
@@ -140,7 +143,7 @@ export function Sidebar(p: Props) {
           {title(
             'albums',
             'Albums',
-            <button onClick={() => p.onRename('new')} aria-label="New album" title="New album">
+            <button onClick={() => p.onStartRename('new')} aria-label="New album" title="New album">
               <Icon name="plus" />
             </button>,
           )}
@@ -154,7 +157,7 @@ export function Sidebar(p: Props) {
                   e.preventDefault()
                   p.onAlbumMenu(a, e)
                 }}
-                onDoubleClick={() => p.onRename(a.id)}
+                onDoubleClick={() => p.onStartRename(a.id)}
               >
                 {row({ kind: 'album', id: a.id }, 'album', a.name, a.count)}
               </div>
@@ -177,7 +180,7 @@ export function Sidebar(p: Props) {
                     e.preventDefault()
                     p.onSmartMenu(a, e)
                   }}
-                  onDoubleClick={() => p.onRenameSmart(a.id)}
+                  onDoubleClick={() => p.onStartRenameSmart(a.id)}
                 >
                   <button className="side-row" aria-current={p.openSmart === a.id} onClick={() => p.onSmart(a)} title={p.compact ? a.name : a.query}>
                     <Icon name="sparkle" />

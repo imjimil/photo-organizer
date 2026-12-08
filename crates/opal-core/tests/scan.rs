@@ -139,10 +139,12 @@ fn unreadable_file_is_reported_and_scan_continues() {
 #[test]
 fn identical_copies_in_one_scan_all_index() {
     let (_d, store, src) = setup();
-    for i in 0..24 {
+    // More than one scan batch (256): a copy in a later batch reuses the thumbnail an earlier batch wrote.
+    for i in 0..300 {
         write_png(&src.path.join(format!("d{i}/same.png")), 64, 64, 200);
     }
     let r = scan(&store, &src);
+    assert_eq!(r.added + r.moved_or_copied, 303);
     assert_eq!(r.failed, 0, "{:?}", store.failures().unwrap());
     assert!(store.failures().unwrap().is_empty());
 }

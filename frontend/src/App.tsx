@@ -328,14 +328,24 @@ export default function App() {
   }, [view, sort, load])
 
   // New images appear while indexing.
+  const photoGrid = !searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories' && view.kind !== 'people'
+  const live = useRef({ photoGrid, shown: 0 })
+  useEffect(() => {
+    live.current = { photoGrid, shown: cards.length }
+  }, [photoGrid, cards.length])
+  const empty = photoGrid && cards.length === 0
   useEffect(() => {
     if (!status.running) return
-    const t = window.setInterval(() => {
-      api.overview().then(setOverview)
-      if (!searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories' && view.kind !== 'people') load(view, true, 0, sort)
-    }, 10_000)
+    const tick = () => {
+      api.overview().then(setOverview, () => {})
+      // As many as are on screen, so a refresh never cuts off what the user has scrolled to.
+      if (live.current.photoGrid) load(view, true, 0, sort, Math.max(PAGE, live.current.shown))
+    }
+    // At once when indexing starts or changes phase (a scan just finished), then often while nothing is on screen yet.
+    tick()
+    const t = window.setInterval(tick, empty ? 1500 : 10_000)
     return () => window.clearInterval(t)
-  }, [status.running, searching, viewer, view, sort, load])
+  }, [status.running, status.phase, empty, view, sort, load])
 
   // ---------- timeline scrubber ----------
   const dated = grouped && (view.kind === 'all' || view.kind === 'folder')
@@ -708,7 +718,6 @@ export default function App() {
   }
 
   const onRenameSmart = async (id: number | null, name?: string) => {
-    if (id !== null && name === undefined) return setRenamingSmart(id)
     setRenamingSmart(null)
     if (id === null || !name?.trim()) return
     await api.renameSmartAlbum(id, name)
@@ -1053,6 +1062,7 @@ export default function App() {
         renaming={renaming}
         onView={goTo}
         onRename={onRename}
+        onStartRename={setRenaming}
         smartAlbums={smartAlbums}
         openSmart={similarTo ? null : (openSmart?.id ?? null)}
         renamingSmart={renamingSmart}
@@ -1064,6 +1074,7 @@ export default function App() {
         openTag={similarTo ? null : openTagged}
         onTag={openTag}
         onRenameSmart={(id, name) => void onRenameSmart(id, name)}
+        onStartRenameSmart={setRenamingSmart}
         onSmartMenu={(a, e) =>
           setMenu({
             x: e.clientX,
@@ -1509,9 +1520,13 @@ export default function App() {
           onCustomModels={async () => {
             const dir = await api.pickFolder('Choose a folder of models')
             if (!dir) return
-            await api.useCustomModels(dir)
-            toast('Now searching with your own models')
-            await Promise.all([api.systemInfo().then(setSystem), api.modelStatus().then(setModels)])
+            try {
+              await api.useCustomModels(dir)
+              toast('Now searching with your own models')
+              await Promise.all([api.systemInfo().then(setSystem), api.modelStatus().then(setModels)])
+            } catch (e) {
+              toast(String(e))
+            }
           }}
           onRemovePack={(id) => {
             api

@@ -1,3 +1,8 @@
+import { isMac } from '../lib/platform'
+import { symbol } from '../lib/symbols'
+import { fluent } from './iconsWin'
+
+/** Opal's own drawings: used where the system's icons are not at hand (browser previews, an older macOS). */
 const paths = {
   photos: 'M2.5 3.5h4.5v4.5h-4.5zM9 3.5h4.5v4.5h-4.5zM2.5 10h4.5v2.5h-4.5zM9 10h4.5v2.5h-4.5z',
   heart: 'M8 13.2s-5-3-5-6.7a2.8 2.8 0 0 1 5-1.7 2.8 2.8 0 0 1 5 1.7c0 3.7-5 6.7-5 6.7z',
@@ -52,9 +57,22 @@ const paths = {
 
 export type IconName = keyof typeof paths
 
+/** The platform's own icon: SF Symbols on macOS, Fluent on Windows; Opal's drawings where neither is at hand. */
 export function Icon({ name, filled, className }: { name: IconName; filled?: boolean; className?: string }) {
+  const cls = (kind: string) => ['icon', kind, filled && 'filled', className].filter(Boolean).join(' ')
+  if (isMac) {
+    const png = symbol(name, filled)
+    if (png) return <span className={cls('sf')} style={{ WebkitMaskImage: `url(${png})`, maskImage: `url(${png})` }} aria-hidden="true" />
+  } else {
+    const [size, regular, solid] = fluent[name]
+    return (
+      <svg className={cls('fluent')} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <path d={filled ? solid : regular} />
+      </svg>
+    )
+  }
   return (
-    <svg className={['icon', filled && 'filled', className].filter(Boolean).join(' ')} viewBox="0 0 16 16" aria-hidden="true">
+    <svg className={cls('')} viewBox="0 0 16 16" aria-hidden="true">
       <path d={paths[name]} />
     </svg>
   )

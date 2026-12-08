@@ -24,6 +24,7 @@ const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
 const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
 /// Indexing waits while less than this is free, so the Mac never swap-thrashes.
 const MIN_FREE_MEMORY: u64 = 1536 * 1024 * 1024;
+/// "0": indexing waits while on battery. Unset or "1": it runs on battery too.
 pub const SETTING_INDEX_ON_BATTERY: &str = "index_on_battery";
 /// "1": models may run on the GPU / Neural Engine (Core ML on macOS, DirectML on Windows).
 pub const SETTING_USE_GPU: &str = "use_gpu";
@@ -459,9 +460,9 @@ impl Engine {
         });
     }
 
-    /// `Wait` on battery (unless allowed in Settings) or when free memory is low.
+    /// `Wait` on battery (when turned off in Settings) or when free memory is low.
     fn gate(&self) -> Gate {
-        let allow_battery = self.store.setting(SETTING_INDEX_ON_BATTERY).ok().flatten().as_deref() == Some("1");
+        let allow_battery = self.store.setting(SETTING_INDEX_ON_BATTERY).ok().flatten().as_deref() != Some("0");
         if !allow_battery && opal_core::sys::on_battery() {
             Gate::Wait("Paused on battery")
         } else if opal_core::sys::available_memory() < MIN_FREE_MEMORY {

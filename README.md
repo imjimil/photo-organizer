@@ -13,6 +13,7 @@
 <p align="center">
   <a href="https://imjimil.github.io/opal/">Website</a> ·
   <a href="https://github.com/imjimil/photo-organizer/releases/latest">Download</a> ·
+  <a href="https://apps.microsoft.com/detail/9mzfvscvlj9f">Microsoft Store</a> ·
   <a href="#searching">Search guide</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="#how-it-works">How it works</a>
@@ -140,6 +141,9 @@ Opal is local-first by design, not by setting.
 
 Download the latest build from [Releases](https://github.com/imjimil/photo-organizer/releases/latest) and add a
 folder of photos. You can browse right away. Search turns on once the models finish downloading.
+
+Opal is always free here on GitHub. It is also on the [Microsoft Store](https://apps.microsoft.com/detail/9mzfvscvlj9f)
+as a paid app, for automatic updates and to support development. It is the same app.
 
 **Requirements**
 

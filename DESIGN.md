@@ -217,7 +217,9 @@ Open in Default App. RAW and (on Windows) HEIC/TIFF show a 4096px JPEG display c
   `--label-2`, `--label-3`, `--sep`, `--fill`, `--fill-2`, `--tile-bg`, `--tile-edge`, `--menu`).
   Search highlight `--mark` (system yellow).
 - **Shape**: tiles 4px, list rows 8px, controls 6–7px, search field 8px, popovers 10–14px with `--shadow-pop`.
-- **Icons**: one 16px stroke set (1.5px), SF Symbols-like, in `components/Icon.tsx`.
+- **Icons**: each platform's own. macOS: SF Symbols drawn by AppKit at runtime (`src-tauri/src/symbols.rs`,
+  `lib/symbols.ts`), shown as masks in the text color. Windows: Fluent System Icons (`components/iconsWin.ts`, MIT).
+  `components/Icon.tsx` keeps Opal's own 16px stroke set as the fallback (browser previews, a symbol macOS lacks).
 - **App icon**: a black opal whose play of color is a mosaic of tiny photos. macOS: the stone on a paper tile
   (Big Sur grid, 824/1024). Windows: the free-standing stone. Source: `frontend/public/favicon.svg`.
 

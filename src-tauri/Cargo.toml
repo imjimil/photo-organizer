@@ -31,7 +31,9 @@ tauri-plugin-snap-layout = "=1.0.9"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 objc2 = "0.6"
-objc2-foundation = "0.3"
+objc2-foundation = { version = "0.3", features = ["NSData"] }
+# Already built by Tauri; used directly to draw SF Symbols (symbols.rs).
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSBitmapImageRep", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["UI_ViewManagement"] }

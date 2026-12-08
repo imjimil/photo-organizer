@@ -1,5 +1,6 @@
 #[cfg(target_os = "macos")]
 mod bookmarks;
+mod symbols;
 mod commands;
 mod engine;
 mod logging;
@@ -122,6 +123,7 @@ pub fn run() {
             commands::set_setting,
             commands::system_info,
             look::window_look,
+            symbols::symbols,
             commands::download_models,
             commands::cancel_download,
         ])

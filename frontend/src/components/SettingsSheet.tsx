@@ -296,7 +296,7 @@ function PerformancePage(p: Props) {
             </Row>
           )}
           <Row title="Index on battery power" detail="When off, indexing waits until this computer is plugged in.">
-            <Switch label="Index on battery power" checked={s?.indexOnBattery ?? false} disabled={!s} onChange={(on) => p.onSetting('indexOnBattery', on)} />
+            <Switch label="Index on battery power" checked={s?.indexOnBattery ?? true} disabled={!s} onChange={(on) => p.onSetting('indexOnBattery', on)} />
           </Row>
         </div>
       </Group>

@@ -90,8 +90,8 @@ impl Meter<'_> {
         });
     }
 
-    fn paused(&self, reason: &'static str) {
-        (self.on_progress)(Progress { stage: self.stage, done: self.done, total: self.total, failed: self.failed, images_per_sec: 0.0, paused: Some(reason) });
+    fn paused(&self, reason: Option<&'static str>) {
+        (self.on_progress)(Progress { stage: self.stage, done: self.done, total: self.total, failed: self.failed, images_per_sec: 0.0, paused: reason });
     }
 }
 
@@ -273,12 +273,19 @@ impl Tier1<'_> {
 
     /// Blocks while the gate says `Wait`, reporting the reason; honours cancellation.
     fn wait(&self, cancel: &CancelToken, meter: &Meter) -> Result<()> {
+        let mut waited = false;
         loop {
             cancel.check()?;
             match (self.gate)() {
-                Gate::Go => return Ok(()),
+                Gate::Go => {
+                    if waited {
+                        meter.paused(None); // clear "Paused" now, not when the first batch (maybe a model load) ends
+                    }
+                    return Ok(());
+                }
                 Gate::Wait(reason) => {
-                    meter.paused(reason);
+                    waited = true;
+                    meter.paused(Some(reason));
                     std::thread::sleep(GATE_POLL);
                 }
             }

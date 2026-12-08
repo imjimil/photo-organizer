@@ -187,9 +187,12 @@ fn tier1_waits_while_gated() {
     let gate = || if calls.fetch_add(1, Ordering::SeqCst) < 2 { Gate::Wait("x") } else { Gate::Go };
     let paused = std::sync::Mutex::new(Vec::new());
     let s = Tier1 { store: &store, ocr: &ocr, text: &text, image: &image, faces: None, gate: &gate }
-        .run(&CancelToken::new(), &|p| paused.lock().unwrap().push(p.paused))
+        .run(&CancelToken::new(), &|p| paused.lock().unwrap().push((p.paused, p.done)))
         .unwrap();
-    assert!(paused.lock().unwrap().contains(&Some("x")));
+    let paused = paused.into_inner().unwrap();
+    let last = paused.iter().rposition(|p| p.0 == Some("x")).expect("reported the wait");
+    // The wait is cleared as soon as the gate opens, before the batch runs (a model load can take minutes).
+    assert_eq!(paused.get(last + 1), Some(&(None, paused[last].1)));
     assert_eq!((s.ocr, s.image_embedded), (10, 10));
 }
 

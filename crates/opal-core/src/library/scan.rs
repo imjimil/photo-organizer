@@ -20,6 +20,8 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "3gp", // video (see `VIDEO_EXTENSIONS`): a poster frame stands in for the pixels
 ];
 pub const THUMB_EDGE: u32 = 512;
+/// New files written per batch: large enough to keep every core busy, small enough that the first photos show in seconds.
+const SCAN_BATCH: usize = 256;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {
@@ -107,69 +109,76 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
             _ => todo.push(e),
         }
     }
-    // Hash everything (reading its metadata while the file is warm), then decode once per distinct content:
-    // identical copies share one decode/thumbnail.
-    let hashed: Vec<(Entry, Result<ContentHash>, Meta)> = todo
-        .into_par_iter()
-        .map(|e| {
-            let h = if cancel.is_cancelled() { Err(Error::Cancelled) } else { ContentHash::from_file(&e.abs) };
-            let m = if h.is_ok() { meta::read(&e.abs) } else { Meta::default() };
-            (e, h, m)
-        })
-        .collect();
-    cancel.check()?;
-    let mut first: HashMap<&ContentHash, &Path> = HashMap::new();
-    for (e, h, _) in &hashed {
-        if let Ok(h) = h {
-            first.entry(h).or_insert(&e.abs);
+    // New files go in batches, each written before the next is read, so a large folder fills the grid as it is
+    // scanned. Per batch: hash everything (reading its metadata while the file is warm), then decode once per
+    // distinct content: identical copies share one decode/thumbnail (across batches, via the thumbnail on disk).
+    for batch in todo.chunks(SCAN_BATCH) {
+        let hashed: Vec<(&Entry, Result<ContentHash>, Meta)> = batch
+            .par_iter()
+            .map(|e| {
+                let h = if cancel.is_cancelled() { Err(Error::Cancelled) } else { ContentHash::from_file(&e.abs) };
+                let m = if h.is_ok() { meta::read(&e.abs) } else { Meta::default() };
+                (e, h, m)
+            })
+            .collect();
+        cancel.check()?;
+        let mut first: HashMap<&ContentHash, &Path> = HashMap::new();
+        for (e, h, _) in &hashed {
+            if let Ok(h) = h {
+                first.entry(h).or_insert(&e.abs);
+            }
+        }
+        let checked: HashMap<&ContentHash, _> = first.into_par_iter().map(|(h, abs)| (h, validate(abs, h, thumbs))).collect();
+        cancel.check()?;
+        for (h, r) in &checked {
+            if let Ok((_, Some((w, ht)))) = r {
+                store.put_thumb(h, *w, *ht)?;
+            }
+        }
+        let dims: HashMap<&ContentHash, std::result::Result<Size, String>> =
+            checked.iter().map(|(h, r)| (*h, r.as_ref().map(|(d, _)| *d).map_err(Clone::clone))).collect();
+        for (e, h, m) in &hashed {
+            cancel.check()?; // the source may have just been removed: its rows would fail their foreign key
+            let h = match h {
+                Ok(h) => h,
+                Err(err) => {
+                    // Unreadable (permissions, vanished mid-scan): keep any previous row, report, move on.
+                    report.failed += 1;
+                    report.errors.push((e.rel.clone(), err.to_string()));
+                    continue;
+                }
+            };
+            if store.hash_known(h)? {
+                report.moved_or_copied += 1;
+            } else {
+                report.added += 1;
+            }
+            let d = &dims[h];
+            let (width, height) = d.as_ref().map(|&(w, h)| (Some(w), Some(h))).unwrap_or((None, None));
+            store.upsert_image(&ImageFile {
+                source_id: source.id.clone(),
+                rel_path: e.rel.clone(),
+                content_hash: h.clone(),
+                size: e.size,
+                mtime: e.mtime,
+                width,
+                height,
+            })?;
+            store.set_meta(&source.id, &e.rel, h, m)?;
+            if let Err(err) = d {
+                report.failed += 1;
+                let reason = format!("unreadable image {}: {err}", e.rel);
+                for stage in [Stage::Ocr, Stage::ImageEmbed] {
+                    store.mark_failed(stage, h, &reason)?;
+                }
+            }
         }
     }
-    let checked: HashMap<&ContentHash, _> = first.into_par_iter().map(|(h, abs)| (h, validate(abs, h, thumbs))).collect();
-    cancel.check()?;
     // Thumbnails lost from the cache (or from an older thumbnail version) for unchanged files.
     let regenerated: Vec<_> = stale.par_iter().map(|(abs, h)| (h, validate(abs, h, thumbs))).collect();
-    let written = regenerated.iter().map(|(h, r)| (*h, r)).chain(checked.iter().map(|(h, r)| (*h, r)));
-    for (h, r) in written {
+    for (h, r) in regenerated {
         if let Ok((_, Some((w, ht)))) = r {
-            store.put_thumb(h, *w, *ht)?;
-        }
-    }
-    let dims: HashMap<&ContentHash, std::result::Result<Size, String>> =
-        checked.iter().map(|(h, r)| (*h, r.as_ref().map(|(d, _)| *d).map_err(Clone::clone))).collect();
-    for (e, h, m) in &hashed {
-        cancel.check()?; // the source may have just been removed: its rows would fail their foreign key
-        let h = match h {
-            Ok(h) => h,
-            Err(err) => {
-                // Unreadable (permissions, vanished mid-scan): keep any previous row, report, move on.
-                report.failed += 1;
-                report.errors.push((e.rel.clone(), err.to_string()));
-                continue;
-            }
-        };
-        if store.hash_known(h)? {
-            report.moved_or_copied += 1;
-        } else {
-            report.added += 1;
-        }
-        let d = &dims[h];
-        let (width, height) = d.as_ref().map(|&(w, h)| (Some(w), Some(h))).unwrap_or((None, None));
-        store.upsert_image(&ImageFile {
-            source_id: source.id.clone(),
-            rel_path: e.rel.clone(),
-            content_hash: h.clone(),
-            size: e.size,
-            mtime: e.mtime,
-            width,
-            height,
-        })?;
-        store.set_meta(&source.id, &e.rel, h, m)?;
-        if let Err(err) = d {
-            report.failed += 1;
-            let reason = format!("unreadable image {}: {err}", e.rel);
-            for stage in [Stage::Ocr, Stage::ImageEmbed] {
-                store.mark_failed(stage, h, &reason)?;
-            }
+            store.put_thumb(h, w, ht)?;
         }
     }
     probe(store, source, &unprobed, cancel)?;

@@ -66,6 +66,20 @@ mark {
   fill: currentColor;
 }
 
+/* macOS: an SF Symbol drawn by the system, used as a mask so it takes the text color like the drawings do. */
+.icon.sf {
+  display: inline-block;
+  background-color: currentColor;
+  -webkit-mask: center / 100% 100% no-repeat;
+  mask: center / 100% 100% no-repeat;
+}
+
+/* Windows: Fluent System Icons are solid shapes, not strokes. */
+.icon.fluent {
+  stroke: none;
+  fill: currentColor;
+}
+
 .app {
   position: relative;
   display: grid;

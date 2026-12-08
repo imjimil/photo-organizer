@@ -311,6 +311,8 @@ export interface Api {
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
   systemInfo(): Promise<SystemInfo>
   windowLook(): Promise<WindowLook>
+  /** macOS: SF Symbols by name, as PNG data URLs; names this system lacks are left out. Empty elsewhere. */
+  symbols(names: string[]): Promise<Record<string, string>>
   window: NativeWindow
   trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
@@ -394,6 +396,7 @@ const tauri: Api = {
   setSetting: (key, value) => invoke('set_setting', { key, value: String(value) }),
   systemInfo: () => invoke('system_info'),
   windowLook: () => invoke('window_look'),
+  symbols: (names) => invoke('symbols', { names }),
   window: {
     minimize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().minimize(),
     toggleMaximize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().toggleMaximize(),

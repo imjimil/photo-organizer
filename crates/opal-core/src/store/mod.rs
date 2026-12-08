@@ -475,6 +475,16 @@ impl Store {
         Ok(n)
     }
 
+    /// Marks files the app itself removed (moved to the Trash) as gone now, without waiting for a rescan.
+    pub fn mark_gone(&self, ids: &[ImageId]) -> Result<()> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("UPDATE images SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL")?;
+        for id in ids {
+            stmt.execute(params![now(), id.0])?;
+        }
+        Ok(())
+    }
+
     fn image_rows(&self, filter: &str, p: &[&dyn rusqlite::ToSql]) -> Result<Vec<ImageRow>> {
         let conn = self.conn();
         let sql = format!(
