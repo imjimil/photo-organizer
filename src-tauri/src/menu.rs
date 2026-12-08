@@ -72,6 +72,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &item(app, "view-places", "Places", Some("CmdOrCtrl+5"))?,
             &item(app, "view-memories", "Memories", Some("CmdOrCtrl+6"))?,
             &item(app, "view-people", "People", Some("CmdOrCtrl+7"))?,
+            &item(app, "view-themes", "Themes", Some("CmdOrCtrl+8"))?,
             &sep()?,
             &item(app, "zoom-in", "Larger Thumbnails", Some("CmdOrCtrl+="))?,
             &item(app, "zoom-out", "Smaller Thumbnails", Some("CmdOrCtrl+-"))?,
@@ -84,6 +85,6 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ],
     )?;
     let window = Submenu::with_items(app, "Window", true, &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, Some("Zoom"))?])?;
-    let help = Submenu::with_items(app, "Help", true, &[&item(app, "shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?])?;
+    let help = Submenu::with_items(app, "Help", true, &[&item(app, "welcome", "Welcome to Opal", None)?, &item(app, "shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?])?;
     Menu::with_items(app, &[&opal, &file, &edit, &view, &window, &help])
 }

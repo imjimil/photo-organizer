@@ -5,6 +5,8 @@ import { Icon, type IconName } from './Icon'
 
 interface Props {
   view: View
+  /** How many themes the library has: the Themes row shows once there is one. */
+  themes: number
   searching: boolean
   overview: Overview | null
   status: IndexStatus
@@ -13,6 +15,8 @@ interface Props {
   renaming: number | 'new' | null
   onView: (v: View) => void
   onRename: (id: number | 'new' | null, name?: string) => void
+  /** Shows the name field for a new album or for renaming one. */
+  onStartRename: (id: number | 'new') => void
   onAlbumMenu: (a: Album, e: MouseEvent) => void
   smartAlbums: SmartAlbum[]
   /** The smart album whose search is showing. */
@@ -20,6 +24,7 @@ interface Props {
   renamingSmart: number | null
   onSmart: (a: SmartAlbum) => void
   onRenameSmart: (id: number | null, name?: string) => void
+  onStartRenameSmart: (id: number) => void
   onSmartMenu: (a: SmartAlbum, e: MouseEvent) => void
   /** Media types the library holds, with counts. */
   media: [MediaType, number][]
@@ -52,6 +57,7 @@ const PHASE: Record<IndexStatus['phase'], string> = {
   understanding: 'Learning meaning',
   looking: 'Analyzing images',
   people: 'Finding people',
+  themes: 'Finding themes',
 }
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
@@ -116,6 +122,7 @@ export function Sidebar(p: Props) {
               {row({ kind: 'favorites' }, 'heart', 'Favorites')}
               {row({ kind: 'recent' }, 'clock', 'Recently Added')}
               {row({ kind: 'memories' }, 'calendar', 'Memories')}
+              {p.themes > 0 && row({ kind: 'themes' }, 'themes', 'Themes')}
               {row({ kind: 'people' }, 'person', 'People')}
               {row({ kind: 'places' }, 'pin', 'Places')}
               {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
@@ -140,7 +147,7 @@ export function Sidebar(p: Props) {
           {title(
             'albums',
             'Albums',
-            <button onClick={() => p.onRename('new')} aria-label="New album" title="New album">
+            <button onClick={() => p.onStartRename('new')} aria-label="New album" title="New album">
               <Icon name="plus" />
             </button>,
           )}
@@ -154,7 +161,7 @@ export function Sidebar(p: Props) {
                   e.preventDefault()
                   p.onAlbumMenu(a, e)
                 }}
-                onDoubleClick={() => p.onRename(a.id)}
+                onDoubleClick={() => p.onStartRename(a.id)}
               >
                 {row({ kind: 'album', id: a.id }, 'album', a.name, a.count)}
               </div>
@@ -177,7 +184,7 @@ export function Sidebar(p: Props) {
                     e.preventDefault()
                     p.onSmartMenu(a, e)
                   }}
-                  onDoubleClick={() => p.onRenameSmart(a.id)}
+                  onDoubleClick={() => p.onStartRenameSmart(a.id)}
                 >
                   <button className="side-row" aria-current={p.openSmart === a.id} onClick={() => p.onSmart(a)} title={p.compact ? a.name : a.query}>
                     <Icon name="sparkle" />

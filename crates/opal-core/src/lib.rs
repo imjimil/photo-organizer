@@ -6,6 +6,7 @@ pub mod ocr;
 pub mod geo;
 pub mod faces;
 pub mod memories;
+pub mod themes;
 pub mod search;
 pub mod embed;
 pub mod models;

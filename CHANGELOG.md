@@ -1,0 +1,26 @@
+# Changelog
+
+What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
+their version.
+
+## 0.2.0
+
+- **Themes.** The scenes, moods and subjects that recur in your library now gather on their own, like Golden
+  hour, Dogs, Snowy peaks, or for quotes and notes, Missing someone and Finding home. Opal matches each photo
+  by how it looks and by what its words say, on this computer, and shows a theme only when it is sure. Open a
+  theme to see its photos, keep it as an album, take a photo out, or hide the theme. Your changes stay.
+- **Welcome to Opal.** A short welcome on first launch says what Opal does and how big the one-time model
+  download is, and starts it. Help ▸ Welcome to Opal shows it again.
+- **Native icons.** The Mac uses SF Symbols and Windows uses Fluent icons throughout.
+- Photos in a folder Opal cannot read for a moment (a permission change, a sleeping drive) are kept instead of
+  being removed from the library.
+- Opal forgets the thumbnails and analysis of photos that have been gone for 30 days, so the library stays
+  small. Favorites, ratings, tags and albums are kept in case the photos come back.
+- Opening a memory no longer shows "Nothing here yet" before its photos.
+- Titles on Memories covers are easier to read over bright photos.
+
+## 0.1.0
+
+First release: search by feeling, moment, words and look; a timeline, Memories, Places, People, albums, smart
+albums, tags, ratings and flags, duplicates, non-destructive edits, import and folder watching. Everything
+runs on device.

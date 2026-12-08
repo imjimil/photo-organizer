@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type MediaType, type Memory, type Person, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -17,6 +17,8 @@ import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
 import { Places } from './components/Places'
 import { Memories } from './components/Memories'
+import { Themes } from './components/Themes'
+import { WelcomeSheet } from './components/WelcomeSheet'
 import { memoryDates } from './lib/memories'
 import { placeQuery } from './lib/places'
 import { namedLike, personQuery } from './lib/people'
@@ -122,6 +124,9 @@ export default function App() {
   const topbar = useRef<HTMLDivElement>(null)
   const [topH, setTopH] = useState(52)
   const [shortcuts, setShortcuts] = useState(false)
+  /** The welcome sheet: shown on first run (no folders, never continued), or from Help. */
+  const [welcomed, setWelcomed] = useState(() => localStorage.getItem('opal.welcomed') !== null)
+  const [welcomeAgain, setWelcomeAgain] = useState(false)
   const [palette, setPalette] = useState(false)
   const [attention, setAttention] = useState<Failure[] | null | false>(false)
   const [prefs, setPrefs] = useState<Settings | null>(null)
@@ -132,10 +137,11 @@ export default function App() {
   /** The Places view's cities, or why they couldn't be read. */
   const [places, setPlaces] = useState<City[] | string | null>(null)
   const [memories, setMemories] = useState<Memory[] | string | null>(null)
+  const [themes, setThemes] = useState<PhotoTheme[] | string | null>(null)
   const [people, setPeople] = useState<Person[] | string | null>(null)
   /** A set of photos shown in place of the view: similar to one photo, or a memory (with its own title). */
   /** Photos shown in place of the view: alike ones, a memory, or someone unnamed (`person`). */
-  const [similarTo, setSimilarTo] = useState<{ cards: Card[]; title?: string; subtitle?: string; person?: number } | null>(null)
+  const [similarTo, setSimilarTo] = useState<{ cards: Card[]; title?: string; subtitle?: string; person?: number; theme?: string } | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
     progress: null,
@@ -225,6 +231,7 @@ export default function App() {
     setStatus(o.status)
     setAlbums(a)
     setSmartAlbums(sm)
+    api.themes().then(setThemes, (e) => setThemes(String(e)))
   }, [])
 
   const viewRef = useRef(view)
@@ -245,6 +252,19 @@ export default function App() {
       setCards([])
       setMore(false)
       setMemories(found)
+      return
+    }
+    if (v.kind === 'themes') {
+      let found: PhotoTheme[] | string
+      try {
+        found = await api.themes()
+      } catch (e) {
+        found = String(e)
+      }
+      if (viewRef.current.kind !== 'themes') return
+      setCards([])
+      setMore(false)
+      setThemes(found)
       return
     }
     if (v.kind === 'people') {
@@ -328,14 +348,24 @@ export default function App() {
   }, [view, sort, load])
 
   // New images appear while indexing.
+  const photoGrid = !searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories' && view.kind !== 'themes' && view.kind !== 'people'
+  const live = useRef({ photoGrid, shown: 0 })
+  useEffect(() => {
+    live.current = { photoGrid, shown: cards.length }
+  }, [photoGrid, cards.length])
+  const empty = photoGrid && cards.length === 0
   useEffect(() => {
     if (!status.running) return
-    const t = window.setInterval(() => {
-      api.overview().then(setOverview)
-      if (!searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories' && view.kind !== 'people') load(view, true, 0, sort)
-    }, 10_000)
+    const tick = () => {
+      api.overview().then(setOverview, () => {})
+      // As many as are on screen, so a refresh never cuts off what the user has scrolled to.
+      if (live.current.photoGrid) load(view, true, 0, sort, Math.max(PAGE, live.current.shown))
+    }
+    // At once when indexing starts or changes phase (a scan just finished), then often while nothing is on screen yet.
+    tick()
+    const t = window.setInterval(tick, empty ? 1500 : 10_000)
     return () => window.clearInterval(t)
-  }, [status.running, searching, viewer, view, sort, load])
+  }, [status.running, status.phase, empty, view, sort, load])
 
   // ---------- timeline scrubber ----------
   const dated = grouped && (view.kind === 'all' || view.kind === 'folder')
@@ -690,6 +720,52 @@ export default function App() {
     setSimilarTo({ cards: shown, title: m.title, subtitle: `${memoryDates(m)} · ${count(shown.length)}` })
   }
 
+  const openTheme = async (t: PhotoTheme) => {
+    const shown = await api.themePhotos(t.title)
+    setSelection(new Set())
+    setSimilarTo({ cards: shown, title: t.title, subtitle: count(shown.length), theme: t.title })
+  }
+
+  /** The open theme as a real album: the user's to keep, name and change; the theme goes on as it is. */
+  const keepThemeAsAlbum = async (title: string, ids: number[]) => {
+    const id = await api.createAlbum(title)
+    await api.addToAlbum(id, ids)
+    setAlbums(await api.albums())
+    goTo({ kind: 'album', id })
+    toast(`Kept as the album “${title}”`)
+  }
+
+  const removeFromTheme = async (ids: number[]) => {
+    const title = similarTo?.theme
+    if (!title) return
+    await api.removeFromTheme(title, ids)
+    setSelection(new Set())
+    const left = similarTo.cards.filter((c) => !ids.includes(c.id))
+    setSimilarTo({ ...similarTo, cards: left, subtitle: count(left.length) })
+    api.themes().then(setThemes, () => {})
+    toast(ids.length === 1 ? `Removed from ${title}` : `${ids.length} items removed from ${title}`)
+  }
+
+  const themeMenu = (e: React.MouseEvent, t: PhotoTheme) =>
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      entries: [
+        { label: 'Open', icon: 'themes', run: () => void openTheme(t) },
+        { label: 'Keep as Album', icon: 'album', run: () => void api.themePhotos(t.title).then((cs) => keepThemeAsAlbum(t.title, cs.map((c) => c.id))) },
+        'separator',
+        {
+          label: 'Hide Theme',
+          icon: 'minus',
+          run: () =>
+            void api.hideTheme(t.title).then(() => {
+              setThemes((ts) => (Array.isArray(ts) ? ts.filter((x) => x.title !== t.title) : ts))
+              toast(`${t.title} hidden. Show it again from View Options.`)
+            }),
+        },
+      ],
+    })
+
   const openSmartAlbum = (a: SmartAlbum) => {
     setSimilarTo(null)
     setSelection(new Set())
@@ -708,7 +784,6 @@ export default function App() {
   }
 
   const onRenameSmart = async (id: number | null, name?: string) => {
-    if (id !== null && name === undefined) return setRenamingSmart(id)
     setRenamingSmart(null)
     if (id === null || !name?.trim()) return
     await api.renameSmartAlbum(id, name)
@@ -794,6 +869,7 @@ export default function App() {
           : []),
         ...(view.kind === 'album' && !searching ? [{ label: 'Remove from Album', icon: 'minus' as const, run: () => void removeFromAlbum(ids) }] : []),
         ...(openPersonId !== null ? [{ label: 'Not This Person', icon: 'minus' as const, run: () => void removeFromPerson(ids) }] : []),
+        ...(similarTo?.theme ? [{ label: 'Remove from Theme', icon: 'minus' as const, run: () => void removeFromTheme(ids) }] : []),
         'separator',
         ...(ids.length === 1 ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(c.path).catch((err) => toast(String(err))) }] : []),
       ],
@@ -861,11 +937,17 @@ export default function App() {
       case 'view-memories':
         nav({ kind: 'memories' })
         break
+      case 'view-themes':
+        nav({ kind: 'themes' })
+        break
       case 'view-people':
         nav({ kind: 'people' })
         break
       case 'shortcuts':
         setShortcuts(true)
+        break
+      case 'welcome':
+        setWelcomeAgain(true)
         break
       case 'sidebar':
         toggleSidebar()
@@ -902,6 +984,8 @@ export default function App() {
       go('Places', 'pin', { kind: 'places' }, 'view-places'),
       go('Memories', 'calendar', { kind: 'memories' }, 'view-memories'),
       go('People', 'person', { kind: 'people' }, 'view-people'),
+      ...(Array.isArray(themes) && themes.length > 0 ? [go('Themes', 'themes', { kind: 'themes' }, 'view-themes')] : []),
+      ...(Array.isArray(themes) ? themes.map((t) => ({ label: `Theme: ${t.title}`, group: 'Library', icon: 'themes' as const, run: () => void openTheme(t) })) : []),
       ...albums.map((a) => go(`Album: ${a.name}`, 'album', { kind: 'album', id: a.id })),
       ...(sources ?? []).map((s) => go(`Folder: ${s.name}`, 'folder', { kind: 'folder', id: s.id })),
       view('Justified Grid', layout === 'justified', () => chooseLayout('justified')),
@@ -977,6 +1061,8 @@ export default function App() {
             ? 'Places'
             : view.kind === 'memories'
             ? 'Memories'
+            : view.kind === 'themes'
+            ? 'Themes'
             : view.kind === 'people'
             ? 'People'
             : view.kind === 'album'
@@ -1010,6 +1096,10 @@ export default function App() {
       ? Array.isArray(memories)
         ? `${memories.length.toLocaleString()} ${memories.length === 1 ? 'memory' : 'memories'}`
         : ''
+      : view.kind === 'themes'
+      ? Array.isArray(themes)
+        ? `${themes.length.toLocaleString()} ${themes.length === 1 ? 'theme' : 'themes'}`
+        : ''
       : view.kind === 'people'
       ? Array.isArray(people)
         ? `${people.filter((p) => !p.hidden).length.toLocaleString()} ${people.filter((p) => !p.hidden).length === 1 ? 'person' : 'people'}`
@@ -1042,6 +1132,7 @@ export default function App() {
         compact={!isMac && !side.open}
         onSettings={isMac ? undefined : () => setSettings(true)}
         view={view}
+        themes={Array.isArray(themes) ? themes.length : 0}
         searching={searching}
         overview={overview}
         status={status}
@@ -1053,6 +1144,7 @@ export default function App() {
         renaming={renaming}
         onView={goTo}
         onRename={onRename}
+        onStartRename={setRenaming}
         smartAlbums={smartAlbums}
         openSmart={similarTo ? null : (openSmart?.id ?? null)}
         renamingSmart={renamingSmart}
@@ -1064,6 +1156,7 @@ export default function App() {
         openTag={similarTo ? null : openTagged}
         onTag={openTag}
         onRenameSmart={(id, name) => void onRenameSmart(id, name)}
+        onStartRenameSmart={setRenamingSmart}
         onSmartMenu={(a, e) =>
           setMenu({
             x: e.clientX,
@@ -1137,6 +1230,23 @@ export default function App() {
           onViewOptions={
             searching || similarTo || view.kind === 'duplicates' || view.kind === 'places' || view.kind === 'memories' || view.kind === 'people'
               ? undefined
+              : view.kind === 'themes'
+              ? (r) =>
+                  setMenu({
+                    x: r.right - 200,
+                    y: r.bottom + 6,
+                    entries: [
+                      {
+                        label: 'Show Hidden Themes',
+                        icon: 'themes',
+                        run: () =>
+                          void api.unhideThemes().then((n) => {
+                            toast(n === 0 ? 'No hidden themes' : n === 1 ? '1 theme shown again' : `${n} themes shown again`)
+                            if (n > 0) load(view, true, 0, sort)
+                          }),
+                      },
+                    ],
+                  })
               : (r) => {
                   const pick = (label: string, next: Sort) => ({
                     label,
@@ -1204,6 +1314,12 @@ export default function App() {
                   Not This Person
                 </button>
               )}
+              {similarTo?.theme && (
+                <button onClick={() => void removeFromTheme(sel)}>
+                  <Icon name="minus" />
+                  Remove from Theme
+                </button>
+              )}
               {tagging ? (
                 <input
                   className="sel-tag"
@@ -1237,6 +1353,14 @@ export default function App() {
           }
         />
 
+        {similarTo?.theme && similarTo.cards.length > 0 && (
+          <div className="filters" role="group" aria-label="Theme actions">
+            <button className="chip save-smart" onClick={() => void keepThemeAsAlbum(similarTo.theme!, similarTo.cards.map((c) => c.id))} title="Make an album of these photos, yours to rename and change">
+              <Icon name="album" />
+              Keep as Album
+            </button>
+          </div>
+        )}
         {searching && !noSources && (
           <div className="filters" role="group" aria-label="Filter results">
             {result?.understood?.map((u) => (
@@ -1303,6 +1427,30 @@ export default function App() {
               </div>
             ) : (
               <Memories memories={memories} onOpen={(m) => void openMemory(m)} />
+            )
+          ) : view.kind === 'themes' && !searching && !similarTo ? (
+            themes === null ? (
+              <div className="nothing">
+                <p>Gathering themes…</p>
+              </div>
+            ) : typeof themes === 'string' ? (
+              <div className="nothing">
+                <h2>Couldn’t gather themes</h2>
+                <p>{themes}</p>
+              </div>
+            ) : themes.length === 0 ? (
+              <div className="nothing">
+                <h2>No themes yet</h2>
+                <p>
+                  {models && !models.ready
+                    ? 'Themes appear once Opal has looked at your photos. That needs the one-time model download.'
+                    : status.running
+                      ? 'Opal is still looking through your photos. Themes appear when it finishes.'
+                      : 'A theme is a scene, mood or subject that recurs in at least six photos, like golden hour, your dog, or quotes about home. Add more photos and they gather here.'}
+                </p>
+              </div>
+            ) : (
+              <Themes themes={themes} onOpen={(t) => void openTheme(t)} onMenu={themeMenu} />
             )
           ) : view.kind === 'people' && !searching && !similarTo ? (
             people === null ? (
@@ -1380,7 +1528,7 @@ export default function App() {
                 {status.running && ' Some photos are still being indexed.'}
               </p>
             </div>
-          ) : !searching && cards.length === 0 && !more ? (
+          ) : !searching && !similarTo && cards.length === 0 && !more ? (
             <div className="nothing">
               <h2>{view.kind === 'favorites' ? 'No favorites yet' : view.kind === 'album' ? 'This album is empty' : 'Nothing here yet'}</h2>
               <p>
@@ -1509,9 +1657,13 @@ export default function App() {
           onCustomModels={async () => {
             const dir = await api.pickFolder('Choose a folder of models')
             if (!dir) return
-            await api.useCustomModels(dir)
-            toast('Now searching with your own models')
-            await Promise.all([api.systemInfo().then(setSystem), api.modelStatus().then(setModels)])
+            try {
+              await api.useCustomModels(dir)
+              toast('Now searching with your own models')
+              await Promise.all([api.systemInfo().then(setSystem), api.modelStatus().then(setModels)])
+            } catch (e) {
+              toast(String(e))
+            }
           }}
           onRemovePack={(id) => {
             api
@@ -1549,6 +1701,17 @@ export default function App() {
         />
       )}
       {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
+      {(welcomeAgain || (!welcomed && sources?.length === 0)) && (
+        <WelcomeSheet
+          missingBytes={models?.missingBytes ?? 0}
+          onContinue={() => {
+            localStorage.setItem('opal.welcomed', '1')
+            setWelcomed(true)
+            setWelcomeAgain(false)
+            if (models && models.missingBytes > 0 && !download.running) startDownload()
+          }}
+        />
+      )}
       {attention !== false && (
         <AttentionSheet
           failures={attention}

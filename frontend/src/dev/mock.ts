@@ -67,7 +67,7 @@ let failed = rows.slice(100, 103).map((r, i) => ({
   stage: (['reading', 'looking', 'looking'] as const)[i],
   reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
 }))
-const settings: Settings = { indexOnBattery: false, people: true, useGpu: false, indexSpeed: 'balanced' }
+const settings: Settings = { indexOnBattery: true, people: true, useGpu: false, indexSpeed: 'balanced' }
 /** Who is in which photo: person p is in every row whose index is a multiple of `every`. */
 const people = [
   { id: 1, name: 'Maya' as string | null, hidden: false, every: 3 },
@@ -77,6 +77,23 @@ const people = [
   { id: 5, name: null as string | null, hidden: true, every: 13 },
 ]
 const notIn = new Set<string>()
+const hiddenThemes = new Set<string>()
+/** Themes over the mock photos: fixed slices, so the browser preview shows the view with real pictures. */
+const themeList = () =>
+  (
+    [
+      ['Golden hour', 4, 18],
+      ['Missing someone', 30, 12],
+      ['Cozy moments', 52, 9],
+      ['City lights', 70, 15],
+      ['Love', 90, 24],
+      ['Snowy days', 120, 7],
+      ['Coffee moments', 135, 11],
+      ['Nostalgia', 150, 16],
+    ] as const
+  )
+    .map(([title, from, n]) => ({ title, ids: rows.slice(from, from + n).map((r) => r.id).filter((id) => !notIn.has(`theme ${title} ${id}`)) }))
+    .filter((t) => t.ids.length > 0)
 let importStop = false
 const importListeners = new Set<(done: number, total: number) => void>()
 const personIn = (p: (typeof people)[number], i: number) => i % p.every === 0 && !notIn.has(`${p.id} ${rows[i]?.id}`)
@@ -104,6 +121,9 @@ export const mock: Api = {
   },
   async setSetting(key, value) {
     settings[key] = value
+  },
+  async symbols() {
+    return {}
   },
   async windowLook() {
     return { mica: true, accent: '#005fb8', accentDark: '#60cdff' }
@@ -308,6 +328,29 @@ export const mock: Api = {
     }
     return [at('this_week', 'This week in 2025', '2025-12-03', '2025-12-07', 30, 14), at('this_week', 'This week in 2023', '2023-12-05', '2023-12-05', 50, 3), at('trip', 'Japan', '2025-04-01', '2025-04-09', 60, 40), at('trip', 'Lisbon', '2024-09-12', '2024-09-15', 110, 22), at('trip', 'France, Italy & Spain', '2023-06-20', '2023-07-08', 140, 61)]
   },
+  async themes() {
+    await wait(80)
+    return themeList()
+      .filter((t) => !hiddenThemes.has(t.title))
+      .map((t) => ({ title: t.title, count: t.ids.length, cover: card(rows.find((r) => r.id === t.ids[0])!) }))
+      .filter((t) => t.count > 0)
+  },
+  async themePhotos(title) {
+    await wait(60)
+    const ids = themeList().find((t) => t.title === title)?.ids ?? []
+    return ids.map((id) => card(rows.find((r) => r.id === id)!))
+  },
+  async hideTheme(title) {
+    hiddenThemes.add(title)
+  },
+  async unhideThemes() {
+    const n = hiddenThemes.size
+    hiddenThemes.clear()
+    return n
+  },
+  async removeFromTheme(title, ids) {
+    ids.forEach((i) => notIn.add(`theme ${title} ${i}`))
+  },
   async cards(ids) {
     return ids.map((id) => rows.find((r) => r.id === id)).filter((r) => r !== undefined).map((r) => card(r))
   },
@@ -395,6 +438,8 @@ export const mock: Api = {
     a.ids = a.ids.filter((i) => !ids.includes(i))
   },
   async sources() {
+    // `?first` previews first run: no folders yet.
+    if (new URLSearchParams(location.search).has('first')) return []
     return [
       { id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1 },
       { id: 's2', name: 'Instagram saves', path: '/Volumes/Archive/Instagram saves', online: false, lastScanAt: 1 },

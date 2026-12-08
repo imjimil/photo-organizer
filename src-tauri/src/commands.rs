@@ -15,6 +15,8 @@ use crate::engine::{Engine, IndexStatus};
 
 type Res<T> = Result<T, String>;
 type Eng<'a> = State<'a, Arc<Engine>>;
+// Commands that touch the database are `async` (or `command(async)`): a plain command runs on the UI thread, which
+// would then freeze whenever indexing holds the one database connection.
 
 fn s(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -173,12 +175,12 @@ fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
     ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| r.file.content_hash).map_err(s)).collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
     engine.store.set_favorite(&hashes(&engine, &ids)?, on).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_rating(engine: Eng<'_>, ids: Vec<i64>, stars: u8) -> Res<()> {
     engine.store.set_rating(&hashes(&engine, &ids)?, stars).map_err(s)
 }
@@ -256,7 +258,7 @@ pub async fn set_adjust(engine: Eng<'_>, id: i64, adjust: [f32; 4]) -> Res<Card>
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_flag(engine: Eng<'_>, ids: Vec<i64>, flag: opal_core::store::Flag) -> Res<()> {
     engine.store.set_flag(&hashes(&engine, &ids)?, flag).map_err(s)
 }
@@ -270,7 +272,7 @@ pub struct AlbumDto {
     cover: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn albums(engine: Eng<'_>) -> Res<Vec<AlbumDto>> {
     Ok(engine
         .store
@@ -286,7 +288,7 @@ pub fn albums(engine: Eng<'_>) -> Res<Vec<AlbumDto>> {
         .collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_album(engine: Eng<'_>, name: String) -> Res<i64> {
     let name = name.trim();
     if name.is_empty() {
@@ -295,7 +297,7 @@ pub fn create_album(engine: Eng<'_>, name: String) -> Res<i64> {
     engine.store.create_album(name).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
     if name.trim().is_empty() {
         return Err("Album name can't be empty".into());
@@ -303,19 +305,19 @@ pub fn rename_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
     engine.store.rename_album(id, &name).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
     engine.store.delete_album(id).map_err(s)
 }
 
 /// Adds every tag to every image (comma-separated input is split by the app).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<()> {
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
     engine.store.add_tags(&hashes(&engine, &ids)?, &tags).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_tag(engine: Eng<'_>, ids: Vec<i64>, tag: String) -> Res<()> {
     engine.store.remove_tag(&hashes(&engine, &ids)?, &tag).map_err(s)
 }
@@ -400,18 +402,18 @@ pub async fn media_types(engine: Eng<'_>) -> Res<Vec<(opal_core::search::Kind, u
 }
 
 /// Every tag and how many photos carry it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn all_tags(engine: Eng<'_>) -> Res<Vec<(String, usize)>> {
     engine.store.all_tags().map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn smart_albums(engine: Eng<'_>) -> Res<Vec<opal_core::store::SmartAlbum>> {
     engine.store.smart_albums().map_err(s)
 }
 
 /// Saves `query` as a smart album.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_smart_album(engine: Eng<'_>, name: String, query: String) -> Res<i64> {
     if name.trim().is_empty() || query.trim().is_empty() {
         return Err("A smart album needs a name and a search".into());
@@ -419,7 +421,7 @@ pub fn create_smart_album(engine: Eng<'_>, name: String, query: String) -> Res<i
     engine.store.create_smart_album(&name, &query).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_smart_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
     if name.trim().is_empty() {
         return Err("Album name can't be empty".into());
@@ -427,17 +429,17 @@ pub fn rename_smart_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
     engine.store.rename_smart_album(id, &name).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_smart_album(engine: Eng<'_>, id: i64) -> Res<()> {
     engine.store.delete_smart_album(id).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
     engine.store.add_to_album(album, &hashes(&engine, &ids)?).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_from_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
     engine.store.remove_from_album(album, &hashes(&engine, &ids)?).map_err(s)
 }
@@ -604,7 +606,7 @@ pub struct SourceDto {
     last_scan_at: Option<i64>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sources(engine: Eng<'_>) -> Res<Vec<SourceDto>> {
     Ok(engine
         .store
@@ -615,7 +617,7 @@ pub fn sources(engine: Eng<'_>) -> Res<Vec<SourceDto>> {
         .collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
     let p = Path::new(&path);
     if !p.is_dir() {
@@ -630,7 +632,7 @@ pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_source(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
     engine.stop_job();
     engine.store.remove_source(&SourceId(id)).map_err(s)?;
@@ -650,9 +652,9 @@ pub struct Overview {
     failed: usize,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn overview(engine: Eng<'_>) -> Res<Overview> {
-    let LibraryStats { images, ocr_done, text_done, image_done, failed } = engine.store.stats().map_err(s)?;
+    let LibraryStats { images, ocr_done, text_done, image_done, failed } = engine.stats()?;
     let status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
     Ok(Overview { status, images, read: ocr_done, understood: text_done, seen: image_done, failed })
 }
@@ -667,7 +669,7 @@ pub fn cancel_index(engine: Eng<'_>) {
     engine.cancel_index();
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reveal(path: String) -> Res<()> {
     let p = Path::new(&path);
     if !p.exists() {
@@ -682,7 +684,7 @@ pub fn reveal(path: String) -> Res<()> {
 
 /// Opens a library item in the system's default app (e.g. a video the web view cannot play). Takes an id, not a
 /// path, so the web view can only open files that are in the library.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_default(engine: Eng<'_>, id: i64) -> Res<()> {
     let row = engine.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
     let p = row.abs_path;
@@ -716,7 +718,7 @@ pub fn download_models(app: AppHandle, engine: Eng<'_>) {
 }
 
 /// Switches search to another model pack (downloading it if needed).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_model_pack(app: AppHandle, engine: Eng<'_>, id: String) -> Res<()> {
     engine.set_pack(&id, app)
 }
@@ -772,6 +774,60 @@ pub async fn memories(engine: Eng<'_>) -> Res<Vec<MemoryDto>> {
         Ok(out)
     })
     .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeDto {
+    title: String,
+    count: usize,
+    cover: Card,
+}
+
+/// The scenes, moods and subjects that recur in the library, strongest first.
+#[tauri::command]
+pub async fn themes(engine: Eng<'_>) -> Res<Vec<ThemeDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let mut out = Vec::new();
+        for t in e.store.themes(&e.themes_basis()).map_err(s)? {
+            if let Some(r) = e.store.image(t.cover).map_err(s)? {
+                out.push(ThemeDto { title: t.title, count: t.count, cover: card(&e, r) });
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// A theme's photos, best match first.
+#[tauri::command]
+pub async fn theme_photos(engine: Eng<'_>, title: String) -> Res<Vec<Card>> {
+    let e = engine.inner().clone();
+    let ids = blocking({
+        let e = e.clone();
+        move || Ok(e.store.theme_images(&e.themes_basis(), &title).map_err(s)?.into_iter().map(|i| i.0).collect())
+    })
+    .await?;
+    cards_of(e, ids).await
+}
+
+/// Hides a theme for good: it is not shown again, whatever the next indexing finds.
+#[tauri::command(async)]
+pub fn hide_theme(engine: Eng<'_>, title: String) -> Res<()> {
+    engine.store.hide_theme(&title).map_err(s)
+}
+
+/// Shows every hidden theme again; returns how many come back.
+#[tauri::command(async)]
+pub fn unhide_themes(engine: Eng<'_>) -> Res<usize> {
+    engine.store.unhide_themes().map_err(s)
+}
+
+/// Takes photos out of a theme for good.
+#[tauri::command(async)]
+pub fn remove_from_theme(engine: Eng<'_>, title: String, ids: Vec<i64>) -> Res<()> {
+    engine.store.remove_from_theme(&title, &hashes(&engine, &ids)?).map_err(s)
 }
 
 /// The cards for these images, in this order (any no longer in the library are left out).
@@ -833,7 +889,7 @@ pub async fn person_photos(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
 }
 
 /// Names someone (empty: forgets the name). A name someone else has merges the two; returns who has the name.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<i64> {
     // Quotes would end a `person:"…"` search; one space between words, as typed names vary.
     let name = name.replace(['"', '“', '”'], "").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -843,13 +899,13 @@ pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<i64> {
     engine.store.name_person(id, Some(&name)).map_err(s)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hide_person(engine: Eng<'_>, id: i64, hidden: bool) -> Res<()> {
     engine.store.hide_person(id, hidden).map_err(s)
 }
 
 /// "Not this person": takes them out of these photos for good.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_from_person(engine: Eng<'_>, person: i64, ids: Vec<i64>) -> Res<()> {
     engine.store.remove_from_person(person, &hashes(&engine, &ids)?).map_err(s)
 }
@@ -912,6 +968,8 @@ pub async fn trash_duplicates(app: AppHandle, engine: Eng<'_>, groups: Vec<Vec<i
         #[cfg(target_os = "macos")]
         trash::macos::TrashContextExtMacos::set_delete_method(&mut trash, trash::macos::DeleteMethod::NsFileManager);
         trash.delete_all(&paths).map_err(s)?;
+        // Gone from the library at once, so the next look at duplicates (and every grid) no longer shows them.
+        e.store.mark_gone(&groups.iter().flatten().map(|&id| ImageId(id)).collect::<Vec<_>>()).map_err(s)?;
         tracing::info!(files = paths.len(), "moved duplicates to the Trash");
         Ok(paths.len())
     })
@@ -961,7 +1019,7 @@ pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
 }
 
 /// Clears failures (all, or only `ids`) and starts indexing so they are tried again.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn retry_failed(app: AppHandle, engine: Eng<'_>, ids: Option<Vec<i64>>) -> Res<()> {
     match ids {
         None => {
@@ -980,9 +1038,9 @@ pub fn retry_failed(app: AppHandle, engine: Eng<'_>, ids: Option<Vec<i64>>) -> R
 }
 
 /// Plain-text report for bug reports: versions, machine, index counts and recent log lines, home folder hidden.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
-    let st = engine.store.stats().map_err(s)?;
+    let st = engine.stats()?;
     let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
     let log_dir = app.path().app_log_dir().map_err(s)?;
     let text = format!(
@@ -1022,11 +1080,11 @@ pub struct SettingsDto {
     index_speed: &'static str,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
     let get = |k: &str| engine.store.setting(k).map_err(s);
     Ok(SettingsDto {
-        index_on_battery: get(crate::engine::SETTING_INDEX_ON_BATTERY)?.as_deref() == Some("1"),
+        index_on_battery: get(crate::engine::SETTING_INDEX_ON_BATTERY)?.as_deref() != Some("0"),
         people: engine.people_enabled(),
         use_gpu: get(crate::engine::SETTING_USE_GPU)?.as_deref() == Some("1"),
         index_speed: opal_core::runtime::speed().as_str(),
@@ -1034,7 +1092,7 @@ pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
 }
 
 /// `value` is "true"/"false" for switches, or the option's name.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_setting(app: AppHandle, engine: Eng<'_>, key: String, value: String) -> Res<()> {
     let flag = || match value.as_str() {
         "true" => Ok("1"),

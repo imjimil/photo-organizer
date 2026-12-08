@@ -10,6 +10,28 @@ pub fn thumbnail_path(cache_dir: &Path, h: &ContentHash) -> PathBuf {
     cache_dir.join(&h.0[..2]).join(format!("{}.jpg", h.0))
 }
 
+/// Deletes every copy of `hashes` in `cache_dir` (as [`thumbnail_path`] and [`ensure_edited`] name them), reading
+/// each bucket folder once however many go. Best effort: a copy that cannot be deleted is just left behind.
+pub fn forget_copies(cache_dir: &Path, hashes: &[ContentHash]) {
+    let mut buckets: std::collections::HashMap<PathBuf, std::collections::HashSet<&str>> = std::collections::HashMap::new();
+    for h in hashes {
+        if let Some(dir) = thumbnail_path(cache_dir, h).parent() {
+            buckets.entry(dir.to_path_buf()).or_default().insert(&h.0);
+        }
+    }
+    for (dir, gone) in buckets {
+        let Ok(files) = std::fs::read_dir(&dir) else { continue };
+        for f in files.flatten() {
+            let name = f.file_name();
+            let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".jpg")) else { continue };
+            // `<hash>` or `<hash>-e<edit key>`.
+            if gone.contains(stem.split_once("-e").map_or(stem, |(h, _)| h)) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+    }
+}
+
 /// A JPEG copy for viewing a file the web view cannot show itself (RAW; HEIC and TIFF on Windows), longest edge
 /// at most `max_edge`, made once per content and kept in `cache_dir`.
 pub fn ensure_display(cache_dir: &Path, h: &ContentHash, src: &Path, max_edge: u32) -> Result<PathBuf> {

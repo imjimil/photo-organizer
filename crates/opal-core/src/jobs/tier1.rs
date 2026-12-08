@@ -90,8 +90,8 @@ impl Meter<'_> {
         });
     }
 
-    fn paused(&self, reason: &'static str) {
-        (self.on_progress)(Progress { stage: self.stage, done: self.done, total: self.total, failed: self.failed, images_per_sec: 0.0, paused: Some(reason) });
+    fn paused(&self, reason: Option<&'static str>) {
+        (self.on_progress)(Progress { stage: self.stage, done: self.done, total: self.total, failed: self.failed, images_per_sec: 0.0, paused: reason });
     }
 }
 
@@ -128,32 +128,18 @@ impl Tier1<'_> {
         let scratch = Scratch(std::env::temp_dir().join(format!("opal-upright-{}-{run}", std::process::id())));
         let pool = rayon::ThreadPoolBuilder::new().num_threads(crate::runtime::ocr_threads()).build().map_err(|e| Error::Ocr(e.to_string()))?;
 
-        let work = self.store.pending(Stage::Ocr, self.ocr.engine_id(), usize::MAX)?;
+        // With a degraded engine, text already read by its fallback is kept rather than read again.
+        let work = self.store.pending_except(Stage::Ocr, self.ocr.engine_id(), &self.ocr.kept_engine(), usize::MAX)?;
         let mut meter = self.meter(Stage::Ocr, work.len(), on_progress);
         for chunk in work.chunks(OCR_CHUNK) {
             self.wait(cancel, &meter)?;
-            // With a degraded engine, text already read by its fallback is kept rather than read again.
-            let fallback = format!("{}-fast", self.ocr.engine_id());
-            let size = chunk.len();
-            let chunk: Vec<&WorkItem> = if self.ocr.degraded() {
-                let mut keep = Vec::new();
-                for w in chunk {
-                    if self.store.stage_model(Stage::Ocr, &w.content_hash)?.as_deref() != Some(fallback.as_str()) {
-                        keep.push(w);
-                    }
-                }
-                keep
-            } else {
-                chunk.iter().collect()
-            };
             // Text recognition reads still images; a video has no words to read here.
-            let (videos, chunk): (Vec<&WorkItem>, Vec<&WorkItem>) = chunk.into_iter().partition(|w| crate::library::is_video(&w.abs_path));
+            let (videos, chunk): (Vec<&WorkItem>, Vec<&WorkItem>) = chunk.iter().partition(|w| crate::library::is_video(&w.abs_path));
             for w in &videos {
                 self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), "")?;
                 self.store.put_ocr_lines(&w.content_hash, &[])?;
                 self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
             }
-            let skipped = size - chunk.len();
             let results: Vec<_> = pool.install(|| chunk.par_iter().map(|w| upright(w, &scratch.0).and_then(|p| self.ocr.recognize(&p))).collect());
             let (mut ok, mut bad) = (0, 0);
             for (w, r) in chunk.into_iter().zip(results) {
@@ -175,7 +161,7 @@ impl Tier1<'_> {
             }
             stats.ocr += ok;
             stats.failed += bad;
-            meter.tick(ok + skipped, bad);
+            meter.tick(ok + videos.len(), bad);
         }
 
         let work = self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?;
@@ -273,12 +259,19 @@ impl Tier1<'_> {
 
     /// Blocks while the gate says `Wait`, reporting the reason; honours cancellation.
     fn wait(&self, cancel: &CancelToken, meter: &Meter) -> Result<()> {
+        let mut waited = false;
         loop {
             cancel.check()?;
             match (self.gate)() {
-                Gate::Go => return Ok(()),
+                Gate::Go => {
+                    if waited {
+                        meter.paused(None); // clear "Paused" now, not when the first batch (maybe a model load) ends
+                    }
+                    return Ok(());
+                }
                 Gate::Wait(reason) => {
-                    meter.paused(reason);
+                    waited = true;
+                    meter.paused(Some(reason));
                     std::thread::sleep(GATE_POLL);
                 }
             }

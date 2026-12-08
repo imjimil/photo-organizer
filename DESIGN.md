@@ -191,6 +191,27 @@ photos belong to the trip. Named for its one city, else its one country, else up
 ("France, Italy & Spain"). The Memories view (⌘6) shows cover tiles; opening one shows its photos in time
 order with the title and dates, Escape or Back returns.
 
+## Themes
+
+Recurring scenes, moods and subjects, found after each indexing run when looks or meanings changed
+(`opal_core::themes`, `jobs::refresh_themes`). A fixed vocabulary of titled phrases, each with a *look* (read
+by the image model's text tower, compared with image vectors) and/or a *meaning* (read by the text model,
+compared with the OCR text's vector). Per reading and phrase: robust z (median/MAD) over this library; a match
+also clears a floor over all matches (3 robust sigmas for looks, 2 for meanings, whose scores crowd). A photo
+joins at most its 3 best; a theme needs 6 photos (1 in 400 for big libraries); themes sharing half their
+photos merge; 40 at most. Calibrated by eye on Unsplash, COCO and quote screenshots (see the plan's
+calibration notes). Phrase vectors are cached per model; vectors stream in pages, only scores stay in memory.
+Never writes tags. The view (⌘8) appears in the sidebar once a theme exists: Memories' tiles, rising in 30 ms
+apart; opening one shows its photos best match first with Keep as Album; Remove from Theme on a selection,
+Hide Theme on a tile, Show Hidden Themes in View Options. Corrections survive every recompute.
+
+## Onboarding
+
+First launch with no folders: a centered "Welcome to Opal" sheet over the Add Folder screen. Glyph, title,
+four rows (icon, bold title, one line), fine print with the model download's size, one Continue (Return or
+Escape). Continue remembers it (`opal.welcomed`) and starts the model download if needed. Help ▸ Welcome to
+Opal shows it again. Backdrop fades 200 ms; the sheet springs from .96; rows rise 6 px, 60 ms apart.
+
 ## Smart albums
 
 A saved search in the sidebar (Smart Albums, sparkle glyph), run each time it opens, so it keeps up with new
@@ -217,7 +238,9 @@ Open in Default App. RAW and (on Windows) HEIC/TIFF show a 4096px JPEG display c
   `--label-2`, `--label-3`, `--sep`, `--fill`, `--fill-2`, `--tile-bg`, `--tile-edge`, `--menu`).
   Search highlight `--mark` (system yellow).
 - **Shape**: tiles 4px, list rows 8px, controls 6–7px, search field 8px, popovers 10–14px with `--shadow-pop`.
-- **Icons**: one 16px stroke set (1.5px), SF Symbols-like, in `components/Icon.tsx`.
+- **Icons**: each platform's own. macOS: SF Symbols drawn by AppKit at runtime (`src-tauri/src/symbols.rs`,
+  `lib/symbols.ts`), shown as masks in the text color. Windows: Fluent System Icons (`components/iconsWin.ts`, MIT).
+  `components/Icon.tsx` keeps Opal's own 16px stroke set as the fallback (browser previews, a symbol macOS lacks).
 - **App icon**: a black opal whose play of color is a mosaic of tiny photos. macOS: the stone on a paper tile
   (Big Sur grid, 824/1024). Windows: the free-standing stone. Source: `frontend/public/favicon.svg`.
 

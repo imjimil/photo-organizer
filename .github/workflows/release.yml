@@ -53,6 +53,16 @@ jobs:
           cargo build --release -p opal-core
           Copy-Item target/release/DirectML.dll src-tauri/
 
+      # The release notes: this version's entry in CHANGELOG.md.
+      - name: Release notes
+        id: notes
+        shell: bash
+        run: |
+          v=$(jq -r .version src-tauri/tauri.conf.json)
+          notes=$(awk -v v="$v" '/^## /{p = ($0 == "## " v); next} p' CHANGELOG.md)
+          [ -n "$notes" ] || { echo "::error::CHANGELOG.md has no '## $v' entry"; exit 1; }
+          { echo 'body<<NOTES_END'; echo "$notes"; echo 'NOTES_END'; } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -63,6 +73,12 @@ jobs:
           releaseName: Opal __VERSION__
           releaseDraft: true
           releaseBody: |
+            ## What's new
+
+            ${{ steps.notes.outputs.body }}
+
+            ## Install
+
             **Mac** (Apple silicon, macOS 13.4 or later): download the `.dmg`, open it and drag Opal to Applications.
             **Windows** (10 or 11, 64-bit): download the `-setup.exe` (or the `.msi`) and run it. Until the installer is code-signed, Windows SmartScreen may say it is unrecognized: choose More info ▸ Run anyway.
 

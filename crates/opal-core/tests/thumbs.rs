@@ -39,3 +39,19 @@ fn trim_never_makes_extreme_strips() {
     assert!(ratio <= 2.41, "ratio {ratio}");
     assert!(t.height() < 600, "still trims some white");
 }
+
+#[test]
+fn forgetting_content_removes_its_plain_and_edited_copies_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (gone, kept) = (opal_core::types::ContentHash::from_bytes(b"a"), opal_core::types::ContentHash::from_bytes(b"b"));
+    let plain = opal_core::library::thumbnail_path(dir.path(), &gone);
+    let edited = plain.with_file_name(format!("{}-e0123456789abcdef.jpg", gone.0));
+    let other = opal_core::library::thumbnail_path(dir.path(), &kept);
+    for p in [&plain, &edited, &other] {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b"jpeg").unwrap();
+    }
+    opal_core::library::forget_copies(dir.path(), std::slice::from_ref(&gone));
+    assert!(!plain.exists() && !edited.exists());
+    assert!(other.exists());
+}
