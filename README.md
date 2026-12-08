@@ -41,7 +41,7 @@ Type *missing someone*, *slow sunday morning* or *the feeling of being small*, a
 the coffee and the sleepy dog, the person under the northern lights. It also reads every word inside your
 images, so a screenshot, a book page or a recipe card is one quoted phrase away.
 
-Opal is also a full photo library: a timeline you can scrub through years, Memories, Places, People, albums,
+Opal is also a full photo library: a timeline you can scrub through years, Themes, Memories, Places, People, albums,
 duplicates, ratings and gentle edits. It indexes your folders where they are and never touches the originals.
 It has no account, does no uploading and sends no telemetry. The only network traffic is a one-time,
 checksum-verified download of the search models.
@@ -85,6 +85,7 @@ Results arrive as you type. Search is one keystroke away from every screen (<kbd
 
 Also included:
 
+- **Themes.** The scenes, moods and subjects that recur in *your* library gather on their own: *Golden hour*, *Dogs*, *Snowy peaks*, and for words, *Missing someone* or *Finding home*. Each photo is matched on device against about 170 hand-written themes, by how it looks and by what its words say, and joins one only when the match clearly stands out. Hide a theme, take a photo out, or keep a theme as an album; your changes stay.
 - **People.** Faces are found and grouped on device (YuNet + SFace). Name a person, merge or hide them, and search with `person:"Maya"`.
 - **Duplicates.** It catches identical files and near-copies (resized, recompressed or lightly cropped) that look alike *and* carry the same words, and suggests which copy to keep.
 - **Albums, smart albums and tags.** Save any search as a smart album.
