@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       upload:
-        description: Upload the Mac build to App Store Connect (it then shows in TestFlight)
+        description: Upload to App Store Connect (TestFlight) and submit to the Microsoft Store
         type: boolean
         default: true
 
@@ -115,3 +115,38 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with: { name: opal-microsoft-store, path: Opal.msix }
+
+      # Upload to Opal's Store listing, set What's new from CHANGELOG.md, and submit for certification.
+      # The CLI keeps the paid price as it is, and stops rather than risk resetting it.
+      - uses: microsoft/microsoft-store-apppublisher@v1.1
+        if: inputs.upload
+      - name: Submit to the Microsoft Store
+        if: inputs.upload
+        env:
+          TENANT: ${{ secrets.MS_STORE_TENANT_ID }}
+          SELLER: ${{ secrets.MS_STORE_SELLER_ID }}
+          CLIENT: ${{ secrets.MS_STORE_CLIENT_ID }}
+          SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+          PRODUCT: 9MZFVSCVLJ9F
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $on = $false
+          $notes = (Get-Content CHANGELOG.md | ForEach-Object {
+            if ($_ -like '## *') { $on = $_ -eq "## $version" } elseif ($on) { $_ }
+          }) -join "`n" -replace '\*\*(.+?)\*\*', '$1'
+          $notes = $notes.Trim()
+          if (-not $notes) { Write-Error "CHANGELOG.md has no '## $version' entry"; exit 1 }
+          if ($notes.Length -gt 1500) { $notes = $notes.Substring(0, 1500) }
+
+          msstore reconfigure --tenantId $env:TENANT --sellerId $env:SELLER --clientId $env:CLIENT --clientSecret $env:SECRET
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Draft first: publish replaces any pending draft, so the notes go in after it.
+          msstore publish Opal.msix -id $env:PRODUCT --noCommit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $submission = msstore submission get $env:PRODUCT | ConvertFrom-Json
+          foreach ($listing in $submission.Listings.PSObject.Properties) { $listing.Value.BaseListing.ReleaseNotes = $notes }
+          msstore submission update $env:PRODUCT ($submission | ConvertTo-Json -Depth 100 -Compress)
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          msstore submission publish $env:PRODUCT
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Write-Output "Submitted $version to the Microsoft Store for certification"
