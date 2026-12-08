@@ -32,6 +32,7 @@ const SF: Record<IconName, string> = {
   appearance: 'circle.lefthalf.filled',
   help: 'questionmark.circle',
   calendar: 'calendar',
+  themes: 'rectangle.3.group',
   text: 'textformat',
   download: 'arrow.down.circle',
   keyboard: 'keyboard',

@@ -818,6 +818,12 @@ pub fn hide_theme(engine: Eng<'_>, title: String) -> Res<()> {
     engine.store.hide_theme(&title).map_err(s)
 }
 
+/// Shows every hidden theme again; returns how many come back.
+#[tauri::command(async)]
+pub fn unhide_themes(engine: Eng<'_>) -> Res<usize> {
+    engine.store.unhide_themes().map_err(s)
+}
+
 /// Takes photos out of a theme for good.
 #[tauri::command(async)]
 pub fn remove_from_theme(engine: Eng<'_>, title: String, ids: Vec<i64>) -> Res<()> {

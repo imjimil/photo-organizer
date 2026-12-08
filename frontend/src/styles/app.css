@@ -2688,9 +2688,27 @@ button.stat {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 40px 14px 12px;
+  padding: 64px 14px 12px;
   color: #fff;
-  background: linear-gradient(transparent, rgb(0 0 0 / 0.55));
+  /* Readable over the whitest cover (a screenshot of text): darker and taller than a plain fade. */
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.35) 40%, rgb(0 0 0 / 0.72));
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* Frosted under the words, fading in from nothing: busy covers (text, leaves) stop competing with the title. */
+.memory-text::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  mask-image: linear-gradient(transparent, #000 60%);
+  -webkit-mask-image: linear-gradient(transparent, #000 60%);
+}
+
+.memory-title,
+.memory-dates {
+  position: relative;
 }
 
 .memory-title {
@@ -2889,4 +2907,35 @@ button.stat {
 
 .import-bar button:hover {
   background: var(--fill-2);
+}
+
+/* Themes: Memories' tiles, rising in one after another when the view opens (30 ms apart, the first 13). */
+.theme {
+  animation: theme-rise var(--t-snappy) var(--spring-snappy) both;
+  animation-delay: calc(var(--i) * 30ms);
+}
+
+.theme img {
+  transition: transform 200ms var(--ease);
+}
+
+.theme:hover img {
+  transform: scale(1.02);
+}
+
+@keyframes theme-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme {
+    animation-name: fade-in;
+  }
+
+  .theme:hover img {
+    transform: none;
+  }
 }

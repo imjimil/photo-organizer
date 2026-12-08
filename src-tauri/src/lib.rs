@@ -107,6 +107,7 @@ pub fn run() {
             commands::themes,
             commands::theme_photos,
             commands::hide_theme,
+            commands::unhide_themes,
             commands::remove_from_theme,
             commands::cards,
             commands::people,

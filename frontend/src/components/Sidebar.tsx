@@ -5,6 +5,8 @@ import { Icon, type IconName } from './Icon'
 
 interface Props {
   view: View
+  /** How many themes the library has: the Themes row shows once there is one. */
+  themes: number
   searching: boolean
   overview: Overview | null
   status: IndexStatus
@@ -55,6 +57,7 @@ const PHASE: Record<IndexStatus['phase'], string> = {
   understanding: 'Learning meaning',
   looking: 'Analyzing images',
   people: 'Finding people',
+  themes: 'Finding themes',
 }
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
@@ -119,6 +122,7 @@ export function Sidebar(p: Props) {
               {row({ kind: 'favorites' }, 'heart', 'Favorites')}
               {row({ kind: 'recent' }, 'clock', 'Recently Added')}
               {row({ kind: 'memories' }, 'calendar', 'Memories')}
+              {p.themes > 0 && row({ kind: 'themes' }, 'themes', 'Themes')}
               {row({ kind: 'people' }, 'person', 'People')}
               {row({ kind: 'places' }, 'pin', 'Places')}
               {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}

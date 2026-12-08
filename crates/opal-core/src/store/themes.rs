@@ -113,6 +113,11 @@ impl Store {
         Ok(())
     }
 
+    /// Shows every hidden theme again. Returns how many there were.
+    pub fn unhide_themes(&self) -> Result<usize> {
+        Ok(self.conn().execute("DELETE FROM theme_hidden", [])?)
+    }
+
     pub fn remove_from_theme(&self, title: &str, hashes: &[ContentHash]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;

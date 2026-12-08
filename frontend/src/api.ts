@@ -61,6 +61,7 @@ export type View =
   | { kind: 'duplicates' }
   | { kind: 'places' }
   | { kind: 'memories' }
+  | { kind: 'themes' }
   | { kind: 'people' }
 
 export type MediaType = 'video' | 'screenshot' | 'raw'
@@ -99,6 +100,13 @@ export interface City {
 }
 
 /** This week in a past year, or a trip away from home. */
+/** A scene, mood or subject that recurs in the library ("Golden hour", "Dogs", "Missing someone"). */
+export interface PhotoTheme {
+  title: string
+  count: number
+  cover: Card
+}
+
 export interface Memory {
   kind: 'this_week' | 'trip'
   title: string
@@ -178,7 +186,7 @@ export interface Source {
 
 export interface IndexStatus {
   running: boolean
-  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking' | 'people'
+  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking' | 'people' | 'themes'
   done: number
   total: number
   error: string | null
@@ -334,6 +342,16 @@ export interface Api {
   /** How many videos, screenshots and RAW files the library holds (types it has none of are left out). */
   mediaTypes(): Promise<[MediaType, number][]>
   memories(): Promise<Memory[]>
+  /** The library's themes, strongest first; empty until Opal has looked at enough photos. */
+  themes(): Promise<PhotoTheme[]>
+  /** A theme's photos, best match first. */
+  themePhotos(title: string): Promise<Card[]>
+  /** Never shows this theme again. */
+  hideTheme(title: string): Promise<void>
+  /** Shows every hidden theme again; returns how many. */
+  unhideThemes(): Promise<number>
+  /** Takes photos out of a theme for good. */
+  removeFromTheme(title: string, ids: number[]): Promise<void>
   people(): Promise<Person[]>
   personPhotos(id: number): Promise<Card[]>
   /** Names someone; a name someone else has merges the two. Returns the id of whoever has the name now. */
@@ -424,6 +442,11 @@ const tauri: Api = {
   places: () => invoke('places'),
   mediaTypes: () => invoke('media_types'),
   memories: () => invoke('memories'),
+  themes: () => invoke('themes'),
+  themePhotos: (title) => invoke('theme_photos', { title }),
+  hideTheme: (title) => invoke('hide_theme', { title }),
+  unhideThemes: () => invoke('unhide_themes'),
+  removeFromTheme: (title, ids) => invoke('remove_from_theme', { title, ids }),
   people: () => invoke('people'),
   personPhotos: (id) => invoke('person_photos', { id }),
   namePerson: (id, name) => invoke('name_person', { id, name }),
