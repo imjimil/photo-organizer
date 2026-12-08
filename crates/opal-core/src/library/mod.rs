@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 pub use import::{import, ImportReport};
 pub use scan::{scan_source, ScanReport, IMAGE_EXTENSIONS};
-pub use thumbs::{ensure_display, ensure_edited, thumbnail_path, trim_borders, turned};
+pub use thumbs::{ensure_display, ensure_edited, forget_copies, thumbnail_path, trim_borders, turned};
 /// Longest edge of grid thumbnails.
 pub use scan::THUMB_EDGE;
 pub use watch::Watcher;

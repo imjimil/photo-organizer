@@ -23,10 +23,17 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
+
+/// Whether alias `$a`'s file is a still a Live Photo's `.mov` (same folder, same name) belongs to.
+macro_rules! live_still {
+    ($a:literal) => {
+        concat!("(", $a, ".rel_path LIKE '%.heic' OR ", $a, ".rel_path LIKE '%.heif' OR ", $a, ".rel_path LIKE '%.jpg' OR ", $a, ".rel_path LIKE '%.jpeg')")
+    };
+}
 
 /// The one visible row per content that views show: the lowest id (within `scope`, e.g. a folder).
 fn first(scope: &str) -> String {
@@ -35,15 +42,19 @@ fn first(scope: &str) -> String {
                  WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope}
                  AND NOT (j.rel_path LIKE '%.mov' AND EXISTS (
                    SELECT 1 FROM images k WHERE k.source_id = j.source_id AND k.stem = j.stem AND k.deleted_at IS NULL
-                   AND (k.rel_path LIKE '%.heic' OR k.rel_path LIKE '%.heif' OR k.rel_path LIKE '%.jpg' OR k.rel_path LIKE '%.jpeg'))))"
+                   AND {still})))",
+        still = live_still!("k")
     )
 }
 
 /// Visible = image not deleted, source enabled and online, and not the motion half of a Live Photo (a .MOV
 /// beside a still of the same name: the still stands for both, see `ImageRow::live`).
-const VISIBLE: &str = "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
-    SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL
-    AND (k.rel_path LIKE '%.heic' OR k.rel_path LIKE '%.heif' OR k.rel_path LIKE '%.jpg' OR k.rel_path LIKE '%.jpeg')))";
+const VISIBLE: &str = concat!(
+    "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
+    SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
+    live_still!("k"),
+    "))"
+);
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
@@ -218,6 +229,13 @@ pub struct Failure {
     pub reason: String,
     /// Visible files with this content (empty when all are gone or offline).
     pub files: Vec<ImageRow>,
+}
+
+/// What [`Store::purge_orphans`] forgot: content whose thumbnails can go, and faces whose pictures can go.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Purged {
+    pub hashes: Vec<ContentHash>,
+    pub faces: Vec<i64>,
 }
 
 pub struct Store {
@@ -460,18 +478,22 @@ impl Store {
         Ok(self.conn().query_row("SELECT EXISTS(SELECT 1 FROM images WHERE content_hash = ?)", [&h.0], |r| r.get(0))?)
     }
 
-    /// Marks rows of `source` whose rel_path is not in `seen` as deleted. Returns how many.
-    pub fn mark_missing(&self, source: &SourceId, seen: &HashSet<String>) -> Result<usize> {
-        let conn = self.conn();
-        let rels: Vec<String> = conn
+    /// Marks rows of `source` whose rel_path `present` denies as deleted, all at once. Returns how many.
+    pub fn mark_missing(&self, source: &SourceId, present: &dyn Fn(&str) -> bool) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let rels: Vec<String> = tx
             .prepare("SELECT rel_path FROM images WHERE source_id = ? AND deleted_at IS NULL")?
             .query_map([&source.0], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        let mut stmt = conn.prepare("UPDATE images SET deleted_at = ? WHERE source_id = ? AND rel_path = ?")?;
         let mut n = 0;
-        for rel in rels.iter().filter(|r| !seen.contains(*r)) {
-            n += stmt.execute(params![now(), source.0, rel])?;
+        {
+            let mut stmt = tx.prepare("UPDATE images SET deleted_at = ? WHERE source_id = ? AND rel_path = ?")?;
+            for rel in rels.iter().filter(|r| !present(r)) {
+                n += stmt.execute(params![now(), source.0, rel])?;
+            }
         }
+        tx.commit()?;
         Ok(n)
     }
 
@@ -491,7 +513,7 @@ impl Store {
             "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path,
                     th.width, th.height, f.content_hash IS NOT NULL, i.taken_at, m.duration_ms,
                     COALESCE(k.rating, 0), COALESCE(k.flag, 0),
-                    CASE WHEN i.rel_path LIKE '%.heic' OR i.rel_path LIKE '%.heif' OR i.rel_path LIKE '%.jpg' OR i.rel_path LIKE '%.jpeg'
+                    CASE WHEN {still}
                       THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
                             AND v.deleted_at IS NULL AND v.rel_path LIKE '%.mov' LIMIT 1) END,
                     COALESCE(k.turns, 0), k.crop, k.adjust
@@ -500,7 +522,8 @@ impl Store {
              LEFT JOIN media m ON m.content_hash = i.content_hash
              LEFT JOIN thumbs th ON th.content_hash = i.content_hash
              LEFT JOIN favorites f ON f.content_hash = i.content_hash
-             WHERE {VISIBLE} AND {filter}"
+             WHERE {VISIBLE} AND {filter}",
+            still = live_still!("i")
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(p, |r| {
@@ -615,18 +638,19 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Counts over visible distinct content.
-    pub fn stats(&self) -> Result<LibraryStats> {
+    /// Counts over visible distinct content. Meaning and look count only work done by the models in use, so
+    /// after a model switch they show what is left to redo.
+    pub fn stats(&self, text_model: &str, image_model: &str) -> Result<LibraryStats> {
         let conn = self.conn();
         let sql = format!(
             "WITH v AS (SELECT DISTINCT i.content_hash h FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE})
              SELECT (SELECT COUNT(*) FROM v),
                     (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'ocr' AND x.status = 'done'),
-                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'text_embed' AND x.status = 'done'),
-                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'image_embed' AND x.status = 'done'),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'text_embed' AND x.status = 'done' AND x.model_id = ?1),
+                    (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'image_embed' AND x.status = 'done' AND x.model_id = ?2),
                     (SELECT COUNT(DISTINCT x.content_hash) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.status = 'failed')"
         );
-        Ok(conn.query_row(&sql, [], |r| {
+        Ok(conn.query_row(&sql, [text_model, image_model], |r| {
             let n = |i: usize| r.get::<_, i64>(i).map(|v| v as usize);
             Ok(LibraryStats { images: n(0)?, ocr_done: n(1)?, text_done: n(2)?, image_done: n(3)?, failed: n(4)? })
         })?)
@@ -658,20 +682,15 @@ impl Store {
         Ok(false)
     }
 
-    /// Like [`Store::has_pending`] for one stage, but items already done by `except` (a fallback engine)
-    /// don't count, so a degraded engine does not reload models just to skip them.
-    pub fn has_pending_except(&self, stage: Stage, model_id: &str, except: &str) -> Result<bool> {
-        for w in self.pending(stage, model_id, usize::MAX)? {
-            if self.stage_model(stage, &w.content_hash)?.as_deref() != Some(except) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Visible hashes with no `done` row for `model_id` and no `failed` row for `stage`.
     /// `TextEmbed` additionally requires OCR to be done.
     pub fn pending(&self, stage: Stage, model_id: &str, limit: usize) -> Result<Vec<WorkItem>> {
+        self.pending_except(stage, model_id, model_id, limit)
+    }
+
+    /// Like [`Store::pending`], but content already done by `except` (a fallback engine) is not pending either,
+    /// so a degraded engine neither reads it again nor reloads models just to skip it.
+    pub fn pending_except(&self, stage: Stage, model_id: &str, except: &str, limit: usize) -> Result<Vec<WorkItem>> {
         let needs_ocr = if stage == Stage::TextEmbed {
             "AND EXISTS (SELECT 1 FROM stage_status o WHERE o.content_hash = i.content_hash AND o.stage = 'ocr' AND o.status = 'done')"
         } else {
@@ -687,12 +706,12 @@ impl Store {
              FROM images i JOIN sources s ON s.id = i.source_id
              WHERE {VISIBLE} AND NOT EXISTS (
                SELECT 1 FROM stage_status t WHERE t.content_hash = i.content_hash AND t.stage = ?1
-                 AND (t.status = 'failed' OR t.model_id = ?2)) {needs_ocr}
+                 AND (t.status = 'failed' OR t.model_id IN (?2, ?4))) {needs_ocr}
              GROUP BY i.content_hash ORDER BY first LIMIT ?3"
         );
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![stage.as_str(), model_id, limit as i64], |r| {
+        let rows = stmt.query_map(params![stage.as_str(), model_id, limit as i64, except], |r| {
             Ok(WorkItem {
                 content_hash: ContentHash(r.get(0)?),
                 abs_path: PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?),
@@ -764,6 +783,68 @@ impl Store {
             out.push(Failure { content_hash: h, stage, reason: reason.unwrap_or_default(), files });
         }
         Ok(out)
+    }
+
+    // ---- cleanup ----
+
+    /// Forgets what was worked out for content that no file has had for `grace_secs` (text, vectors, faces,
+    /// camera facts, thumbnail sizes, stage marks), and drops vector tables of models no photo is done with.
+    /// The user's own choices (favorites, albums, tags, ratings, edits) stay, so a photo that comes back is as
+    /// they left it. A file on an offline drive still counts as had. Returns what went, so the caller can delete
+    /// the matching files (thumbnails, face pictures).
+    pub fn purge_orphans(&self, grace_secs: i64) -> Result<Purged> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let had = "EXISTS (SELECT 1 FROM images i WHERE i.content_hash = hashes.content_hash AND i.deleted_at IS NULL)";
+        tx.execute(&format!("UPDATE hashes SET orphaned_at = NULL WHERE orphaned_at IS NOT NULL AND {had}"), [])?;
+        tx.execute(&format!("UPDATE hashes SET orphaned_at = ? WHERE orphaned_at IS NULL AND NOT {had}"), [now()])?;
+        let cutoff = now().saturating_sub(grace_secs);
+        let gone = "SELECT content_hash FROM hashes WHERE orphaned_at <= ?1";
+        let hashes: Vec<ContentHash> = {
+            let mut stmt = tx.prepare(&format!("{gone} ORDER BY id"))?;
+            let rows = stmt.query_map([cutoff], |r| Ok(ContentHash(r.get(0)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let faces: Vec<i64> = {
+            let mut stmt = tx.prepare(&format!("SELECT id FROM faces WHERE content_hash IN ({gone}) ORDER BY id"))?;
+            let rows = stmt.query_map([cutoff], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        if !hashes.is_empty() {
+            let tables: Vec<String> = {
+                let mut stmt = tx.prepare("SELECT table_name FROM vec_tables")?;
+                let rows = stmt.query_map([], |r| r.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for t in tables {
+                tx.execute(&format!("DELETE FROM {t} WHERE rowid IN (SELECT id FROM hashes WHERE orphaned_at <= ?1)"), [cutoff])?;
+            }
+            for t in ["ocr", "fts_text", "media", "thumbs", "stage_status", "faces"] {
+                tx.execute(&format!("DELETE FROM {t} WHERE content_hash IN ({gone})"), [cutoff])?;
+            }
+            // Unnamed people left with no faces are gone (a name is kept: it is the user's).
+            tx.execute("DELETE FROM people WHERE name IS NULL AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.person = people.id)", [])?;
+            // The row goes too: its id keys the vector tables, and a returning photo gets a fresh one.
+            tx.execute("DELETE FROM hashes WHERE orphaned_at <= ?1", [cutoff])?;
+        }
+        // A model's vectors are read only for photos whose stage it last completed; with none left, its table is dead weight.
+        let dead: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT table_name FROM vec_tables v WHERE NOT EXISTS (SELECT 1 FROM stage_status x WHERE x.status = 'done'
+                   AND x.model_id = v.model_id AND x.stage = CASE v.kind WHEN ?1 THEN ?2 ELSE ?3 END)",
+            )?;
+            let rows = stmt.query_map(
+                params![crate::types::VecKind::Image.as_str(), Stage::ImageEmbed.as_str(), Stage::TextEmbed.as_str()],
+                |r| r.get(0),
+            )?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for t in dead {
+            tx.execute_batch(&format!("DROP TABLE {t}"))?;
+            tx.execute("DELETE FROM vec_tables WHERE table_name = ?", [&t])?;
+        }
+        tx.commit()?;
+        Ok(Purged { hashes, faces })
     }
 
     // ---- OCR text ----

@@ -1,6 +1,7 @@
 //! Faces and people. Faces belong to content (like marks), so every copy of a photo shows the same people.
 use rusqlite::{params, OptionalExtension};
 
+use super::vectors::{from_blob, to_blob};
 use super::{first, Store, VISIBLE, WHEN};
 use crate::error::Result;
 use crate::faces::{Grouping, Seen};
@@ -32,14 +33,6 @@ pub struct FaceRow {
     pub name: Option<String>,
     /// The person is hidden from People.
     pub hidden: bool,
-}
-
-fn to_blob(v: &[f32]) -> Vec<u8> {
-    v.iter().flat_map(|x| x.to_le_bytes()).collect()
-}
-
-fn from_blob(b: &[u8]) -> Vec<f32> {
-    b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 /// `" 3 7 "` → `[3, 7]`.

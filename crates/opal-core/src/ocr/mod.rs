@@ -44,6 +44,14 @@ pub trait Ocr: Send + Sync {
     fn degraded(&self) -> bool {
         false
     }
+    /// Whose text indexing keeps rather than reads again: the fallback's while degraded, else this engine's own.
+    fn kept_engine(&self) -> String {
+        if self.degraded() {
+            format!("{}-fast", self.engine_id())
+        } else {
+            self.engine_id().to_string()
+        }
+    }
 }
 
 /// Decides when an engine's primary model is broken rather than one image being odd: after

@@ -254,7 +254,7 @@ fn timeline_months_count_each_month_newest_first() {
     assert_eq!(months.len(), 3, "{months:?}");
     assert_eq!(months[1], ("2015-06".to_string(), 1));
     assert_eq!(months[2], ("2011-02".to_string(), 1));
-    assert_eq!(months.iter().map(|m| m.1).sum::<usize>(), store.stats().unwrap().images);
+    assert_eq!(months.iter().map(|m| m.1).sum::<usize>(), store.stats("txt", "img").unwrap().images);
     assert_eq!(store.months(&View::Folder(src.id.clone())).unwrap(), months);
 }
 
@@ -318,4 +318,20 @@ fn keywords_come_in_from_xmp_unless_the_photo_has_tags() {
     filetime_bump(&src.path.join("q0.png"));
     scan(&store, &src);
     assert_eq!(store.tags_for(&h).unwrap(), ["Summer & sun"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_folder_hides_none_of_its_photos() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, store, src) = setup();
+    write_png(&src.path.join("trip/t.png"), 8, 8, 9);
+    scan(&store, &src);
+    let trip = src.path.join("trip");
+    std::fs::set_permissions(&trip, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let r = scan(&store, &src);
+    std::fs::set_permissions(&trip, std::fs::Permissions::from_mode(0o755)).unwrap(); // let the temp dir be removed
+    assert_eq!(r.missing, 0);
+    assert_eq!(r.errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["trip"]);
+    assert_eq!(store.stats("txt", "img").unwrap().images, 4);
 }

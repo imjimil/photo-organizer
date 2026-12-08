@@ -4,8 +4,13 @@ use super::Store;
 use crate::error::{Error, Result};
 use crate::types::{ContentHash, VecKind};
 
-fn to_blob(v: &[f32]) -> Vec<u8> {
+/// A vector as SQLite stores it: little-endian `f32`s, as sqlite-vec reads them.
+pub(super) fn to_blob(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|f| f.to_le_bytes()).collect()
+}
+
+pub(super) fn from_blob(b: &[u8]) -> Vec<f32> {
+    b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
 impl Store {
@@ -63,7 +68,7 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(blob.map(|b| b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()))
+        Ok(blob.as_deref().map(from_blob))
     }
 
     /// Nearest neighbours as `(hash, cosine similarity)`, most similar first.

@@ -63,8 +63,10 @@ impl SearchEngine<'_> {
             Some((self.text.embed_query(&plan.meaning_text)?, self.image_text.embed_text(&plan.meaning_text)?))
         };
         let mut depth = DEPTH;
+        // Which files of a content pass the filters does not change with depth: each is checked once, not per pass.
+        let mut passing = HashMap::new();
         loop {
-            let (hits, exhausted) = self.retrieve(plan, vectors.as_ref(), depth)?;
+            let (hits, exhausted) = self.retrieve(plan, vectors.as_ref(), depth, &mut passing)?;
             if hits.len() >= limit || exhausted || depth >= MAX_DEPTH {
                 return Ok(hits.into_iter().take(limit).collect());
             }
@@ -73,7 +75,13 @@ impl SearchEngine<'_> {
     }
 
     /// One retrieval pass at `depth`; `exhausted` means no list was cut off, so a deeper pass finds nothing new.
-    fn retrieve(&self, plan: &SearchPlan, vectors: Option<&(Vec<f32>, Vec<f32>)>, depth: usize) -> Result<(Vec<Hit>, bool)> {
+    fn retrieve(
+        &self,
+        plan: &SearchPlan,
+        vectors: Option<&(Vec<f32>, Vec<f32>)>,
+        depth: usize,
+        passing: &mut HashMap<ContentHash, Vec<(ImageId, String)>>,
+    ) -> Result<(Vec<Hit>, bool)> {
         let exact_depth = EXACT_DEPTH.max(depth);
         let exact = if plan.exact_phrases.is_empty() && plan.include_words.is_empty() {
             vec![]
@@ -101,18 +109,27 @@ impl SearchEngine<'_> {
             if plan.mode == SearchMode::Exact && !kinds.exact {
                 continue;
             }
-            let ocr = self.store.ocr_text(&h)?.unwrap_or_default();
-            let facts = if plan.camera.is_some() || plan.place.is_some() { self.store.facts(&h)? } else { None };
-            let tags = if plan.tags.is_empty() { vec![] } else { self.store.tags_for(&h)? };
-            let people = if plan.people.is_empty() { vec![] } else { self.store.people_in(&h)? };
-            for row in self.store.images_for_hash(&h)?.into_iter().filter(|r| passes(plan, r, &ocr, facts.as_ref(), &tags, &people)) {
-                hits.push(Hit { image_id: row.id, content_hash: h.clone(), rel_path: row.file.rel_path, score, kinds: kinds.clone() });
+            if !passing.contains_key(&h) {
+                let rows = self.passing(plan, &h)?;
+                passing.insert(h.clone(), rows);
+            }
+            for (id, rel_path) in &passing[&h] {
+                hits.push(Hit { image_id: id.clone(), content_hash: h.clone(), rel_path: rel_path.clone(), score, kinds: kinds.clone() });
             }
         }
         hits.sort_by_key(|h| !h.kinds.exact); // stable: exact matches first, fused order within
         Ok((hits, exhausted))
     }
 
+    /// The visible files of `h` that pass the plan's filters: `(id, path in its source)`.
+    fn passing(&self, plan: &SearchPlan, h: &ContentHash) -> Result<Vec<(ImageId, String)>> {
+        let ocr = self.store.ocr_text(h)?.unwrap_or_default();
+        let facts = if plan.camera.is_some() || plan.place.is_some() { self.store.facts(h)? } else { None };
+        let tags = if plan.tags.is_empty() { vec![] } else { self.store.tags_for(h)? };
+        let people = if plan.people.is_empty() { vec![] } else { self.store.people_in(h)? };
+        let rows = self.store.images_for_hash(h)?.into_iter().filter(|r| passes(plan, r, &ocr, facts.as_ref(), &tags, &people));
+        Ok(rows.map(|r| (r.id, r.file.rel_path)).collect())
+    }
 }
 
 /// A query with only filters ("videos from 2019"): every row that passes, newest first. Needs no models.

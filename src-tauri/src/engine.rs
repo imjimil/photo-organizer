@@ -22,6 +22,11 @@ use tauri::{AppHandle, Emitter};
 const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
 /// Search models free themselves after this long unused.
 const IDLE_UNLOAD: Duration = Duration::from_secs(10 * 60);
+/// Content no file has had for this long loses what was worked out for it; a folder removed by mistake and
+/// added back within it costs nothing to index again.
+const ORPHAN_GRACE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Unix seconds of the last orphan sweep: indexing runs on every folder change, the sweep at most daily.
+const SETTING_LAST_PURGE: &str = "last_purge";
 /// Indexing waits while less than this is free, so the Mac never swap-thrashes.
 const MIN_FREE_MEMORY: u64 = 1536 * 1024 * 1024;
 /// "0": indexing waits while on battery. Unset or "1": it runs on battery too.
@@ -397,6 +402,32 @@ impl Engine {
         self.clear_people()
     }
 
+    /// Forgets content no file has had for [`ORPHAN_GRACE`], with its thumbnails, viewing copies and face pictures.
+    fn purge_orphans(&self) -> Result<(), String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let last = self.store.setting(SETTING_LAST_PURGE).map_err(|e| e.to_string())?.and_then(|t| t.parse::<i64>().ok());
+        if last.is_some_and(|t| (0..24 * 60 * 60).contains(&(now - t))) {
+            return Ok(());
+        }
+        let gone = self.store.purge_orphans(ORPHAN_GRACE.as_secs() as i64).map_err(|e| e.to_string())?;
+        for dir in [&self.thumbs, &self.display] {
+            opal_core::library::forget_copies(dir, &gone.hashes);
+        }
+        for face in &gone.faces {
+            let _ = std::fs::remove_file(self.faces.join(format!("{face}.jpg")));
+        }
+        if !gone.hashes.is_empty() {
+            tracing::info!(content = gone.hashes.len(), faces = gone.faces.len(), "forgot content no file has had for a while");
+        }
+        self.store.set_setting(SETTING_LAST_PURGE, &now.to_string()).map_err(|e| e.to_string())
+    }
+
+    /// Library counts, with meaning and look counted for the models in use.
+    pub fn stats(&self) -> Result<opal_core::store::LibraryStats, String> {
+        let cfg = self.config();
+        self.store.stats(&cfg.text_model_id(), &cfg.image_model_id()).map_err(|e| e.to_string())
+    }
+
     fn clear_people(&self) -> Result<(), String> {
         self.store.clear_faces().map_err(|e| e.to_string())?;
         if let Ok(files) = std::fs::read_dir(&self.faces) {
@@ -577,18 +608,17 @@ impl Engine {
             set(IndexStatus { running: true, phase: "scanning", done: i, total: sources.len(), ..Default::default() });
             opal_core::runtime::install(|| scan_source(&self.store, s, &self.thumbs, cancel)).map_err(err)?;
         }
+        if let Err(e) = self.purge_orphans() {
+            tracing::warn!("cleaning up forgotten photos failed: {e}"); // housekeeping: indexing goes on
+        }
         if self.missing_model_bytes() > 0 {
             return Ok(()); // browsing works after the scan; Tier 1 starts once Setup has downloaded the models
         }
         let ocr = native_ocr().map_err(err)?;
         let cfg = self.config();
         let (text_id, image_id) = (cfg.text_model_id(), cfg.image_model_id());
-        let ocr_work = if ocr.degraded() {
-            // Text already read by the fallback model is kept until the accurate model works again (next launch).
-            self.store.has_pending_except(Stage::Ocr, ocr.engine_id(), &format!("{}-fast", ocr.engine_id())).map_err(err)?
-        } else {
-            self.store.has_pending(&[(Stage::Ocr, ocr.engine_id())]).map_err(err)?
-        };
+        // Text already read by a fallback model is kept until the accurate model works again (next launch).
+        let ocr_work = !self.store.pending_except(Stage::Ocr, ocr.engine_id(), &ocr.kept_engine(), 1).map_err(err)?.is_empty();
         let stages = [(Stage::TextEmbed, text_id.as_str()), (Stage::ImageEmbed, image_id.as_str())];
         let faces = self.face_nets(cancel);
         let face_work = match &faces {

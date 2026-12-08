@@ -51,19 +51,36 @@ fn is_image(p: &Path) -> bool {
         .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-pub(super) fn list(root: &Path) -> Vec<Entry> {
-    WalkDir::new(root)
-        .into_iter()
-        .filter_entry(|e| !is_hidden(e))
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file() && is_image(e.path()))
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-            let rel = e.path().strip_prefix(root).ok()?.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-            Some(Entry { rel, abs: e.path().to_path_buf(), size: meta.len(), mtime })
-        })
-        .collect()
+/// `p` under `root`, `/`-separated (`""` for the root itself), as rows store it.
+fn rel_of(root: &Path, p: &Path) -> Option<String> {
+    Some(p.strip_prefix(root).ok()?.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+}
+
+/// Every photo and video under `root`, and the paths (relative, with why) that could not be read: a folder
+/// that refused to open, a file whose details could not be read. What is under those was not seen, not removed.
+pub(super) fn list(root: &Path) -> (Vec<Entry>, Vec<(String, String)>) {
+    let mut entries = Vec::new();
+    let mut unreadable = Vec::new();
+    for e in WalkDir::new(root).into_iter().filter_entry(|e| !is_hidden(e)) {
+        let read = e.map_err(|err| (err.path().map(Path::to_path_buf), err.to_string())).and_then(|e| {
+            if !(e.file_type().is_file() && is_image(e.path())) {
+                return Ok(None);
+            }
+            let meta = e.metadata().map_err(|err| (Some(e.path().to_path_buf()), err.to_string()))?;
+            let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+            Ok(rel_of(root, e.path()).map(|rel| Entry { rel, abs: e.path().to_path_buf(), size: meta.len(), mtime }))
+        });
+        match read {
+            Ok(entry) => entries.extend(entry),
+            Err((path, why)) => unreadable.push((path.and_then(|p| rel_of(root, &p)).unwrap_or_default(), why)),
+        }
+    }
+    (entries, unreadable)
+}
+
+/// Whether `rel` is `path` or lies under it (`""` is the root: everything does).
+fn under(rel: &str, path: &str) -> bool {
+    path.is_empty() || rel.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Decodes once to validate the image and write its trimmed thumbnail. Returns original dimensions and,
@@ -94,7 +111,8 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     let mut todo = Vec::new();
     let mut stale = Vec::new();
     let mut unprobed = Vec::new();
-    for e in list(&source.path) {
+    let (entries, unreadable) = list(&source.path);
+    for e in entries {
         seen.insert(e.rel.clone());
         match store.known_file(&source.id, &e.rel)? {
             Some((size, mtime, h, meta_v)) if size == e.size && mtime == e.mtime => {
@@ -188,7 +206,9 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
         return Ok(report);
     }
     cancel.check()?;
-    report.missing = store.mark_missing(&source.id, &seen)?;
+    // What could not be read this time was not seen, but is not gone either (a locked folder, a network hiccup).
+    report.missing = store.mark_missing(&source.id, &|rel| seen.contains(rel) || unreadable.iter().any(|(p, _)| under(rel, p)))?;
+    report.errors.extend(unreadable);
     store.set_source_scanned(&source.id)?;
     tracing::info!(source = %source.name, added = report.added, missing = report.missing, failed = report.failed, "scan finished");
     Ok(report)

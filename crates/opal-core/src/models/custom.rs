@@ -71,7 +71,10 @@ pub fn probe(text: &dyn TextEmbedder, image: &dyn ImageEmbedder, image_text: &dy
     let qv = queries.iter().map(|(q, i)| Ok((text.embed_query(q)?, *i))).collect::<Result<Vec<_>>>()?;
     ranks("text model", &qv, &docs_v, &docs)?;
 
-    let dir = std::env::temp_dir().join(format!("opal-probe-{}", std::process::id()));
+    // Per probe, not per process: two probes at once (a double click) must not remove each other's pictures.
+    static PROBE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = PROBE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("opal-probe-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let colors = [("red", [220, 30, 30]), ("green", [30, 180, 60]), ("blue", [30, 60, 220])];
     let mut paths = Vec::new();

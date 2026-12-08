@@ -106,5 +106,5 @@ fn a_live_photo_is_one_item_with_its_motion_beside_it() {
         shown,
         [("IMG_0001.MOV".into(), None), ("trip/IMG_0001.JPG".into(), Some(root.join("trip/IMG_0001.MOV"))), ("trip/IMG_0002.MOV".into(), None)]
     );
-    assert_eq!(store.stats().unwrap().images, 3, "the motion half is not counted");
+    assert_eq!(store.stats("txt", "img").unwrap().images, 3, "the motion half is not counted");
 }

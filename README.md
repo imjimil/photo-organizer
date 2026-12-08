@@ -135,7 +135,9 @@ Opal is local-first by design, not by setting.
   - macOS: `~/Library/Application Support/com.opal.gallery/`
   - Windows: `%APPDATA%\com.opal.gallery\`
 
-  Thumbnails sit in the app cache folder and can be rebuilt.
+  Thumbnails sit in the app cache folder and can be rebuilt. When a photo has been gone from every folder
+  for 30 days, Opal forgets what it worked out about it (text, analysis, faces, thumbnails). Your favorites,
+  albums, tags, ratings and edits are kept, so a photo that comes back returns as you left it.
 
 ## Installing
 

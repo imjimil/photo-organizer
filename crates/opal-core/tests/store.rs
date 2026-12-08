@@ -123,7 +123,7 @@ fn stats_count_visible_content_and_stages() {
     let b = seed(&s, &src, "b.png", b"b");
     s.mark_done(Stage::Ocr, &a, "x").unwrap();
     s.mark_failed(Stage::Ocr, &b, "bad").unwrap();
-    let st = s.stats().unwrap();
+    let st = s.stats("txt", "img").unwrap();
     assert_eq!((st.images, st.ocr_done, st.text_done, st.image_done, st.failed), (2, 1, 0, 0, 1));
 }
 
@@ -133,7 +133,7 @@ fn remove_source_deletes_its_images() {
     seed(&s, &src, "a.png", b"a");
     s.remove_source(&src).unwrap();
     assert!(s.list_sources().unwrap().is_empty());
-    assert_eq!(s.stats().unwrap().images, 0);
+    assert_eq!(s.stats("txt", "img").unwrap().images, 0);
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn has_pending_can_ignore_fallback_results() {
     let h = seed(&s, &src, "a.png", b"a");
     s.mark_done(Stage::Ocr, &h, "vision-fast").unwrap();
     assert!(s.has_pending(&[(Stage::Ocr, "vision")]).unwrap());
-    assert!(!s.has_pending_except(Stage::Ocr, "vision", "vision-fast").unwrap());
+    assert!(s.pending_except(Stage::Ocr, "vision", "vision-fast", 10).unwrap().is_empty());
 }
 
 #[test]
@@ -298,8 +298,97 @@ fn files_marked_gone_leave_the_library_at_once() {
     let (store, src) = store_with_source(dir.path());
     seed(&store, &src, "a.png", b"a");
     seed(&store, &src, "b.png", b"b");
-    assert_eq!(store.stats().unwrap().images, 2);
+    assert_eq!(store.stats("txt", "img").unwrap().images, 2);
     let ids: Vec<_> = (1..=2).filter_map(|i| store.image(opal_core::types::ImageId(i)).unwrap()).map(|r| r.id).collect();
     store.mark_gone(&ids[..1]).unwrap();
-    assert_eq!(store.stats().unwrap().images, 1);
+    assert_eq!(store.stats("txt", "img").unwrap().images, 1);
+}
+
+#[test]
+fn stats_count_only_the_models_in_use() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    s.mark_done(Stage::ImageEmbed, &a, "old-img").unwrap();
+    s.mark_done(Stage::TextEmbed, &a, "old-txt").unwrap();
+    let st = s.stats("txt", "img").unwrap();
+    assert_eq!((st.text_done, st.image_done), (0, 0), "a pack switch redoes these");
+    s.mark_done(Stage::ImageEmbed, &a, "img").unwrap();
+    assert_eq!(s.stats("txt", "img").unwrap().image_done, 1);
+}
+
+/// Every kind of derived data for `h`, so a purge has something to remove.
+fn derive(s: &Store, h: &opal_core::types::ContentHash) -> Vec<i64> {
+    s.put_ocr(h, "vision", "hello world").unwrap();
+    s.mark_done(Stage::Ocr, h, "vision").unwrap();
+    s.put_vector(VecKind::Image, "img", h, &[1.0, 0.0]).unwrap();
+    s.mark_done(Stage::ImageEmbed, h, "img").unwrap();
+    s.put_thumb(h, 8, 8).unwrap();
+    let face = opal_core::store::NewFace { rect: [0.1, 0.1, 0.2, 0.2], score: 0.9, vector: &[1.0, 0.0] };
+    s.put_faces(h, &[face]).unwrap().0
+}
+
+#[test]
+fn derived_data_of_content_gone_past_the_grace_is_purged_and_user_choices_stay() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    s.ensure_vec_table(VecKind::Image, "img", 2).unwrap();
+    let gone = seed(&s, &src, "a.png", b"a");
+    let kept = seed(&s, &src, "b.png", b"b");
+    let faces = derive(&s, &gone);
+    derive(&s, &kept);
+    s.set_favorite(std::slice::from_ref(&gone), true).unwrap();
+    s.mark_gone(&[s.images_for_hash(&gone).unwrap()[0].id.clone()]).unwrap();
+
+    let within_grace = s.purge_orphans(3600).unwrap();
+    assert!(within_grace.hashes.is_empty() && within_grace.faces.is_empty(), "a folder removed by mistake is re-added for free");
+    assert!(s.ocr_text(&gone).unwrap().is_some());
+
+    let purged = s.purge_orphans(0).unwrap();
+    assert_eq!((purged.hashes, purged.faces), (vec![gone.clone()], faces));
+    assert_eq!(s.ocr_text(&gone).unwrap(), None);
+    assert!(s.fts(&words(&["hello"]), 10).unwrap().iter().all(|(h, _)| *h != gone));
+    assert_eq!(s.vector(VecKind::Image, "img", &gone).unwrap(), None);
+    assert_eq!(s.thumb_size(&gone).unwrap(), None);
+    assert!(s.ocr_text(&kept).unwrap().is_some() && s.vector(VecKind::Image, "img", &kept).unwrap().is_some());
+
+    seed(&s, &src, "a.png", b"a"); // the photo comes back: the user's choice is still there, the work is redone
+    assert!(s.images_for_hash(&gone).unwrap()[0].favorite);
+    assert_eq!(s.pending(Stage::ImageEmbed, "img", 10).unwrap().len(), 1);
+}
+
+#[test]
+fn content_that_comes_back_within_the_grace_is_not_purged() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h, "vision", "words").unwrap();
+    s.mark_gone(&[s.images_for_hash(&h).unwrap()[0].id.clone()]).unwrap();
+    s.purge_orphans(3600).unwrap();
+    seed(&s, &src, "moved/a.png", b"a");
+    assert!(s.purge_orphans(0).unwrap().hashes.is_empty());
+    assert!(s.ocr_text(&h).unwrap().is_some());
+}
+
+#[test]
+fn an_offline_drive_keeps_its_derived_data() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.put_ocr(&h, "vision", "words").unwrap();
+    s.set_source_online(&src, false).unwrap();
+    assert!(s.purge_orphans(0).unwrap().hashes.is_empty());
+}
+
+#[test]
+fn a_vector_table_no_photo_is_done_with_is_dropped() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let h = seed(&s, &src, "a.png", b"a");
+    s.ensure_vec_table(VecKind::Image, "old", 2).unwrap();
+    s.put_vector(VecKind::Image, "old", &h, &[1.0, 0.0]).unwrap();
+    s.mark_done(Stage::ImageEmbed, &h, "old").unwrap();
+    s.purge_orphans(0).unwrap();
+    assert!(s.vector(VecKind::Image, "old", &h).unwrap().is_some(), "still the model of record for this photo");
+    s.ensure_vec_table(VecKind::Image, "new", 2).unwrap();
+    s.put_vector(VecKind::Image, "new", &h, &[0.0, 1.0]).unwrap();
+    s.mark_done(Stage::ImageEmbed, &h, "new").unwrap();
+    s.purge_orphans(0).unwrap();
+    assert_eq!(s.vector(VecKind::Image, "old", &h).unwrap(), None);
+    assert!(s.vector(VecKind::Image, "new", &h).unwrap().is_some());
 }

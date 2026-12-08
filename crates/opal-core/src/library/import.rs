@@ -28,7 +28,7 @@ pub struct ImportReport {
 /// that are taken get " (2)", " (3)"…; nothing is overwritten. `progress(done, total)` follows along;
 /// `cancel` stops it between files.
 pub fn import(store: &Store, from: &Path, to: &Path, cancel: &CancelToken, progress: &dyn Fn(usize, usize)) -> Result<ImportReport> {
-    let mut entries = list(from);
+    let mut entries = list(from).0;
     // Stills first, so a motion file can follow the still it belongs to.
     entries.sort_by(|a, b| is_video(&a.abs).cmp(&is_video(&b.abs)).then_with(|| a.rel.cmp(&b.rel)));
     let mut report = ImportReport::default();

@@ -654,7 +654,7 @@ pub struct Overview {
 
 #[tauri::command(async)]
 pub fn overview(engine: Eng<'_>) -> Res<Overview> {
-    let LibraryStats { images, ocr_done, text_done, image_done, failed } = engine.store.stats().map_err(s)?;
+    let LibraryStats { images, ocr_done, text_done, image_done, failed } = engine.stats()?;
     let status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
     Ok(Overview { status, images, read: ocr_done, understood: text_done, seen: image_done, failed })
 }
@@ -986,7 +986,7 @@ pub fn retry_failed(app: AppHandle, engine: Eng<'_>, ids: Option<Vec<i64>>) -> R
 /// Plain-text report for bug reports: versions, machine, index counts and recent log lines, home folder hidden.
 #[tauri::command(async)]
 pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
-    let st = engine.store.stats().map_err(s)?;
+    let st = engine.stats()?;
     let gb = |b: u64| format!("{:.1} GB", b as f64 / 1e9);
     let log_dir = app.path().app_log_dir().map_err(s)?;
     let text = format!(
