@@ -37,7 +37,7 @@ impl Store {
         }
     }
 
-    fn vec_table(&self, kind: VecKind, model_id: &str) -> Result<String> {
+    pub(super) fn vec_table(&self, kind: VecKind, model_id: &str) -> Result<String> {
         self.conn()
             .query_row("SELECT table_name FROM vec_tables WHERE kind = ? AND model_id = ?", params![kind.as_str(), model_id], |r| r.get(0))
             .optional()?

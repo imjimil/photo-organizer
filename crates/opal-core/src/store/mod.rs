@@ -3,6 +3,7 @@
 mod collections;
 mod faces;
 mod fts;
+mod themes;
 mod vectors;
 
 use std::collections::HashSet;
@@ -14,6 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 pub use faces::{FaceRow, NewFace, Person};
 pub use fts::FtsQuery;
+pub use themes::{StoredTheme, ThemeRow};
 
 use crate::error::{Error, Result};
 use crate::library::meta::{Facts, Meta};
@@ -23,7 +25,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
 pub const META_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -819,7 +821,7 @@ impl Store {
             for t in tables {
                 tx.execute(&format!("DELETE FROM {t} WHERE rowid IN (SELECT id FROM hashes WHERE orphaned_at <= ?1)"), [cutoff])?;
             }
-            for t in ["ocr", "fts_text", "media", "thumbs", "stage_status", "faces"] {
+            for t in ["ocr", "fts_text", "media", "thumbs", "stage_status", "faces", "theme_items"] {
                 tx.execute(&format!("DELETE FROM {t} WHERE content_hash IN ({gone})"), [cutoff])?;
             }
             // Unnamed people left with no faces are gone (a name is kept: it is the user's).
