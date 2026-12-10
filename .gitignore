@@ -46,3 +46,6 @@ frontend/src/dev/mock-data.json
 src-tauri/DirectML.dll
 src-tauri/embedded.provisionprofile
 src-tauri/tauri.appstore.ci.json
+
+CLAUDE.local.md
+.claude/settings.local.json
