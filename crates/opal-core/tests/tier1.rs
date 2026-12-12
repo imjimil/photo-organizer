@@ -139,12 +139,40 @@ impl TextEmbedder for Broken {
     }
 }
 
+/// A model that won't load is not the photos' fault: they stay waiting for the next run, the rest of indexing
+/// still finishes, and the run reports the model's error so the app can say what's wrong.
 #[test]
-fn text_model_error_marks_items_failed_and_finishes() {
+fn text_model_error_leaves_items_waiting_and_finishes_the_rest() {
     let (_d, store, ocr, _) = library();
-    let s = run(&store, &ocr, &Broken, &CancelToken::new(), None).unwrap();
-    assert_eq!((s.text_embedded, s.failed), (0, 5));
-    assert_eq!(store.failures().unwrap().iter().filter(|f| f.stage == Stage::TextEmbed).count(), 5);
+    let e = run(&store, &ocr, &Broken, &CancelToken::new(), None).unwrap_err();
+    assert!(e.to_string().contains("boom"), "{e}");
+    assert!(store.failures().unwrap().is_empty(), "{:?}", store.failures().unwrap());
+    assert_eq!(store.pending(Stage::TextEmbed, "broken", 100).unwrap().len(), 5);
+    assert!(store.pending(Stage::ImageEmbed, "fake-image", 100).unwrap().is_empty(), "image search still indexed");
+}
+
+struct NoVision;
+impl opal_core::embed::ImageEmbedder for NoVision {
+    fn model_id(&self) -> &str {
+        "no-vision"
+    }
+    fn dim(&self) -> usize {
+        16
+    }
+    fn embed_images(&self, paths: &[&Path]) -> Vec<Result<Vec<f32>>> {
+        paths.iter().map(|_| Err(opal_core::error::Error::Model("Operation not permitted".into()))).collect()
+    }
+}
+
+#[test]
+fn image_model_error_leaves_photos_waiting() {
+    let (_d, store, ocr, _) = library();
+    let t = Tier1 { store: &store, ocr: &ocr, text: &FakeTextEmbedder { dim: 16 }, image: &NoVision, faces: None, gate: &|| opal_core::jobs::Gate::Go };
+    let e = t.run(&CancelToken::new(), &|_| {}).unwrap_err();
+    assert!(e.to_string().contains("Operation not permitted"), "{e}");
+    assert!(store.failures().unwrap().is_empty(), "not 10 failed photos");
+    assert_eq!(store.pending(Stage::ImageEmbed, "no-vision", 100).unwrap().len(), 10);
+    assert!(store.pending(Stage::TextEmbed, "fake-text", 100).unwrap().is_empty());
 }
 
 #[test]

@@ -187,11 +187,20 @@ impl Tier1<'_> {
             meter.tick(ok + videos.len(), bad);
         }
 
+        // A model that won't load or run isn't the photos' fault: they stay waiting, the other stages go on, and
+        // the run ends with the model's error so the app can say what's wrong.
+        let mut broken: Option<Error> = None;
         let work = self.store.pending(Stage::TextEmbed, self.text.model_id(), usize::MAX)?;
         let mut meter = self.meter(Stage::TextEmbed, work.len(), on_progress);
         for chunk in work.chunks(EMBED_CHUNK) {
             self.wait(cancel, &meter)?;
-            let (ok, bad) = self.embed_text_chunk(chunk)?;
+            let (ok, bad) = match self.embed_text_chunk(chunk) {
+                Err(e @ Error::Model(_)) => {
+                    broken = Some(e);
+                    break;
+                }
+                r => r?,
+            };
             stats.text_embedded += ok;
             stats.failed += bad;
             meter.tick(chunk.len() - bad, bad);
@@ -206,7 +215,13 @@ impl Tier1<'_> {
             let files: Vec<_> = chunk.iter().map(|w| upright(w, &scratch.0).unwrap_or_else(|_| w.abs_path.clone())).collect();
             let paths: Vec<_> = files.iter().map(|p| p.as_path()).collect();
             let (mut ok, mut bad) = (0, 0);
-            for (w, r) in chunk.iter().zip(self.image.embed_images(&paths)) {
+            let results = self.image.embed_images(&paths);
+            if let Some(Err(Error::Model(m))) = results.iter().find(|r| matches!(r, Err(Error::Model(_)))) {
+                tracing::warn!("image model failed: {m}");
+                broken.get_or_insert(Error::Model(m.clone()));
+                break;
+            }
+            for (w, r) in chunk.iter().zip(results) {
                 match r {
                     Ok(v) => {
                         self.store.put_vector(VecKind::Image, self.image.model_id(), &w.content_hash, &v)?;
@@ -232,7 +247,10 @@ impl Tier1<'_> {
             self.find_faces(pass, &pool, &scratch.0, cancel, on_progress, &mut stats)?;
         }
         tracing::info!(?stats, degraded_ocr = self.ocr.degraded(), "tier 1 finished");
-        Ok(stats)
+        match broken {
+            Some(e) => Err(e),
+            None => Ok(stats),
+        }
     }
 
     /// Looks at up to 8 moments of a video, so search finds it by its best one. A frame that can't be read is
@@ -339,6 +357,7 @@ impl Tier1<'_> {
         let texts: Vec<&str> = with_text.iter().map(|(_, t)| t.as_str()).collect();
         let vectors = match self.text.embed_documents(&texts) {
             Ok(v) => v,
+            Err(e @ Error::Model(_)) => return Err(e), // the model, not these photos: they stay waiting
             Err(e) => {
                 tracing::warn!(items = with_text.len(), "text embedding failed: {e}");
                 for (w, _) in &with_text {

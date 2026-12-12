@@ -275,7 +275,15 @@ export function Sidebar(p: Props) {
         </div>
       ) : p.status.error ? (
         <div className="status" role="alert">
-          <span className="error">{p.status.error}</span>
+          <div className="status-row">
+            <span>Indexing stopped</span>
+            <button onClick={p.onResume}>Try Again</button>
+          </div>
+          <p className="status-note error" title={p.status.error}>
+            {p.status.error.startsWith('model:')
+              ? "The search models couldn't be opened. If this keeps happening, choose them again in Settings ▸ Search models."
+              : p.status.error}
+          </p>
         </div>
       ) : p.models ? (
         <div className="status" role={p.models.error ? 'alert' : undefined}>
