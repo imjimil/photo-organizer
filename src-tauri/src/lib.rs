@@ -1,4 +1,5 @@
 #[cfg(target_os = "macos")]
+mod backups;
 mod bookmarks;
 mod symbols;
 mod commands;
@@ -46,7 +47,8 @@ pub fn run() {
             // Before the engine: it reads the library's folders (and custom models) as it opens.
             #[cfg(target_os = "macos")]
             bookmarks::reopen(&data_dir);
-            let engine = engine::Engine::open(data_dir, app.path().app_cache_dir()?)?;
+            let (engine, notice) = backups::open(data_dir.clone(), app.path().app_cache_dir()?)?;
+            app.manage(backups::StartupNotice(std::sync::Mutex::new(notice)));
             // The webview may only load thumbnails and the user's own source folders.
             let scope = app.asset_protocol_scope();
             scope.allow_directory(&engine.thumbs, true)?;
@@ -61,6 +63,7 @@ pub fn run() {
             let engine = Arc::new(engine);
             engine.start_idle_ticker();
             engine.start_sidecar_writer();
+            backups::start_daily(&engine, data_dir);
             engine.rewatch(app.handle().clone());
             app.manage(engine);
             Ok(())
@@ -93,6 +96,11 @@ pub fn run() {
             commands::use_custom_models,
             commands::set_rating,
             commands::write_all_sidecars,
+            commands::backups,
+            commands::back_up_now,
+            commands::restore_backup,
+            commands::reveal_backups,
+            commands::startup_notice,
             commands::set_flag,
             commands::smart_albums,
             commands::add_tags,

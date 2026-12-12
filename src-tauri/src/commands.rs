@@ -180,6 +180,64 @@ pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
     engine.store.set_favorite(&hashes(&engine, &ids)?, on).map_err(s)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+    path: String,
+    taken_at: i64,
+    bytes: u64,
+    items: usize,
+    albums: usize,
+}
+
+impl From<opal_core::store::backup::BackupInfo> for BackupDto {
+    fn from(b: opal_core::store::backup::BackupInfo) -> Self {
+        BackupDto { path: b.path.to_string_lossy().into_owned(), taken_at: b.taken_at, bytes: b.bytes, items: b.items, albums: b.albums }
+    }
+}
+
+/// Library backups, newest first.
+#[tauri::command(async)]
+pub fn backups(app: AppHandle) -> Res<Vec<BackupDto>> {
+    let dir = crate::backups::dir(&app.path().app_data_dir().map_err(s)?);
+    Ok(opal_core::store::backup::list(&dir).map_err(s)?.into_iter().map(BackupDto::from).collect())
+}
+
+/// Backs the library up now (replacing today's backup) and returns it.
+#[tauri::command(async)]
+pub fn back_up_now(app: AppHandle, engine: Eng<'_>) -> Res<BackupDto> {
+    let data = app.path().app_data_dir().map_err(s)?;
+    let made = crate::backups::back_up(&engine.store, &data)?;
+    opal_core::store::backup::list(&crate::backups::dir(&data)).map_err(s)?.into_iter().find(|b| b.path == made).map(BackupDto::from).ok_or_else(|| "The backup could not be read back.".into())
+}
+
+/// Restores `path` (one of Opal's backups): stops indexing, then restarts Opal, which swaps the library in
+/// before it opens it.
+#[tauri::command(async)]
+pub fn restore_backup(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
+    crate::backups::schedule_restore(&app.path().app_data_dir().map_err(s)?, Path::new(&path))?;
+    engine.stop_job();
+    app.restart()
+}
+
+/// Shows the backups folder in Finder or Explorer.
+#[tauri::command(async)]
+pub fn reveal_backups(app: AppHandle) -> Res<()> {
+    let dir = crate::backups::dir(&app.path().app_data_dir().map_err(s)?);
+    std::fs::create_dir_all(&dir).map_err(s)?;
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg(&dir).spawn().map_err(s)?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer").arg(&dir).spawn().map_err(s)?;
+    Ok(())
+}
+
+/// What happened to the library at launch (a restore, a recovery), once.
+#[tauri::command]
+pub fn startup_notice(notice: tauri::State<'_, crate::backups::StartupNotice>) -> Option<crate::backups::Notice> {
+    notice.0.lock().unwrap_or_else(|p| p.into_inner()).take()
+}
+
 /// Queues every photo's sidecars to be written (Settings ▸ Library ▸ Write Files); returns how many photos.
 #[tauri::command(async)]
 pub fn write_all_sidecars(engine: Eng<'_>) -> Res<usize> {

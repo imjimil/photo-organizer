@@ -1,5 +1,6 @@
 //! SQLite store: sources, images, per-stage status, OCR text (FTS5 trigram) and vectors (sqlite-vec).
 
+pub mod backup;
 mod collections;
 mod faces;
 mod fts;
@@ -248,7 +249,7 @@ pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-fn register_sqlite_vec() {
+pub(crate) fn register_sqlite_vec() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
         #[allow(clippy::missing_transmute_annotations)]
