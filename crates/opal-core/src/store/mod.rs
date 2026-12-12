@@ -23,8 +23,8 @@ use crate::library::meta::{Facts, Meta};
 use crate::types::{ContentHash, ImageId, SourceId, Stage};
 
 /// Bump when [`crate::library::meta`] learns something new: rows probed with an older version are read again.
-/// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords.
-pub const META_VERSION: i64 = 2;
+/// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords. 3: notes and Opal's own values from sidecars.
+pub const META_VERSION: i64 = 3;
 
 const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql")];
 

@@ -182,6 +182,10 @@ opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window w
 - Off by default (Settings ▸ Library ▸ Sidecar files): it writes next to people's photos, so they choose it.
 - Opal writes its ratings, rejects, tags, note and named people into `.xmp` files that Lightroom, darktable and
   digiKam read, and keeps everything else in a file it finds. It never touches the photo itself.
+- It never deletes what another app wrote: a rating or caption stays while Opal has none, and keywords Opal didn't
+  write stay beside its tags. Opal records in the file what it wrote last (`opal:Wrote…`), so clearing a rating
+  or removing a tag in Opal takes out only its own. A file it can't parse (cut short, not UTF-8) is left as it
+  is and reported.
 - File name: an existing `IMG.xmp` or `IMG.JPG.xmp` is updated. New files are `IMG.xmp` for RAW (Lightroom's
   convention) and `IMG.JPG.xmp` otherwise, so a RAW+JPEG pair never shares one file.
 - People go in as MWG face regions. MWG measures regions on the stored pixels, before EXIF orientation (checked

@@ -45,7 +45,7 @@ fn writes_for_every_copy() {
         let p = read(&photo);
         assert_eq!((p.rating, p.tags), (Some(4), vec!["beach".to_string()]));
     }
-    assert!(store.take_xmp_dirty(10).unwrap().is_empty());
+    assert_eq!(store.xmp_dirty_count().unwrap(), 0);
     assert_eq!(write_sidecars(&store, &CancelToken::new()).unwrap().written, 0, "nothing left to do");
 }
 
@@ -149,4 +149,39 @@ fn named_faces_become_regions() {
     assert_eq!(props.regions[0].name, "Maya");
     let r = props.regions[0].rect;
     assert!(r.iter().zip([0.5, 0.25, 0.25, 0.5]).all(|(a, b)| (a - b).abs() < 1e-5), "{r:?}");
+}
+
+#[test]
+fn a_sidecar_it_cannot_read_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    common::write_png(&dir.path().join("x.png"), 8, 8, 3);
+    let side = sidecar_for(&dir.path().join("x.png"));
+    let utf16: Vec<u8> = [0xff, 0xfe].into_iter().chain("<x:xmpmeta/>".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    std::fs::write(&side, &utf16).unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let src = source(&store, dir.path(), "a");
+    scan(&store, &src);
+    store.set_rating(&[hash(&store, "x.png")], 4).unwrap();
+    let report = write_sidecars(&store, &CancelToken::new()).unwrap();
+    assert_eq!((report.written, report.failed.len()), (0, 1));
+    assert_eq!(std::fs::read(&side).unwrap(), utf16, "untouched");
+}
+
+#[test]
+fn a_change_while_writing_stays_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    common::write_png(&dir.path().join("x.png"), 8, 8, 3);
+    let store = Store::open_in_memory().unwrap();
+    let src = source(&store, dir.path(), "a");
+    scan(&store, &src);
+    let h = hash(&store, "x.png");
+    store.set_rating(std::slice::from_ref(&h), 2).unwrap();
+    assert_eq!(store.pending_xmp(10).unwrap(), vec![h.clone()]);
+    let written = store.xmp_props(&h).unwrap();
+    assert_eq!(store.xmp_dirty_count().unwrap(), 1, "still queued until written");
+    store.set_rating(std::slice::from_ref(&h), 5).unwrap(); // while the file was being written
+    store.finish_xmp(&h, &written).unwrap();
+    assert_eq!(store.xmp_dirty_count().unwrap(), 1, "the newer rating still needs writing");
+    store.finish_xmp(&h, &store.xmp_props(&h).unwrap()).unwrap();
+    assert_eq!(store.xmp_dirty_count().unwrap(), 0);
 }

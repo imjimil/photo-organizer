@@ -76,8 +76,8 @@ pub fn read(path: &Path) -> Meta {
 /// The XMP of `<photo>.xmp` (Lightroom), `<photo>.<ext>.xmp` (darktable), else the packet near the start of the
 /// file itself (JPEG APP1, PNG iTXt, TIFF/RAW tag 700, MP4 uuid box).
 fn xmp_packet(path: &Path) -> Option<Vec<u8>> {
-    let sidecars = [path.with_extension("xmp"), path.with_extension(format!("{}.xmp", path.extension()?.to_str()?))];
-    if let Some(bytes) = sidecars.iter().filter(|s| s.is_file()).find_map(|s| std::fs::read(s).ok()) {
+    // The one Opal would write to, so a JPEG beside a RAW never reads the RAW's.
+    if let Ok(bytes) = std::fs::read(super::xmp::sidecar_for(path)) {
         return Some(bytes);
     }
     let mut head = Vec::new();

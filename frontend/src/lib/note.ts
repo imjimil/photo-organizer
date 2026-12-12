@@ -20,6 +20,7 @@ export function createNoteSaver(initial: string, save: (text: string) => Promise
       await save(text)
     } catch {
       saved = before // not saved: the next change or flush tries again (the caller shows the error)
+      if (pending === null) pending = text
       return
     }
     onSaved?.()

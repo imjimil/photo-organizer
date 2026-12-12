@@ -35,20 +35,23 @@ impl Store {
         Ok(self.conn().query_row("SELECT COUNT(*) FROM xmp_dirty", [], |r| r.get::<_, i64>(0))? as usize)
     }
 
-    /// Up to `limit` contents whose sidecars are out of date, taken off the list.
-    pub fn take_xmp_dirty(&self, limit: usize) -> Result<Vec<ContentHash>> {
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        let hashes: Vec<String> = {
-            let mut stmt = tx.prepare("SELECT content_hash FROM xmp_dirty LIMIT ?")?;
-            let rows = stmt.query_map([limit as i64], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        for h in &hashes {
-            tx.execute("DELETE FROM xmp_dirty WHERE content_hash = ?", [h])?;
+    /// Up to `limit` contents whose sidecars need writing. They stay queued until `finish_xmp`.
+    pub fn pending_xmp(&self, limit: usize) -> Result<Vec<ContentHash>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT content_hash FROM xmp_dirty LIMIT ?")?;
+        let rows = stmt.query_map([limit as i64], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?.into_iter().map(ContentHash).collect())
+    }
+
+    /// Takes `h` off the queue after its sidecars were written with `written`, unless something changed while
+    /// they were. Deleting first and comparing after means a change at any moment either queues `h` itself (the
+    /// row is gone) or shows in the comparison.
+    pub fn finish_xmp(&self, h: &ContentHash, written: &crate::library::xmp::Props) -> Result<()> {
+        self.conn().execute("DELETE FROM xmp_dirty WHERE content_hash = ?", [&h.0])?;
+        if self.xmp_props(h)? != *written {
+            self.mark_xmp_dirty(std::slice::from_ref(h))?;
         }
-        tx.commit()?;
-        Ok(hashes.into_iter().map(ContentHash).collect())
+        Ok(())
     }
 
     /// Queues these contents' sidecars to be written again (a retry after a failure).

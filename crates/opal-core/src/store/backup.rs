@@ -123,13 +123,43 @@ pub fn restore(backup: &Path, live: &Path) -> Result<()> {
     let part = live.with_file_name("opal-restoring.db.part");
     std::fs::copy(backup, &part)?;
     let kept = live.with_file_name("opal-before-restore.db");
-    for (from, to) in with_journals(live).iter().zip(with_journals(&kept)) {
-        let _ = std::fs::remove_file(&to);
-        if from.exists() {
-            std::fs::rename(from, to)?;
+    let moves: Vec<(PathBuf, PathBuf)> = with_journals(live).into_iter().zip(with_journals(&kept)).filter(|(from, _)| from.exists()).collect();
+    for (_, to) in &moves {
+        let _ = std::fs::remove_file(to);
+    }
+    let mut done = 0;
+    let mut result = Ok(());
+    for (from, to) in &moves {
+        result = std::fs::rename(from, to);
+        if result.is_err() {
+            break;
+        }
+        done += 1;
+    }
+    if result.is_ok() {
+        result = std::fs::rename(&part, live);
+    }
+    if let Err(e) = result {
+        // Something held a file (an antivirus scan, the search indexer): put back what moved.
+        for (from, to) in moves[..done].iter().rev() {
+            let _ = std::fs::rename(to, from);
+        }
+        let _ = std::fs::remove_file(&part);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Puts the library back if a restore stopped after setting it aside and before the backup took its place.
+pub fn recover_interrupted(live: &Path) -> Result<()> {
+    if live.exists() {
+        return Ok(());
+    }
+    for (from, to) in with_journals(live).iter().zip(with_journals(&live.with_file_name("opal-before-restore.db"))) {
+        if to.exists() && !from.exists() {
+            std::fs::rename(&to, from)?;
         }
     }
-    std::fs::rename(&part, live)?;
     Ok(())
 }
 

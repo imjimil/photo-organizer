@@ -40,10 +40,10 @@ fn assert_same(a: &Props, b: &Props) {
 #[test]
 fn new_packet_round_trips() {
     let p = full();
-    let text = render(None, &p);
+    let text = render(None, &p).unwrap();
     assert!(text.contains("Mom &amp; Dad") && text.contains("a&lt;b"), "text is escaped:\n{text}");
     assert_same(&parse(&text), &p);
-    assert_same(&parse(&render(None, &Props::default())), &Props::default());
+    assert_same(&parse(&render(None, &Props::default()).unwrap()), &Props::default());
 }
 
 #[test]
@@ -54,19 +54,21 @@ fn keeps_foreign_properties() {
         ("digikam.JPG.xmp", &["<digiKam:TagsList>", "<rdf:li>People/Sam</rdf:li>", "digiKam:ColorLabel=\"0\"", "<?xpacket end=\"w\"?>"][..]),
     ] {
         let p = full();
-        let out = render(Some(&fixture(name)), &p);
+        let out = render(Some(&fixture(name)), &p).unwrap();
         for k in kept {
             assert!(out.contains(k), "{name} lost {k}:\n{out}");
         }
-        assert_same(&parse(&out), &p);
-        assert!(!out.contains("Old tag</rdf:li>\n    </rdf:Bag>\n   </dc:subject>"), "old dc:subject replaced");
+        // Keywords another app wrote stay, after Opal's.
+        let mut tags = p.tags.clone();
+        tags.extend(parse(&fixture(name)).tags.into_iter().filter(|t| !p.tags.contains(t)));
+        assert_same(&parse(&out), &Props { tags, ..p.clone() });
     }
 }
 
 #[test]
 fn replaces_not_duplicates() {
-    let once = render(Some(&fixture("lightroom.xmp")), &full());
-    let twice = render(Some(&once), &full());
+    let once = render(Some(&fixture("lightroom.xmp")), &full()).unwrap();
+    let twice = render(Some(&once), &full()).unwrap();
     assert_eq!(twice.matches("xmp:Rating").count(), 2, "one open and one close tag:\n{twice}");
     assert_eq!(twice.matches("<dc:subject>").count(), 1);
     assert_eq!(twice.matches("<mwg-rs:Regions").count(), 1);
@@ -75,20 +77,61 @@ fn replaces_not_duplicates() {
 }
 
 #[test]
-fn empty_props_remove_only_opals_properties() {
-    let out = render(Some(&fixture("digikam.JPG.xmp")), &Props::default());
-    assert!(!out.contains("xmp:Rating") && !out.contains("dc:description"), "{out}");
+fn empty_props_keep_other_apps_values() {
+    let out = render(Some(&fixture("digikam.JPG.xmp")), &Props::default()).unwrap();
+    let p = parse(&out);
+    assert_eq!((p.rating, p.note.as_deref()), (Some(5), Some("At the lake")), "digiKam's rating and caption stay:\n{out}");
     assert!(out.contains("<digiKam:TagsList>"));
-    assert_eq!(parse(&out).regions.len(), 1, "faces digiKam tagged are kept while Opal has none");
+    assert_eq!(p.regions.len(), 1, "faces digiKam tagged are kept while Opal has none");
+}
+
+#[test]
+fn clearing_in_opal_removes_only_what_opal_wrote() {
+    let p = Props { rating: Some(3), tags: vec!["a".into(), "b".into()], note: Some("n".into()), ..Props::default() };
+    let mine = render(None, &p).unwrap();
+    // Another app adds a keyword after Opal wrote.
+    let theirs = mine.replacen("<rdf:li>b</rdf:li>", "<rdf:li>b</rdf:li><rdf:li>c</rdf:li>", 1);
+    let out = render(Some(&theirs), &Props { tags: vec!["a".into()], ..Props::default() }).unwrap();
+    let q = parse(&out);
+    assert_eq!((q.rating, q.note), (None, None), "Opal's own rating and note go when cleared:\n{out}");
+    assert_eq!(q.tags, vec!["a".to_string(), "c".to_string()], "b was Opal's, c another app's");
+}
+
+#[test]
+fn rating_another_app_changed_stays_while_opal_has_none() {
+    let mine = render(None, &Props { rating: Some(2), ..Props::default() }).unwrap();
+    let theirs = mine.replace("<xmp:Rating>2</xmp:Rating>", "<xmp:Rating>4</xmp:Rating>");
+    let out = render(Some(&theirs), &Props::default()).unwrap();
+    assert_eq!(parse(&out).rating, Some(4));
+}
+
+#[test]
+fn closing_tag_with_space_keeps_the_rest() {
+    let text = fixture("lightroom.xmp").replace("   </dc:subject>", "   </dc:subject >");
+    let out = render(Some(&text), &full()).unwrap();
+    for k in ["crs:Exposure2012", "lr:hierarchicalSubject", "</rdf:Description>", "</x:xmpmeta>"] {
+        assert!(out.contains(k), "lost {k}:\n{out}");
+    }
+    assert_eq!(out.matches("<dc:subject").count(), 1, "{out}");
+}
+
+#[test]
+fn files_it_cannot_read_are_left_alone() {
+    let lr = fixture("lightroom.xmp");
+    for bad in [&lr[..lr.len() / 2], "<rdf:Description rdf:about=\"\" xmlns:dc=\"日", "not xml at all", "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>"] {
+        assert_eq!(render(Some(bad), &full()), None, "{bad}");
+    }
+    assert!(render(Some("  \n"), &full()).is_some(), "an empty file gets a new packet");
 }
 
 #[test]
 fn regions_opal_wrote_go_when_the_names_do() {
-    let mine = render(Some(&fixture("lightroom.xmp")), &full());
-    let gone = render(Some(&mine), &Props { regions: vec![], ..full() });
+    let mine = render(Some(&fixture("lightroom.xmp")), &full()).unwrap();
+    let gone = render(Some(&mine), &Props { regions: vec![], ..full() }).unwrap();
     assert!(!gone.contains("mwg-rs:Regions") && !gone.contains("opal:Regions"), "{gone}");
-    let theirs = render(Some(&fixture("digikam.JPG.xmp")), &full());
-    assert_same(&parse(&theirs), &full()); // Opal's names replace another app's when it has some
+    let theirs = render(Some(&fixture("digikam.JPG.xmp")), &full()).unwrap();
+    assert_eq!(parse(&theirs).regions.len(), 1);
+    assert_eq!(parse(&theirs).regions[0].name, "Maya"); // Opal's names replace another app's when it has some
 }
 
 #[test]

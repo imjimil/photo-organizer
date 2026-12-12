@@ -405,7 +405,13 @@ fn changes_mark_xmp_dirty() {
     s.add_tags(&hs[1..2], &["beach"]).unwrap();
     s.set_note(&hs[2], "hello").unwrap();
     assert_eq!(s.xmp_dirty_count().unwrap(), 3);
-    let take = |s: &Store| s.take_xmp_dirty(100).unwrap().len();
+    let take = |s: &Store| {
+        let hs = s.pending_xmp(100).unwrap();
+        for h in &hs {
+            s.finish_xmp(h, &s.xmp_props(h).unwrap()).unwrap();
+        }
+        hs.len()
+    };
     assert_eq!(take(&s), 3);
     assert_eq!(take(&s), 0);
     let v = [1.0f32, 0.0, 0.0, 0.0];

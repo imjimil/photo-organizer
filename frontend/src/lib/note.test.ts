@@ -72,4 +72,14 @@ describe('createNoteSaver', () => {
     expect(save).toHaveBeenCalledTimes(2)
     expect(saved).toHaveBeenCalledOnce()
   })
+
+  it('keeps text whose save failed, so leaving the photo saves it', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined)
+    const s = createNoteSaver('', save)
+    s.change('do not lose me')
+    await vi.advanceTimersByTimeAsync(600)
+    await s.flush() // the viewer closes
+    expect(save).toHaveBeenLastCalledWith('do not lose me')
+    expect(save).toHaveBeenCalledTimes(2)
+  })
 })

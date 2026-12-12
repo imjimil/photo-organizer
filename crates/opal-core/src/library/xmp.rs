@@ -120,8 +120,16 @@ fn nums(v: &[f32; 4]) -> String {
     v.iter().map(|&x| num(x)).collect::<Vec<_>>().join(" ")
 }
 
-/// Opal's properties as elements, indented for a Description's children.
-fn body(p: &Props) -> String {
+/// A short, stable fingerprint of a note, so Opal can tell later whether the file's note is still the one it wrote.
+fn fingerprint(s: &str) -> String {
+    let h = s.trim().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{h:016x}")
+}
+
+/// Opal's properties as elements, indented for a Description's children. `p` is what goes in the file (Opal's
+/// values with what other apps wrote merged in); `own` is Opal's alone, recorded so the next write can tell
+/// another app's changes from its own.
+fn body(p: &Props, own: &Props) -> String {
     let mut out = String::new();
     let mut line = |s: String| {
         out.push_str("   ");
@@ -173,7 +181,43 @@ fn body(p: &Props) -> String {
     if let Some(a) = &o.adjust {
         line(format!("<opal:Adjust>{}</opal:Adjust>", nums(a)));
     }
+    if let Some(r) = own.rating.filter(|&r| r != 0) {
+        line(format!("<opal:WroteRating>{r}</opal:WroteRating>"));
+    }
+    if !own.tags.is_empty() {
+        let items: String = own.tags.iter().map(|t| format!("<rdf:li>{}</rdf:li>", esc(t))).collect();
+        line(format!("<opal:WroteTags><rdf:Bag>{items}</rdf:Bag></opal:WroteTags>"));
+    }
+    if let Some(n) = &own.note {
+        line(format!("<opal:WroteNote>{}</opal:WroteNote>", fingerprint(n)));
+    }
     out
+}
+
+/// Opal's values with what another app put in the file kept: a rating or note it changed stays while Opal has
+/// none, and keywords Opal didn't write stay beside Opal's tags. A value that is still the one Opal wrote goes
+/// when Opal clears it.
+fn merge(p: &Props, text: &str) -> Props {
+    let file = parse(text);
+    let wrote_rating = value(text, "opal:WroteRating").and_then(|v| v.trim().parse::<i8>().ok());
+    let wrote_tags: Vec<String> = element(text, "opal:WroteTags").map(items).unwrap_or_default();
+    let wrote_note = value(text, "opal:WroteNote");
+    let theirs_rating = file.rating.filter(|&r| r != 0 && Some(r) != wrote_rating);
+    let theirs_note = file.note.filter(|n| Some(fingerprint(n)) != wrote_note);
+    let mut tags = p.tags.clone();
+    let mut seen: Vec<String> = p.tags.iter().chain(&wrote_tags).map(|t| t.to_lowercase()).collect();
+    for t in file.tags {
+        if !seen.contains(&t.to_lowercase()) {
+            seen.push(t.to_lowercase());
+            tags.push(t);
+        }
+    }
+    Props {
+        rating: if p.rating.unwrap_or(0) == 0 { theirs_rating.or(p.rating) } else { p.rating },
+        note: p.note.clone().or(theirs_note),
+        tags,
+        ..p.clone()
+    }
 }
 
 /// The namespaces `body` uses.
@@ -190,14 +234,20 @@ const NAMESPACES: &[(&str, &str)] = &[
 const OWNED_ELEMENTS: &[&str] = &["xmp:Rating", "dc:subject", "dc:description"];
 
 /// A new packet with `p`, or `existing` with Opal's properties replaced by `p` and everything else kept.
-pub fn render(existing: Option<&str>, p: &Props) -> String {
-    let Some(text) = existing.filter(|t| t.contains("<rdf:Description")) else {
+/// `None` when `existing` isn't XMP Opal can edit safely (cut short, not well-formed, no `rdf:Description`): the
+/// file is then left as it is.
+pub fn render(existing: Option<&str>, p: &Props) -> Option<String> {
+    let Some(text) = existing.filter(|t| !t.trim().is_empty()) else {
         let decls: String = NAMESPACES.iter().map(|(k, v)| format!("\n    xmlns:{k}=\"{v}\"")).collect();
-        return format!(
+        return Some(format!(
             "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Opal\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\"{decls}>\n{}  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>\n",
-            body(p)
-        );
+            body(p, p)
+        ));
     };
+    if !well_formed(text) || !text.contains("<rdf:Description") {
+        return None;
+    }
+    let merged = merge(p, text);
     let mut text = text.to_string();
     // Faces another app tagged are kept unless Opal has its own to write, or wrote these itself.
     if !p.regions.is_empty() || value(&text, "opal:Regions").is_some() {
@@ -219,8 +269,8 @@ pub fn render(existing: Option<&str>, p: &Props) -> String {
         .filter(|(k, _)| !text[start..open_end].contains(&format!("xmlns:{k}=")))
         .map(|(k, v)| format!("\n    xmlns:{k}=\"{v}\""))
         .collect();
-    let body = body(p);
-    if self_closing {
+    let body = body(&merged, p);
+    let out = if self_closing {
         format!("{}{decls}>\n{body}  </rdf:Description>{}", text[..open_end].trim_end(), &text[tag_end..])
     } else {
         let close = closing_description(&text, tag_end);
@@ -230,6 +280,55 @@ pub fn render(existing: Option<&str>, p: &Props) -> String {
         let at = if own_line { line_start } else { close };
         let (lead, trail) = if own_line || body.is_empty() { ("", "") } else { ("\n", "  ") };
         format!("{}{decls}{}{lead}{body}{trail}{}", &text[..open_end], &text[open_end..at], &text[at..])
+    };
+    // A last guard: whatever went wrong above, a file that would come out broken is not written.
+    well_formed(&out).then_some(out)
+}
+
+/// Whether `text` is one well-formed XML document: tags balanced and matching, attributes sound, nothing but
+/// whitespace outside the root.
+fn well_formed(text: &str) -> bool {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(text.trim_start_matches('\u{feff}'));
+    reader.config_mut().enable_all_checks(true);
+    let (mut depth, mut roots) = (0usize, 0usize);
+    loop {
+        match reader.read_event() {
+            Err(_) => return false,
+            Ok(Event::Eof) => return depth == 0 && roots == 1,
+            Ok(Event::Start(e)) => {
+                roots += usize::from(depth == 0);
+                depth += 1;
+                if e.attributes().any(|a| a.is_err()) {
+                    return false;
+                }
+            }
+            Ok(Event::Empty(e)) => {
+                roots += usize::from(depth == 0);
+                if e.attributes().any(|a| a.is_err()) {
+                    return false;
+                }
+            }
+            Ok(Event::End(_)) if depth == 0 => return false,
+            Ok(Event::End(_)) => depth -= 1,
+            Ok(Event::Text(t)) if depth == 0 && !t.as_ref().trim().is_empty() => return false,
+            _ => {}
+        }
+    }
+}
+
+/// The next `</name>` from `from` (XML allows whitespace before its `>`): where it starts and ends.
+fn close_tag(text: &str, from: usize, name: &str) -> Option<(usize, usize)> {
+    let open = format!("</{name}");
+    let mut at = from;
+    loop {
+        let i = at + text[at..].find(&open)?;
+        let rest = &text[i + open.len()..];
+        let gap = rest.len() - rest.trim_start().len();
+        if rest[gap..].starts_with('>') {
+            return Some((i, i + open.len() + gap + 1));
+        }
+        at = i + open.len();
     }
 }
 
@@ -253,7 +352,7 @@ fn closing_description(text: &str, from: usize) -> usize {
     let mut at = from;
     loop {
         let open = text[at..].find("<rdf:Description").map(|i| at + i);
-        let close = text[at..].find("</rdf:Description>").map(|i| at + i);
+        let close = close_tag(text, at, "rdf:Description").map(|(c, _)| c);
         match (open, close) {
             (Some(o), Some(c)) if o < c => {
                 let end = tag_end(text, o);
@@ -288,9 +387,11 @@ fn remove_elements(text: &str, name: &str) -> String {
         let end = tag_end(&out, i);
         let stop = if out[..end].ends_with("/>") {
             end
+        } else if let Some((_, stop)) = close_tag(&out, end, name) {
+            stop
         } else {
-            let close = format!("</{name}>");
-            out[end..].find(&close).map_or(out.len(), |c| end + c + close.len())
+            from = end; // unclosed: left alone (and the result refused)
+            continue;
         };
         let begin = out[..i].trim_end_matches([' ', '\t', '\n', '\r']).len();
         out.replace_range(begin..stop, "");
@@ -397,8 +498,7 @@ fn element<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         if text[..end].ends_with("/>") {
             return Some(&text[i..end]); // attributes only
         }
-        let close = format!("</{name}>");
-        let stop = text[end..].find(&close).map_or(text.len(), |c| end + c);
+        let stop = close_tag(text, end, name).map_or(text.len(), |(c, _)| c);
         return Some(&text[end..stop]);
     }
 }

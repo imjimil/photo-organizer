@@ -103,3 +103,32 @@ fn restore_refuses_a_damaged_backup() {
     assert!(restore(&bad, &live).is_err());
     assert_eq!(Store::open(&live).unwrap().albums().unwrap().len(), 1, "the live library is untouched");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_restore_that_fails_midway_puts_the_library_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("opal.db");
+    let back = dir.path().join("backups/opal-2026-12-01.db");
+    library(&live).backup_to(&back).unwrap();
+    std::fs::write(dir.path().join("opal.db-wal"), b"wal").unwrap();
+    // The old journal can't be put aside: a folder (with something in it) has its name.
+    std::fs::create_dir_all(dir.path().join("opal-before-restore.db-wal/x")).unwrap();
+    let before = std::fs::read(&live).unwrap();
+    assert!(restore(&back, &live).is_err());
+    assert_eq!(std::fs::read(&live).unwrap(), before, "the library is as it was");
+    assert_eq!(std::fs::read(dir.path().join("opal.db-wal")).unwrap(), b"wal");
+}
+
+#[test]
+fn a_restore_cut_off_midway_is_undone_at_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("opal.db");
+    library(&live);
+    // The app stopped after the library was put aside and before the backup took its place.
+    std::fs::rename(&live, dir.path().join("opal-before-restore.db")).unwrap();
+    backup::recover_interrupted(&live).unwrap();
+    check(&live).expect("the library is back");
+    backup::recover_interrupted(&live).unwrap(); // nothing to do: no harm
+    assert!(live.exists());
+}

@@ -114,9 +114,21 @@ fn meta_reads_sidecar_note_and_opal() {
     let photo = dir.path().join("a.png");
     write_png(&photo, 4, 4, 1);
     let p = Props { rating: Some(3), tags: vec!["lake".into()], note: Some("At the lake".into()), opal: OpalProps { turns: 1, flag: 1, ..Default::default() }, ..Default::default() };
-    std::fs::write(dir.path().join("a.png.xmp"), render(None, &p)).unwrap();
+    std::fs::write(dir.path().join("a.png.xmp"), render(None, &p).unwrap()).unwrap();
     let m = meta::read(&photo);
     assert_eq!((m.xmp_rating, m.xmp_keywords.clone(), m.xmp_note.as_deref()), (Some(3), vec!["lake".to_string()], Some("At the lake")));
     let o = m.xmp_opal.expect("Opal's own values");
     assert_eq!((o.turns, o.flag), (1, 1));
+}
+
+#[test]
+fn jpeg_beside_a_raw_reads_its_own_sidecar() {
+    use opal_core::library::xmp::{render, Props};
+    let dir = tempfile::tempdir().unwrap();
+    let jpeg = dir.path().join("IMG_1.jpg");
+    write_png(&jpeg, 4, 4, 1);
+    std::fs::write(dir.path().join("IMG_1.CR2"), b"raw").unwrap();
+    std::fs::write(dir.path().join("IMG_1.xmp"), render(None, &Props { rating: Some(1), ..Default::default() }).unwrap()).unwrap();
+    std::fs::write(dir.path().join("IMG_1.jpg.xmp"), render(None, &Props { rating: Some(4), ..Default::default() }).unwrap()).unwrap();
+    assert_eq!(meta::read(&jpeg).xmp_rating, Some(4), "IMG_1.xmp is the RAW's");
 }

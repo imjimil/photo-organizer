@@ -60,6 +60,9 @@ pub fn schedule_restore(data_dir: &Path, backup: &Path) -> Result<(), String> {
 /// putting it aside and opening the newest good backup instead.
 pub fn open(data_dir: PathBuf, cache_dir: PathBuf) -> Result<(Engine, Option<Notice>), String> {
     let mut notice = None;
+    if let Err(e) = backup::recover_interrupted(&db(&data_dir)) {
+        tracing::error!("putting back the library after a restore that stopped: {e}");
+    }
     let pending = data_dir.join(PENDING);
     if let Ok(path) = std::fs::read_to_string(&pending) {
         let _ = std::fs::remove_file(&pending);

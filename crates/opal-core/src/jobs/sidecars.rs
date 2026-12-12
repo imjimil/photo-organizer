@@ -22,7 +22,7 @@ pub fn write_sidecars(store: &Store, cancel: &CancelToken) -> Result<SidecarRepo
     let mut report = SidecarReport::default();
     loop {
         cancel.check()?;
-        let batch = store.take_xmp_dirty(BATCH)?;
+        let batch = store.pending_xmp(BATCH)?;
         if batch.is_empty() {
             return Ok(report);
         }
@@ -39,6 +39,7 @@ pub fn write_sidecars(store: &Store, cancel: &CancelToken) -> Result<SidecarRepo
                     Err(e) => report.failed.push((row.id, path, e.to_string())),
                 }
             }
+            store.finish_xmp(h, &props)?;
         }
     }
 }
@@ -47,11 +48,12 @@ pub fn write_sidecars(store: &Store, cancel: &CancelToken) -> Result<SidecarRepo
 /// sidecar.
 fn write_one(side: &std::path::Path, props: &xmp::Props) -> std::io::Result<()> {
     let existing = match std::fs::read(side) {
-        Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+        // Not UTF-8 (UTF-16, binary): left alone rather than rewritten with replacement characters.
+        Ok(b) => Some(String::from_utf8(b).map_err(|_| std::io::Error::other("Opal couldn't read the sidecar file that's there"))?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let text = xmp::render(existing.as_deref(), props);
+    let text = xmp::render(existing.as_deref(), props).ok_or_else(|| std::io::Error::other("Opal couldn't read the sidecar file that's there"))?;
     if existing.as_deref() == Some(text.as_str()) {
         return Ok(());
     }

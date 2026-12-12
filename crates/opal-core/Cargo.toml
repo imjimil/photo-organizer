@@ -4,6 +4,7 @@ version = "0.2.0"
 edition = "2021"
 
 [dependencies]
+quick-xml = "0.42"
 blake3 = "1"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"

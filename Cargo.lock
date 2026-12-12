@@ -3602,6 +3602,7 @@ dependencies = [
  "objc2-image-io",
  "objc2-vision",
  "ort",
+ "quick-xml",
  "rayon",
  "rusqlite",
  "serde",
