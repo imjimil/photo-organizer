@@ -349,6 +349,19 @@ Select 2 to 4 photos, then Compare in the selection bar, ⌥C (Alt+C) or the pal
   a toast "Make 14 albums from your Google Photos albums?" with Make Albums. Titles that already are albums here,
   or were offered before, aren't offered again.
 
+**Apple Photos (Mac).** File ▸ Import from Photos Library… (and the palette). A confirmation says what happens:
+originals are copied into a library folder (the one there is, or a choice of them), downloading from iCloud where
+needed; favorites, albums, dates, places and Live Photos come along; keywords and people's names stay in Photos (no
+API reads them); photos already in Opal are skipped.
+
+- macOS asks for Photos access the first time; refused, the toast says where to turn it on.
+- Originals come out through PhotoKit in batches of 100, staged in the cache and then imported like a camera card
+  (by day, skipping content already in the library), so re-running it only brings what's new. The import progress
+  bar counts photos.
+- A Live Photo's motion is saved beside its still under the same name, so they pair. Each file gets its date in
+  Photos as its modification time, for photos with no date of their own.
+- Favorites become favorites; albums become albums (joining one of the same name), by content.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,

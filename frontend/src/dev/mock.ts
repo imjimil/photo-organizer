@@ -435,6 +435,9 @@ export const mock: Api = {
     }
     return { copied: 37, already: 3, failed: [], stopped: false }
   },
+  async importPhotosLibrary(source) {
+    return this.importFolder('', source)
+  },
   async cancelImport() {
     importStop = true
   },

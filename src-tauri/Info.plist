@@ -5,5 +5,8 @@
   <!-- Only HTTPS (for the model downloads): exempt from export-compliance paperwork. -->
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
+  <!-- File ▸ Import from Photos Library…: the system shows this when asking for access. -->
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>When you import from Photos, Opal copies the originals of your photos and videos into your Opal library folder, with their favorites and albums.</string>
 </dict>
 </plist>

@@ -25,6 +25,7 @@ export type MenuId =
   | 'undo'
   | 'export'
   | 'print'
+  | 'import-photos'
   | 'redo'
 
 export interface Shortcut {

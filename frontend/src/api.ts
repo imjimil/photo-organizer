@@ -464,6 +464,8 @@ export interface Api {
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
   importFolder(from: string, source: string): Promise<ImportReport>
+  /** Mac: copies the Apple Photos library (originals, from iCloud as needed) into the library folder `source`. */
+  importPhotosLibrary(source: string): Promise<ImportReport>
   /** Stops the running import after the file it is copying. */
   cancelImport(): Promise<void>
   onImportProgress(cb: (done: number, total: number) => void): () => void
@@ -587,6 +589,7 @@ const tauri: Api = {
     return () => void off.then((f) => f())
   },
   importFolder: (from, source) => invoke('import_folder', { from, source }),
+  importPhotosLibrary: (source) => invoke('import_photos_library', { source }),
   cancelImport: () => invoke('cancel_import'),
   onImportProgress(cb) {
     const off = listen<[number, number]>('import-progress', (e) => cb(...e.payload))

@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Import from Apple Photos (Mac).** File ▸ Import from Photos Library… copies your originals in, from iCloud
+  if needed, with favorites, albums and Live Photos.
 - **Google Takeout.** Add your Google Photos export as a folder: dates, places, favorites and descriptions
   come from Google's sidecar files, and your albums can become albums here in one click.
 - **A map you can explore.** Places now zooms and pans, with photo clusters that split as you zoom in, a finer

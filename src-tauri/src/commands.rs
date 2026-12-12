@@ -545,6 +545,101 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
     Ok(ImportDto { copied: report.copied, already: report.already, failed, stopped: report.stopped })
 }
 
+/// Copies the Apple Photos library into the library folder `source` (Mac): originals from PhotoKit, downloaded
+/// from iCloud as needed, in batches of 100 staged in the cache and imported like a camera card (so what's already
+/// in the library is skipped); then its favorites and albums. Emits `import-progress` over the photos.
+#[tauri::command]
+pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: String) -> Res<ImportDto> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, engine, source);
+        Err("Importing from Photos is for the Mac".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::collections::HashMap;
+        let e = engine.inner().clone();
+        let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
+        if !to.is_dir() {
+            return Err(format!("{} is not available", to.display()));
+        }
+        let cancel = {
+            let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
+            if slot.is_some() {
+                return Err("An import is already running".into());
+            }
+            let c = opal_core::library::CancelToken::new();
+            *slot = Some(c.clone());
+            c
+        };
+        let _slot = ImportSlot(e.clone());
+        let report = blocking({
+            let (e, app) = (e.clone(), app.clone());
+            move || {
+                crate::photokit::authorize()?;
+                let stage = e.display.parent().unwrap_or(&e.display).join("photos-import");
+                let _ = std::fs::remove_dir_all(&stage);
+                let all = crate::photokit::assets();
+                let total = unsafe { all.count() };
+                let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false };
+                let mut by_id: HashMap<String, ContentHash> = HashMap::new();
+                let mut favorites = Vec::new();
+                let mut start = 0;
+                while start < total && !dto.stopped {
+                    let batch = stage.join(start.to_string());
+                    for i in start..(start + 100).min(total) {
+                        if cancel.is_cancelled() {
+                            dto.stopped = true;
+                            break;
+                        }
+                        let asset = unsafe { all.objectAtIndex(i) };
+                        match crate::photokit::export(&asset, &batch.join(i.to_string())) {
+                            Ok(x) => {
+                                if let Some(h) = x.files.first().and_then(|f| ContentHash::from_file(f).ok()) {
+                                    if x.favorite {
+                                        favorites.push(h.clone());
+                                    }
+                                    by_id.insert(x.id, h);
+                                }
+                            }
+                            Err(why) => dto.failed.push(format!("Photo {} of {total}: {why}", i + 1)),
+                        }
+                        let _ = tauri::Emitter::emit(&app, "import-progress", (i + 1, total));
+                    }
+                    let r = opal_core::library::import(&e.store, &batch, &to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
+                    dto.copied += r.copied;
+                    dto.already += r.already;
+                    dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.display())));
+                    let _ = std::fs::remove_dir_all(&batch);
+                    start += 100;
+                }
+                let _ = std::fs::remove_dir_all(&stage);
+                // Favorites and albums, by content: they apply as soon as the scan reaches the files.
+                e.store.set_favorite(&favorites, true).map_err(s)?;
+                let mut have: HashMap<String, i64> = e.store.albums().map_err(s)?.into_iter().map(|a| (a.name.to_lowercase(), a.id)).collect();
+                for (title, ids) in crate::photokit::albums() {
+                    let hs: Vec<ContentHash> = ids.iter().filter_map(|id| by_id.get(id).cloned()).collect();
+                    if hs.is_empty() {
+                        continue;
+                    }
+                    let id = match have.get(&title.to_lowercase()) {
+                        Some(&id) => id,
+                        None => e.store.create_album(&title).map_err(s)?,
+                    };
+                    have.insert(title.to_lowercase(), id);
+                    e.store.add_to_album(id, &hs).map_err(s)?;
+                }
+                Ok::<_, String>(dto)
+            }
+        })
+        .await?;
+        if report.copied > 0 {
+            e.nudge(app);
+        }
+        Ok(report)
+    }
+}
+
 /// Videos, screenshots and RAW files: how many of each the library holds (none-held types left out).
 #[tauri::command]
 pub async fn media_types(engine: Eng<'_>) -> Res<Vec<(opal_core::search::Kind, usize)>> {

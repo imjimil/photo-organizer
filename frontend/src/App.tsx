@@ -755,17 +755,25 @@ export default function App() {
     }
   }
 
-  /** Import: pick what to copy from, then (with several library folders) which one to copy into. */
-  const importFrom = async () => {
+  /** Import: pick what to copy from (a folder, or the Photos library on a Mac), then which library folder gets it. */
+  const importFrom = async (photos = false) => {
     const into = (sources ?? []).filter((s) => s.online)
     if (!into.length) return toast('Add a library folder first: imports are copied into one.')
-    const from = await api.pickFolder('Import from a camera card, phone or folder')
-    if (!from) return
+    if (importing) return toast('An import is already running')
+    const from = photos ? null : await api.pickFolder('Import from a camera card, phone or folder')
+    if (!photos && !from) return
+    if (
+      photos &&
+      !window.confirm(
+        'Copy your Photos library into Opal?\n\nOriginals are copied into your library folder, downloading from iCloud where needed. Favorites, albums, dates, places and Live Photos come along; keywords and people’s names stay in Photos. Photos already in Opal are skipped.',
+      )
+    )
+      return
     const run = async (s: Source) => {
       setImporting([0, 0])
       const off = api.onImportProgress((done, total) => setImporting([done, total]))
       try {
-        const r = await api.importFolder(from, s.id)
+        const r = from ? await api.importFolder(from, s.id) : await api.importPhotosLibrary(s.id)
         const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
         toast(parts.filter(Boolean).join(' · '))
         if (r.failed.length) console.warn('Import failures', r.failed)
@@ -777,7 +785,6 @@ export default function App() {
         setImporting(null)
       }
     }
-    if (importing) return toast('An import is already running')
     if (into.length === 1) return run(into[0])
     setMenu({ x: window.innerWidth / 2 - 110, y: 80, entries: into.map((s) => ({ label: `Into ${s.name}`, icon: 'folder' as const, run: () => void run(s) })) })
   }
@@ -1142,6 +1149,9 @@ export default function App() {
       case 'import':
         void importFrom()
         break
+      case 'import-photos':
+        void importFrom(true)
+        break
       case 'rescan':
         api.startIndex()
         toast('Rescanning folders')
@@ -1258,6 +1268,7 @@ export default function App() {
       view('Match System Appearance', theme === 'system', () => setTheme('system')),
       act('Add Folder…', 'plus', 'add-folder'),
       act('Import from Camera or Folder…', 'download', 'import'),
+      ...(isMac && inTauri ? [act('Import from Photos Library…', 'download', 'import-photos')] : []),
       act('Rescan Folders', 'refresh', 'rescan'),
       ...(selection.size ? [act(selection.size === 1 ? 'Print…' : `Print ${selection.size.toLocaleString()} Photos…`, 'print', 'print')] : []),
       ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing([...selection]) }] : []),

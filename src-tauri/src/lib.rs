@@ -5,6 +5,8 @@ mod symbols;
 mod commands;
 mod engine;
 mod share;
+#[cfg(target_os = "macos")]
+mod photokit;
 mod logging;
 mod look;
 #[cfg(target_os = "macos")]
@@ -77,6 +79,7 @@ pub fn run() {
             commands::albums,
             commands::create_album,
             commands::takeout_albums,
+            commands::import_photos_library,
             commands::make_takeout_albums,
             commands::rename_album,
             commands::delete_album,
