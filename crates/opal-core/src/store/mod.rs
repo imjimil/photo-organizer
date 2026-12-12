@@ -75,7 +75,8 @@ const UNSTACKED: &str = concat!(
     "))"
 );
 
-/// What the library shows: a burst shows only its cover (while the cover is there).
+/// What the library shows: a burst shows only its cover (while the cover is there), and any shot of it the user
+/// favorited or put in an album.
 const VISIBLE: &str = concat!(
     "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
     SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
@@ -85,7 +86,9 @@ const VISIBLE: &str = concat!(
     " AND EXISTS (SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
     live_still!("k"),
     ")) AND NOT EXISTS (SELECT 1 FROM bursts b WHERE b.content_hash = i.content_hash AND b.cover = 0
-      AND EXISTS (SELECT 1 FROM bursts c JOIN images ci ON ci.content_hash = c.content_hash WHERE c.burst = b.burst AND c.cover = 1 AND ci.deleted_at IS NULL))"
+      AND EXISTS (SELECT 1 FROM bursts c JOIN images ci ON ci.content_hash = c.content_hash WHERE c.burst = b.burst AND c.cover = 1 AND ci.deleted_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM favorites f WHERE f.content_hash = i.content_hash)
+      AND NOT EXISTS (SELECT 1 FROM album_items a WHERE a.content_hash = i.content_hash))"
 );
 
 impl From<rusqlite::Error> for Error {

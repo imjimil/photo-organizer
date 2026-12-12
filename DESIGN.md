@@ -212,7 +212,8 @@ Shots from one camera (same make and model), 2 seconds or less apart, that look 
 are a burst. They stack behind one cover, found again whenever indexing finishes new photos.
 
 - **Cover:** the shot marked Pick (picking another makes it the cover at once), else the sharpest (variance of
-  the Laplacian at 512 px). If the cover is deleted, the rest show again.
+  the Laplacian at 512 px). If the cover is deleted, the rest show again. A shot you favorite or put in an album is
+  never hidden, in the album or anywhere else.
 - **Grid:** the cover has two card edges along its top and a glass chip with the count. Clicking the chip opens
   the burst in place, its shots in the order taken. The chip, now in the accent color, reads Stack and closes it.
   To choose the best one, select two to four and Compare.

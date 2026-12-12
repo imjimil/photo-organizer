@@ -738,6 +738,12 @@ export default function App() {
         : { label: 'Flag', undo: each(before(ids, (c): Flag => c.flag ?? 'none'), (v, is) => api.setFlag(is, v)), redo: () => api.setFlag(ids, m.flag) }
     patchCards(ids, m)
     await ('rating' in m ? api.setRating(ids, m.rating) : api.setFlag(ids, m.flag))
+    // A Pick in a burst is its new cover: show it, keeping the burst open if it was.
+    const picked = 'flag' in m && m.flag === 'pick' ? ids.find((id) => openBurst?.members.some((x) => x.id === id) || shown.some((c) => c.id === id && c.burst)) : undefined
+    if (picked !== undefined) {
+      void load(view, true, 0, sort, Math.max(cards.length, PAGE))
+      if (openBurst) api.burstMembers(picked).then((members) => setOpenBurst({ id: picked, members }), () => setOpenBurst(null))
+    }
     const n = ids.length > 1 ? ` (${ids.length} items)` : ''
     record(entry, ('rating' in m ? starsLabel(m.rating) : m.flag === 'pick' ? 'Marked as pick' : m.flag === 'reject' ? 'Marked as rejected' : 'Flag cleared') + n, ids.length)
   }

@@ -121,3 +121,31 @@ mod bursts {
         assert!(opal_core::jobs::sharpness(&sharp) > opal_core::jobs::sharpness(&soft));
     }
 }
+
+mod kept {
+    use super::common::{seed, store_with_source};
+    use opal_core::library::meta::{Facts, Meta};
+    use opal_core::types::VecKind;
+
+    /// A shot the user favorited or put in an album is theirs to see: it never waits behind a cover.
+    #[test]
+    fn a_favorite_or_album_shot_is_never_hidden() {
+        let (s, src) = store_with_source(std::path::Path::new("/lib"));
+        s.ensure_vec_table(VecKind::Image, "img", 3).unwrap();
+        let mut hs = vec![];
+        for (i, rel) in ["a1.jpg", "a2.jpg", "a3.jpg"].iter().enumerate() {
+            let h = seed(&s, &src, rel, rel.as_bytes());
+            let meta = Meta { taken_at: Some(100 + i as i64), facts: Facts { model: Some("A7".into()), ..Default::default() }, ..Default::default() };
+            s.set_meta(&src, rel, &h, &meta).unwrap();
+            s.put_vector(VecKind::Image, "img", &h, &[1.0, 0.0, 0.0]).unwrap();
+            hs.push(h);
+        }
+        opal_core::jobs::refresh_bursts(&s, "img").unwrap();
+        s.set_favorite(std::slice::from_ref(&hs[1]), true).unwrap();
+        let album = s.create_album("Trip").unwrap();
+        s.add_to_album(album, std::slice::from_ref(&hs[2])).unwrap();
+        let mut shown: Vec<String> = s.recent_images(10).unwrap().into_iter().map(|r| r.file.rel_path).collect();
+        shown.sort();
+        assert_eq!(shown, ["a1.jpg", "a2.jpg", "a3.jpg"]);
+    }
+}
