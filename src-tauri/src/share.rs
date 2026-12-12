@@ -149,3 +149,9 @@ fn open_windows_share(hwnd: usize, items: Vec<windows::core::AgileReference<wind
 thread_local! {
     static TOKEN: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
 }
+
+/// Linux has no system share sheet to hand files to.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn show(_window: &tauri::WebviewWindow, _files: Vec<PathBuf>, _anchor: Anchor) -> Result<(), String> {
+    Err("Sharing isn't available on Linux. Export the photos instead.".into())
+}

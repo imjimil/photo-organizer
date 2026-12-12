@@ -252,6 +252,8 @@ pub fn reveal_backups(app: AppHandle) -> Res<()> {
     std::process::Command::new("open").arg(&dir).spawn().map_err(s)?;
     #[cfg(windows)]
     std::process::Command::new("explorer").arg(&dir).spawn().map_err(s)?;
+    #[cfg(target_os = "linux")]
+    std::process::Command::new("xdg-open").arg(&dir).spawn().map_err(s)?;
     Ok(())
 }
 
@@ -1003,6 +1005,8 @@ pub fn reveal(path: String) -> Res<()> {
     std::process::Command::new("open").arg("-R").arg(p).spawn().map_err(s)?;
     #[cfg(windows)]
     std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn().map_err(s)?;
+    #[cfg(target_os = "linux")]
+    std::process::Command::new("xdg-open").arg(p.parent().unwrap_or(p)).spawn().map_err(s)?;
     Ok(())
 }
 
@@ -1019,6 +1023,8 @@ pub fn open_default(engine: Eng<'_>, id: i64) -> Res<()> {
     std::process::Command::new("open").arg(&p).spawn().map_err(s)?;
     #[cfg(windows)]
     std::process::Command::new("explorer").arg(&p).spawn().map_err(s)?;
+    #[cfg(target_os = "linux")]
+    std::process::Command::new("xdg-open").arg(&p).spawn().map_err(s)?;
     Ok(())
 }
 

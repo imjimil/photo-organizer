@@ -1,3 +1,6 @@
+// Reads with the system OCR (Vision, Windows.Media.Ocr); Linux has none.
+#![cfg(any(target_os = "macos", windows))]
+
 use std::path::PathBuf;
 
 mod common;

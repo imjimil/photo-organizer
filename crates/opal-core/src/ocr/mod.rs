@@ -85,8 +85,23 @@ pub fn native_ocr() -> Result<Box<dyn Ocr>> {
     return Ok(Box::new(macos::VisionOcr));
     #[cfg(windows)]
     return Ok(Box::new(windows::WinOcr));
-    #[allow(unreachable_code)]
-    Err(Error::Ocr("no native OCR engine on this platform".into()))
+    #[cfg(not(any(target_os = "macos", windows)))]
+    return Ok(Box::new(NoOcr));
+}
+
+/// Linux has no OCR built into the system: photos are found by what they show, not the words in them.
+/// shortcut: no text search on Linux; a bundled ONNX OCR (PaddleOCR det+rec, eval-gated) would replace this.
+#[cfg(not(any(target_os = "macos", windows)))]
+struct NoOcr;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl Ocr for NoOcr {
+    fn engine_id(&self) -> &str {
+        "none"
+    }
+    fn recognize(&self, _path: &Path) -> Result<OcrText> {
+        Ok(OcrText::default())
+    }
 }
 
 /// The line boxes of `h` for the viewer. Text read before boxes were kept gets them now, once: stored only when
