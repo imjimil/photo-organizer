@@ -549,6 +549,8 @@ fn four(s: &str) -> Option<[f32; 4]> {
 
 /// What `render` writes, and what Lightroom, darktable and digiKam write for the same things.
 pub fn parse(xmp: &str) -> Props {
+    // XML reads every line end as `\n` (XML 1.0, 2.11); a Windows sidecar's notes come back as they were typed.
+    let xmp = &xmp.replace("\r\n", "\n").replace('\r', "\n");
     let rating = value(xmp, "xmp:Rating").and_then(|v| v.trim().parse::<f32>().ok()).map(|r| r.round() as i8).filter(|r| (-1..=5).contains(r));
     let tags = element(xmp, "dc:subject").map(items).unwrap_or_default();
     let note = element(xmp, "dc:description").and_then(|d| items(d).into_iter().next()).or_else(|| value(xmp, "dc:description")).filter(|n| !n.trim().is_empty());

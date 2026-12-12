@@ -4,8 +4,9 @@ use std::path::Path;
 
 use opal_core::library::xmp::{parse, region_in_file, render, sidecar_for, OpalProps, Props, Region};
 
+/// A fixture with `\n` line ends, whatever the checkout made them (Windows checkouts can turn them into CRLF).
 fn fixture(name: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xmp").join(name)).unwrap()
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xmp").join(name)).unwrap().replace("\r\n", "\n")
 }
 
 fn full() -> Props {
@@ -216,4 +217,5 @@ fn windows_line_endings_stay_and_rendering_is_stable() {
     let twice = render(Some(&once), &full()).unwrap();
     assert_eq!(once, twice);
     assert!(!once.replace("\r\n", "").contains('\n'), "every line ends the file's way:\n{once:?}");
+    assert_eq!(parse(&once).note, full().note, "a note's line break reads back as one, as XML says");
 }
