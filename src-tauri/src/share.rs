@@ -49,6 +49,7 @@ mod tests {
 
 /// Where the share button is, in the web view's CSS pixels: the picker points at it.
 #[derive(Clone, Copy, serde::Deserialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // Windows places its share sheet itself
 pub struct Anchor {
     pub x: f64,
     pub y: f64,
