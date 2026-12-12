@@ -40,7 +40,7 @@ The API key does the notarization here and the upload in the store workflow.
 Windows installers are not signed. To sign them, get a code-signing certificate (or Azure Trusted Signing) and
 follow [Tauri's Windows signing guide](https://tauri.app/distribute/sign/windows/).
 
-Linux (experimental) builds an AppImage and a .deb on Ubuntu 22.04, so they run on that and newer. Linux has no
+Linux (experimental) builds an AppImage and a .deb on Ubuntu 24.04, so they run on that and newer (ONNX Runtime needs glibc 2.38). Linux has no
 system OCR: it reads text with ocrs (Latin script, ~12 MB of models downloaded with the search models). On the
 quote eval it scores nDCG@10 0.708 against Vision's 0.730 (2026-12-12, 4.4 images/s on an M-series Mac; run it
 with `OPAL_OCR=ocrs` and `--features ocrs`). HEIC,

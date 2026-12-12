@@ -21,7 +21,8 @@ jobs:
           - os: windows-latest
             args: --bundles nsis,msi --config src-tauri/tauri.directml.conf.json
           # Experimental: no text reading (Linux has no system OCR).
-          - os: ubuntu-22.04
+          # 24.04: ONNX Runtime's prebuilt library needs glibc 2.38.
+          - os: ubuntu-24.04
             args: --bundles appimage,deb
     runs-on: ${{ matrix.os }}
     steps:
