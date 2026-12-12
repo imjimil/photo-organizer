@@ -42,6 +42,8 @@ const SF: Record<IconName, string> = {
   menu: 'line.3.horizontal',
   camera: 'camera',
   play: 'play',
+  pause: 'pause',
+  shuffle: 'shuffle',
   person: 'person',
   pin: 'mappin.and.ellipse',
   sort: 'arrow.up.arrow.down',

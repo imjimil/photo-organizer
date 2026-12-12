@@ -185,6 +185,8 @@ export const mock: Api = {
     toggleMaximize: async () => {},
     close: async () => {},
     isMaximized: async () => false,
+    setFullscreen: async () => {},
+    isFullscreen: async () => false,
     onResized: () => () => {},
     setTheme: async () => {},
   },

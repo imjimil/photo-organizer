@@ -270,6 +270,29 @@ exports the selection, or the photo open in the viewer.
 - Copies are staged in Opal's cache and removed a day later, at launch.
 - An error (a photo gone, a full disk) is a toast. Nothing else to show: the picker is the system's.
 
+## Slideshow
+
+Play Slideshow in the viewer's ⋯ menu, a tile's menu and the palette; Space with two or more photos selected.
+It plays the selection, or everything showing, from the photo it was started on.
+
+```
+ ┌──────────────────────────────────────────────────────────── 12 of 240 ┐
+ │                                                                        │
+ │                       (the photo, fit, on black)                        │
+ │                                                                        │
+ │          ( ◀  ▮▮  ▶ │ [3 s|4 s|6 s]  ⤨ │ ✕ )                             │
+ └────────────────────────────────────────────────────────────────────────┘
+```
+
+- Full screen on black (the window goes back to how it was after). Photos show as edited.
+- Each photo fades in over the last in 900 ms (the house ease) while it pushes in to 1.04 over its whole time,
+  linear. Reduced motion: a plain cut and no push.
+- 3, 4 or 6 seconds a photo (remembered, 4 to start). A video plays through, muted, then moves on.
+- Shuffle keeps the photo showing and shuffles the rest. The order wraps at the end.
+- The controls and the count show on pointer movement and hide after 2 s, with the pointer.
+- Keys: Space pauses and plays, ← → step, Esc ends on the photo showing, opening it in the viewer.
+- The next photo is loaded ahead. Mac and Windows look the same: it's the photos' screen, not the app's.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,

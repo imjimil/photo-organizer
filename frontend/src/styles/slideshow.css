@@ -1,0 +1,138 @@
+/* Slideshow (DESIGN.md, Slideshow): black, full screen; each photo fades in over the last while it slowly pushes in. */
+.slideshow {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: #000;
+  overflow: hidden;
+  animation: fade-in var(--t) var(--ease);
+}
+
+.slideshow.idle {
+  cursor: none;
+}
+
+.slide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform-origin: center;
+}
+
+.slide.in {
+  animation:
+    slide-fade 900ms var(--ease) both,
+    slide-push var(--slide-ms, 4000ms) linear both;
+}
+
+@keyframes slide-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes slide-push {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.04);
+  }
+}
+
+video.slide.in {
+  animation: slide-fade 900ms var(--ease) both;
+}
+
+.slideshow-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgb(40 40 42 / 0.72);
+  -webkit-backdrop-filter: blur(30px) saturate(1.6);
+  backdrop-filter: blur(30px) saturate(1.6);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.45), 0 0 0 0.5px rgb(255 255 255 / 0.16);
+  transform: translateX(-50%);
+  transition:
+    opacity var(--t) var(--ease),
+    transform var(--t) var(--ease);
+}
+
+.slideshow.idle .slideshow-controls {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  pointer-events: none;
+}
+
+.slideshow-controls > button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+}
+
+.slideshow-controls > button:hover,
+.slideshow-controls > button[aria-pressed='true'] {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.slideshow-controls .segmented {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.slideshow-controls .segmented button {
+  color: #fff;
+}
+
+.slideshow-controls .segmented button[aria-pressed='true'] {
+  background: rgb(255 255 255 / 0.24);
+}
+
+.slideshow-sep {
+  width: 0.5px;
+  height: 20px;
+  margin: 0 6px;
+  background: rgb(255 255 255 / 0.2);
+}
+
+.slideshow-count {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  color: rgb(255 255 255 / 0.6);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--t) var(--ease);
+}
+
+.slideshow.idle .slideshow-count {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide.in,
+  video.slide.in {
+    animation: none;
+  }
+  .slideshow-controls {
+    transition: none;
+  }
+}
+
+/* The slideshow's controls are its own dark glass on any look; Windows' accent marks the chosen speed. */
+.win .slideshow-controls .segmented button[aria-pressed='true'] {
+  color: #fff;
+  box-shadow: none;
+}

@@ -13,6 +13,7 @@ import { WindowControls } from './components/WindowControls'
 import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
 import { ExportSheet } from './components/ExportSheet'
+import { Slideshow } from './components/Slideshow'
 import { shareTip } from './lib/exporting'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
@@ -118,6 +119,8 @@ export default function App() {
   /** The photos the Export sheet is open for. */
   const [exportFor, setExportFor] = useState<Card[] | null>(null)
   const [exporting, setExporting] = useState<[number, number] | null>(null)
+  /** The slideshow running: its photos and where it started. */
+  const [slideshow, setSlideshow] = useState<{ cards: Card[]; start: number } | null>(null)
   const undo = useMemo(() => createUndo(), [])
   /** Goes up after each undo or redo, so open views read what they show again. */
   const [rev, setRev] = useState(0)
@@ -755,6 +758,22 @@ export default function App() {
     setExportFor(ids)
   }
 
+  /** A slideshow of the selection (2 or more), else of everything showing, from `from` or the start. */
+  const playSlideshow = (from?: Card) => {
+    const picked = selection.size > 1 ? shown.filter((c) => selection.has(c.id) && !c.unreadable) : shown.filter((c) => !c.unreadable)
+    if (!picked.length) return toast('Nothing to show')
+    setViewer(null)
+    setSlideshow({ cards: picked, start: Math.max(0, from ? picked.findIndex((c) => c.id === from.id) : 0) })
+  }
+
+  /** Ending a slideshow opens the photo it was on, as in Photos. */
+  const endSlideshow = (index: number) => {
+    const c = slideshow?.cards[index]
+    setSlideshow(null)
+    const at = c ? shown.findIndex((x) => x.id === c.id) : -1
+    if (at >= 0) openAt(at)
+  }
+
   /** The system share picker, pointing at the button that asked; ⌥ (Shift on Windows) shares the files themselves. */
   const doShare = async (ids: number[], button: HTMLElement, originals: boolean) => {
     const r = button.getBoundingClientRect()
@@ -1043,6 +1062,7 @@ export default function App() {
         ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
         { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
         { label: 'Export…', icon: 'export', run: () => setExportFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: 'Play Slideshow', icon: 'play', run: () => playSlideshow(c) },
         ...(ids.length === 1 ? [{ label: 'Show Similar', icon: 'photos' as const, run: () => void showSimilar(c) }] : []),
         ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
         'separator',
@@ -1197,6 +1217,7 @@ export default function App() {
       act('Add Folder…', 'plus', 'add-folder'),
       act('Import from Camera or Folder…', 'download', 'import'),
       act('Rescan Folders', 'refresh', 'rescan'),
+      ...(shown.length ? [{ label: selection.size > 1 ? `Play Slideshow of ${selection.size.toLocaleString()} Items` : 'Play Slideshow', group: 'Library', icon: 'play' as const, run: () => playSlideshow() }] : []),
       ...(selection.size ? [act(selection.size === 1 ? 'Export Photo…' : `Export ${selection.size.toLocaleString()} Items…`, 'export', 'export')] : []),
       ...(models && !models.ready && !download.running ? [{ label: 'Download Search Models', group: 'Library', icon: 'download' as const, run: startDownload }] : []),
       { ...act('Settings', 'gear', 'settings'), group: 'Opal' },
@@ -1212,7 +1233,7 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings || shortcuts || palette || exportFor || attention !== false) return
+      if (viewer || menu || settings || shortcuts || palette || exportFor || slideshow || attention !== false) return
       const cmd = e.metaKey || e.ctrlKey
       const typing = e.target instanceof HTMLInputElement
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
@@ -1229,6 +1250,7 @@ export default function App() {
           markFor(e.key, targets.every((c) => c.rating === targets[0].rating) ? (targets[0].rating ?? 0) : -1)!,
         )
       }
+      else if (e.key === ' ' && !typing && selection.size > 1) playSlideshow()
       else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
         const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
         if (Number.isFinite(i)) openAt(i)
@@ -1829,6 +1851,7 @@ export default function App() {
           record={(e) => undo.push(e)}
           onExport={(c) => setExportFor([c])}
           onShare={(c, el, originals) => void doShare([c.id], el, originals)}
+          onSlideshow={(c) => playSlideshow(c)}
           rev={rev}
         />
       )}
@@ -1952,6 +1975,8 @@ export default function App() {
       {menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
 
       {!isMac && <WindowControls />}
+
+      {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
 
       {exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}
 

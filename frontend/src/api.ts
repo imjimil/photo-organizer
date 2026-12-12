@@ -331,6 +331,9 @@ export interface NativeWindow {
   toggleMaximize(): Promise<void>
   close(): Promise<void>
   isMaximized(): Promise<boolean>
+  /** Full screen on or off (the slideshow); `isFullscreen` says which it is now. */
+  setFullscreen(on: boolean): Promise<void>
+  isFullscreen(): Promise<boolean>
   /** Calls back on every resize (maximize, restore, snap); returns an unsubscribe function. */
   onResized(cb: () => void): () => void
   /** Native material (Mica, sidebar) follows the app's theme; null follows the system. */
@@ -499,6 +502,8 @@ const tauri: Api = {
     toggleMaximize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().toggleMaximize(),
     close: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
     isMaximized: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().isMaximized(),
+    setFullscreen: async (on) => (await import('@tauri-apps/api/window')).getCurrentWindow().setFullscreen(on),
+    isFullscreen: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().isFullscreen(),
     onResized(cb) {
       const off = import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onResized(() => cb()))
       return () => void off.then((f) => f())

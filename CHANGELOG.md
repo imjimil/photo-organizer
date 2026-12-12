@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Slideshow.** Play a slideshow of any album, search or selection: full screen, with soft crossfades, shuffle
+  and three speeds. Press Esc to stop on the photo you like.
 - **Share.** Share photos from the selection bar or the viewer with AirDrop, Messages, Mail or Nearby Sharing.
   Opal sends copies sized for sharing, with your edits; hold ⌥ (Shift on Windows) to send the originals.
 - **Export.** File ▸ Export… (⇧⌘E, Ctrl+Shift+E) saves copies of your photos as originals, JPEG or PNG, at

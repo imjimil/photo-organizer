@@ -61,6 +61,8 @@ interface Props {
   onExport: (card: Card) => void
   /** Share this photo from `button`; `originals` when ⌥ (Shift on Windows) was held. */
   onShare: (card: Card, button: HTMLElement, originals: boolean) => void
+  /** A slideshow of these photos from this one. */
+  onSlideshow: (card: Card) => void
 }
 
 const BAR = 56
@@ -398,6 +400,7 @@ export function Viewer(p: Props) {
       { label: 'Show Similar', icon: 'photos', run: () => p.onShowSimilar(card) },
       { label: 'Add to Album', icon: 'album', submenu: p.albumEntries([card.id]) },
       { label: 'Export…', icon: 'export', run: () => p.onExport(card) },
+      { label: 'Play Slideshow', icon: 'play', run: () => p.onSlideshow(card) },
       ...(card.video || card.unreadable
         ? []
         : [
