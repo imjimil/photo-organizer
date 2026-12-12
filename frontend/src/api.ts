@@ -161,6 +161,25 @@ export interface Detail {
   tags: string[]
   /** The people in it, left to right; unnamed ones have no name. */
   people: { id: number; name: string | null }[]
+  /** The user's note; "" when none. */
+  note: string
+}
+
+/** A copy of the library (albums, ratings, tags, notes, people), made once a day. */
+export interface Backup {
+  path: string
+  /** Unix seconds. */
+  takenAt: number
+  bytes: number
+  items: number
+  albums: number
+}
+
+/** Something that happened to the library as Opal opened, to tell the user once. */
+export interface StartupNotice {
+  kind: 'restored' | 'recovered' | 'restoreFailed'
+  /** When the backup used was made, Unix seconds. */
+  takenAt: number
 }
 
 export interface DupGroup {
@@ -317,6 +336,14 @@ export interface Api {
   failures(): Promise<Failure[]>
   /** Queues every photo's sidecar files to be written; resolves with how many photos. */
   writeAllSidecars(): Promise<number>
+  sidecarStatus(): Promise<{ pending: number; failing: number }>
+  setNote(id: number, note: string): Promise<void>
+  backups(): Promise<Backup[]>
+  backUpNow(): Promise<Backup>
+  /** Restarts Opal with the library as it was in `path`. */
+  restoreBackup(path: string): Promise<void>
+  revealBackups(): Promise<void>
+  startupNotice(): Promise<StartupNotice | null>
   retryFailed(ids?: number[]): Promise<void>
   diagnostics(): Promise<string>
   settings(): Promise<Settings>
@@ -413,6 +440,13 @@ const tauri: Api = {
   duplicates: () => invoke('duplicates'),
   failures: () => invoke('failures'),
   writeAllSidecars: () => invoke('write_all_sidecars'),
+  sidecarStatus: () => invoke('sidecar_status'),
+  setNote: (id, note) => invoke('set_note', { id, note }),
+  backups: () => invoke('backups'),
+  backUpNow: () => invoke('back_up_now'),
+  restoreBackup: (path) => invoke('restore_backup', { path }),
+  revealBackups: () => invoke('reveal_backups'),
+  startupNotice: () => invoke('startup_notice'),
   retryFailed: (ids) => invoke('retry_failed', { ids }),
   diagnostics: () => invoke('diagnostics'),
   settings: () => invoke('settings'),

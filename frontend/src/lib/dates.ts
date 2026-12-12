@@ -43,3 +43,14 @@ export function byDateDesc<T extends { name: string; mtime: number; taken?: numb
     .sort((a, b) => b.t - a.t || a.i - b.i)
     .map((x) => x.c)
 }
+
+/** When something happened, as people say it: "Today, 9:14", "Yesterday, 6:02 PM", "Monday", "Nov 20", "Nov 20, 2025". */
+export function whenLabel(unixSeconds: number, now = new Date()): string {
+  const d = new Date(unixSeconds * 1000)
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000)
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  if (days === 0) return `Today, ${time}`
+  if (days === 1) return `Yesterday, ${time}`
+  if (days > 1 && days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' })
+  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
+}

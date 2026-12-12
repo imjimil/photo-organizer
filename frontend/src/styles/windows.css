@@ -121,7 +121,7 @@
 }
 
 /* Fluent's focus rectangle; text boxes show focus with their accent underline instead. */
-.win :focus-visible:not(input) {
+.win :focus-visible:not(input, textarea) {
   outline: 2px solid var(--label);
   outline-offset: 1px;
   border-radius: 4px;

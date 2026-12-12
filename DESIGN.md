@@ -171,6 +171,38 @@ button opens the same field for many photos. The sidebar's Tags section lists ev
 opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window with it. Keywords in XMP
 (`dc:subject`) come in on scan for content that has no tags yet.
 
+## Notes
+- One plain-text note per photo, in the info panel under the rating: a borderless field reading "Add a note".
+  It grows to eight lines, then scrolls. The accent underline marks focus; there is no Save button.
+- It saves 0.6 s after you stop typing, when it loses focus, and when you move to another photo. Escape and
+  ⌘/Ctrl+Return leave the field and save; they never throw the text away. "Saved" fades in for a moment.
+- Notes are searched along with the words in photos. The note belongs to the content, so copies share it.
+
+## Sidecar files
+- Off by default (Settings ▸ Library ▸ Sidecar files): it writes next to people's photos, so they choose it.
+- Opal writes its ratings, rejects, tags, note and named people into `.xmp` files that Lightroom, darktable and
+  digiKam read, and keeps everything else in a file it finds. It never touches the photo itself.
+- File name: an existing `IMG.xmp` or `IMG.JPG.xmp` is updated. New files are `IMG.xmp` for RAW (Lightroom's
+  convention) and `IMG.JPG.xmp` otherwise, so a RAW+JPEG pair never shares one file.
+- People go in as MWG face regions. MWG measures regions on the stored pixels, before EXIF orientation (checked
+  against exiftool's docs and all eight orientations), so Opal undoes its crop, turns and the orientation first.
+  Another app's regions are kept unless Opal has named faces of its own for that photo.
+- A reject is rating -1; its stars ride along in `opal:Stars` so they come back. Favorite, flag, turns, crop
+  and light edits go in the `opal:` namespace, which other apps ignore.
+- Changes are written about two seconds after they settle. A file Opal can't write (a read-only folder) lands in
+  Needs attention as "Couldn't save its sidecar file", with Retry. When Opal first sees a photo with a sidecar,
+  it takes the rating, tags, note and Opal's own fields from it, so a library survives a reinstall.
+
+## Backups
+- Once a day Opal copies its library file (albums, marks, tags, notes, people, analysis; not the photos) into
+  its own folder, checks the copy, and keeps 7 daily and 4 weekly copies.
+- Settings ▸ Library ▸ Backups lists the newest three ("Today, 4:14 AM", "Wednesday", "Nov 22") with photo and
+  album counts; "Show all" opens the rest. Back Up Now and Show in Finder/Explorer sit under the list.
+- Restore… confirms inside its own row (Cancel, Restore) instead of a second sheet over Settings, and says what
+  happens: Opal restarts with the library as it was, and keeps today's as a copy.
+- If the library file is damaged at launch, Opal opens the newest good backup by itself and says so once in a
+  toast. A failed restore says the library is as it was.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,

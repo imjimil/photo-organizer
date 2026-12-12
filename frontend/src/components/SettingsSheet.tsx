@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { isMac, revealLabel, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
+import { api, isMac, revealLabel, type Backup, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
+import { whenLabel } from '../lib/dates'
 import { Icon, type IconName } from './Icon'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -224,7 +225,161 @@ function LibraryPage(p: Props) {
           )}
         </div>
       </Group>
+
+      <SidecarGroup {...p} />
+      <BackupsGroup />
     </>
+  )
+}
+
+/** How often the sidecar row asks how many files are left to write. */
+const SIDECAR_POLL_MS = 700
+
+function SidecarGroup(p: Props) {
+  const on = p.settings?.xmpSidecars ?? false
+  const [status, setStatus] = useState<{ pending: number; failing: number } | null>(null)
+  // How many were queued by Write All Files, so progress can count up to it.
+  const [queued, setQueued] = useState(0)
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    const poll = () => api.sidecarStatus().then((st) => live && setStatus(st), () => {})
+    poll()
+    const t = setInterval(poll, SIDECAR_POLL_MS)
+    return () => {
+      live = false
+      clearInterval(t)
+    }
+  }, [on])
+  const pending = on ? (status?.pending ?? 0) : 0
+  const total = Math.max(queued, pending)
+  const writing = pending > 0
+  return (
+    <Group title="Sidecar files">
+      <div className="list">
+        <Row
+          title="Save to sidecar files"
+          detail={`Ratings, tags, notes and named people go in a small file next to each photo (IMG_0001.xmp) that Lightroom, darktable and digiKam can read. Your photos themselves are never changed.`}
+        >
+          <Switch label="Save to sidecar files" checked={on} disabled={!p.settings} onChange={(v) => p.onSetting('xmpSidecars', v)} />
+        </Row>
+        {on && (
+          <Row
+            title={writing ? (total > pending ? `Writing files: ${n(total - pending)} of ${n(total)} photos` : 'Writing files…') : 'Files are up to date'}
+            detail={
+              status && status.failing > 0 ? (
+                <span className="warn">
+                  {status.failing === 1 ? '1 file couldn’t be saved.' : `${n(status.failing)} files couldn’t be saved.`}{' '}
+                  <button className="link" onClick={p.onAttention}>
+                    See why
+                  </button>
+                </span>
+              ) : writing ? null : (
+                'Opal writes the file whenever you change something. Photos you organized before turning this on get theirs with Write All Files.'
+              )
+            }
+          >
+            <button
+              className="btn"
+              disabled={writing}
+              onClick={() =>
+                api.writeAllSidecars().then((count) => {
+                  setQueued(count)
+                  setStatus((st) => ({ pending: count, failing: st?.failing ?? 0 }))
+                })
+              }
+            >
+              Write All Files
+            </button>
+          </Row>
+        )}
+      </div>
+    </Group>
+  )
+}
+
+const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`)
+
+/** Backups listed before "Show all". */
+const BACKUPS_SHOWN = 3
+
+function BackupsGroup() {
+  const [list, setList] = useState<Backup[] | null>(null)
+  const [busy, setBusy] = useState<'backup' | 'restore' | null>(null)
+  const [confirm, setConfirm] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [all, setAll] = useState(false)
+  useEffect(() => {
+    let live = true
+    api.backups().then((b) => live && setList(b), (e) => live && setError(String(e)))
+    return () => {
+      live = false
+    }
+  }, [])
+  const backUp = () => {
+    setBusy('backup')
+    setError(null)
+    api
+      .backUpNow()
+      .then((made) => setList((l) => [made, ...(l ?? []).filter((b) => b.path !== made.path)]))
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(null))
+  }
+  const restore = (b: Backup) => {
+    setBusy('restore')
+    setError(null)
+    api.restoreBackup(b.path).catch((e) => {
+      setError(String(e))
+      setBusy(null)
+    })
+  }
+  return (
+    <Group
+      title="Backups"
+      note="Once a day Opal saves a copy of your library: albums, ratings, tags, notes, people, and what it has learned about each photo. It keeps a week of daily copies, then one a week for a month. The photos themselves stay in your folders and aren’t copied."
+    >
+      <div className="list">
+        {list && list.length === 0 && <Row title="No backups yet" detail="The first one is made shortly after Opal opens." />}
+        {(list ?? []).slice(0, all ? undefined : BACKUPS_SHOWN).map((b) => (
+          <Row
+            key={b.path}
+            title={whenLabel(b.takenAt)}
+            detail={confirm === b.path ? 'Opal restarts with your library as it was then. Your library as it is now is kept as a copy.' : `${n(b.items)} photos, ${n(b.albums)} ${b.albums === 1 ? 'album' : 'albums'}, ${size(b.bytes)}`}
+          >
+            {confirm === b.path ? (
+              <>
+                <button className="btn" onClick={() => setConfirm(null)} disabled={busy === 'restore'}>
+                  Cancel
+                </button>
+                <button className="btn primary" onClick={() => restore(b)} disabled={busy === 'restore'} autoFocus>
+                  {busy === 'restore' ? 'Restoring…' : 'Restore'}
+                </button>
+              </>
+            ) : (
+              <button className="btn" onClick={() => setConfirm(b.path)} disabled={busy !== null}>
+                Restore…
+              </button>
+            )}
+          </Row>
+        ))}
+        {list && list.length > BACKUPS_SHOWN && (
+          <div className="list-row more-row">
+            <button className="link" onClick={() => setAll((v) => !v)} aria-expanded={all}>
+              {all ? 'Show fewer' : `Show all ${list.length} backups`}
+            </button>
+          </div>
+        )}
+      </div>
+      {error && <p className="prefs-note warn">{error}</p>}
+      <div className="prefs-actions">
+        <button className="btn" onClick={backUp} disabled={busy !== null}>
+          {busy === 'backup' ? 'Backing Up…' : 'Back Up Now'}
+        </button>
+        <button className="btn" onClick={() => api.revealBackups().catch((e) => setError(String(e)))}>
+          {revealLabel}
+        </button>
+      </div>
+    </Group>
   )
 }
 

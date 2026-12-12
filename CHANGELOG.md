@@ -3,6 +3,17 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
+## Unreleased
+
+- **Notes.** Write a note on any photo in its info panel. Notes are saved as you type and found by search.
+- **Sidecar files.** Turn on Settings ▸ Library ▸ Save to sidecar files and Opal keeps your ratings, tags, notes
+  and named people in small `.xmp` files next to your photos, where Lightroom, darktable and digiKam can read
+  them. Your photos are never changed, and anything other apps wrote in those files is kept. If you reinstall
+  Opal, it reads them back.
+- **Backups.** Opal saves a copy of your library every day and keeps a week of daily copies and a month of
+  weekly ones. Restore one from Settings ▸ Library. If the library file is ever damaged, Opal opens your newest
+  backup on its own.
+
 ## 0.2.0
 
 - **Themes.** The scenes, moods and subjects that recur in your library now gather on their own, like Golden

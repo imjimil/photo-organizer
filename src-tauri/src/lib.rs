@@ -96,6 +96,8 @@ pub fn run() {
             commands::use_custom_models,
             commands::set_rating,
             commands::write_all_sidecars,
+            commands::sidecar_status,
+            commands::set_note,
             commands::backups,
             commands::back_up_now,
             commands::restore_backup,

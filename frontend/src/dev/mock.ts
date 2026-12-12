@@ -2,7 +2,7 @@ import type { Flag } from '../lib/marks'
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
 // Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
-import type { Album, Api, Card, DownloadEvent, IndexStatus, Settings, SmartAlbum } from '../api'
+import type { Album, Api, Backup, Card, DownloadEvent, IndexStatus, Settings, SmartAlbum } from '../api'
 import { isMac } from '../lib/platform'
 
 type Row = Omit<Card, 'matched'> & { text: string }
@@ -102,6 +102,19 @@ const peopleIn = (id: number) => {
   return people.filter((p) => !p.hidden && personIn(p, i)).map((p) => ({ id: p.id, name: p.name }))
 }
 
+const notes = new Map<number, string>([[2, 'The bench by the lake, the morning after the storm.']])
+const DAY = 86_400
+const backupAt = (daysAgo: number, at: number) => Math.floor(Date.now() / 1000) - daysAgo * DAY - at
+let backups: Backup[] = [0, 1, 2, 3, 4, 5, 6, 13, 20].map((d, i) => ({
+  path: `/mock/backups/opal-${d}.db`,
+  takenAt: backupAt(d, 3 * 3600 + 840),
+  bytes: 412_000_000 - i * 1_800_000,
+  items: 12_408 - i * 37,
+  albums: 23 - Math.floor(i / 3),
+}))
+/** Sidecars waiting to be written; drains while the mock "writes". */
+let sidecarsPending = 0
+
 export const mock: Api = {
   onMenu() {
     return () => {}
@@ -111,8 +124,39 @@ export const mock: Api = {
     return failed
   },
   async writeAllSidecars() {
-    await wait(300)
-    return rows.length
+    await wait(120)
+    sidecarsPending = 12_408
+    const tick = setInterval(() => {
+      sidecarsPending = Math.max(0, sidecarsPending - 1_100)
+      if (!sidecarsPending) clearInterval(tick)
+    }, 400)
+    return sidecarsPending
+  },
+  async sidecarStatus() {
+    return { pending: sidecarsPending, failing: 0 }
+  },
+  async setNote(id, note) {
+    if (note.trim()) notes.set(id, note.trim())
+    else notes.delete(id)
+  },
+  async backups() {
+    await wait(60)
+    return backups
+  },
+  async backUpNow() {
+    await wait(900)
+    const made = { ...backups[0], takenAt: Math.floor(Date.now() / 1000) }
+    backups = [made, ...backups.slice(1)]
+    return made
+  },
+  async restoreBackup() {
+    await wait(400)
+    location.search = '?restored'
+  },
+  async revealBackups() {},
+  async startupNotice() {
+    const q = new URLSearchParams(location.search)
+    return q.has('restored') ? { kind: 'restored', takenAt: backups[2].takenAt } : q.has('recovered') ? { kind: 'recovered', takenAt: backups[1].takenAt } : null
   },
   async retryFailed(ids) {
     failed = ids ? failed.filter((f) => !ids.includes(f.id)) : []
@@ -267,7 +311,7 @@ export const mock: Api = {
   },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
-    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], people: peopleIn(id) }
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], people: peopleIn(id), note: notes.get(id) ?? '' }
   },
   async textLines(id) {
     // Mock lines stacked down the middle, enough to preview selecting text.

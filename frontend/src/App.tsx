@@ -215,10 +215,25 @@ export default function App() {
     return () => ro.disconnect()
   }, [])
 
-  const toast = useCallback((msg: string) => {
+  const toast = useCallback((msg: string, ms = 2000) => {
     setToastMsg(msg)
-    window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), 2000)
+    window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
   }, [])
+
+  // What happened to the library as Opal opened (a restore, a recovery), said once.
+  useEffect(() => {
+    api.startupNotice().then((n) => {
+      if (!n) return
+      const day = new Date(n.takenAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+      const msg =
+        n.kind === 'restored'
+          ? `Restored your library from ${day}`
+          : n.kind === 'recovered'
+            ? `Opal’s library file was damaged, so it opened your backup from ${day}`
+            : 'Opal couldn’t restore that backup. Your library is as it was.'
+      toast(msg, 6000)
+    }, () => {})
+  }, [toast])
 
   // ---------- data ----------
 

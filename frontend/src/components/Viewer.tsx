@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { markFor, type Mark } from '../lib/marks'
+import { Note } from './Note'
 import { Tags } from './Tags'
 import { CropEditor } from './CropEditor'
 import { AdjustEditor } from './AdjustEditor'
@@ -270,7 +271,7 @@ export function Viewer(p: Props) {
   })
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input') && e.key !== 'Escape') return
+      if ((e.target as HTMLElement).closest('input, textarea') && e.key !== 'Escape') return
       const cmd = e.metaKey || e.ctrlKey
       const [cx, cy] = center()
       if (e.key === 'Escape') {
@@ -626,6 +627,8 @@ export function Viewer(p: Props) {
               Reject
             </button>
           </div>
+
+          {detail && <Note key={card.id} id={card.id} initial={detail.note} onError={p.toast} />}
 
           {detail && detail.people.length > 0 && (
             <div className="tags" role="group" aria-label="People">

@@ -238,6 +238,27 @@ pub fn startup_notice(notice: tauri::State<'_, crate::backups::StartupNotice>) -
     notice.0.lock().unwrap_or_else(|p| p.into_inner()).take()
 }
 
+/// Sets the note on a photo (all its copies); "" removes it.
+#[tauri::command(async)]
+pub fn set_note(engine: Eng<'_>, id: i64, note: String) -> Res<()> {
+    let row = engine.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+    engine.store.set_note(&row.file.content_hash, &note).map_err(s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarStatus {
+    /// Photos whose sidecars are waiting to be written.
+    pending: usize,
+    /// Sidecars that could not be written.
+    failing: usize,
+}
+
+#[tauri::command(async)]
+pub fn sidecar_status(engine: Eng<'_>) -> Res<SidecarStatus> {
+    Ok(SidecarStatus { pending: engine.store.xmp_dirty_count().map_err(s)?, failing: engine.sidecar_failures.lock().unwrap_or_else(|p| p.into_inner()).len() })
+}
+
 /// Queues every photo's sidecars to be written (Settings ▸ Library ▸ Write Files); returns how many photos.
 #[tauri::command(async)]
 pub fn write_all_sidecars(engine: Eng<'_>) -> Res<usize> {
@@ -588,6 +609,8 @@ pub struct Detail {
     people: Vec<PersonRef>,
     /// Camera, exposure and place, when the file carries them.
     facts: Option<opal_core::library::meta::Facts>,
+    /// The user's note, "" when none.
+    note: String,
 }
 
 #[tauri::command]
@@ -602,6 +625,7 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
         let albums = e.store.albums_for(&row.file.content_hash).map_err(s)?;
         let facts = e.store.facts(&row.file.content_hash).map_err(s)?;
         let tags = e.store.tags_for(&row.file.content_hash).map_err(s)?;
+        let note = e.store.note(&row.file.content_hash).map_err(s)?.unwrap_or_default();
         let mut people: Vec<PersonRef> = Vec::new();
         for f in e.store.faces_in(&row.file.content_hash).map_err(s)?.into_iter().filter(|f| !f.hidden) {
             if let Some(id) = f.person.filter(|p| !people.iter().any(|q| q.id == *p)) {
@@ -609,6 +633,7 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
             }
         }
         Ok(Detail {
+            note,
             tags,
             people,
             facts,

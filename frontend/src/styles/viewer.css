@@ -578,6 +578,68 @@
   cursor: text;
 }
 
+/* The note, under the rating: reads as plain text until it is being written, then a hairline in the accent
+   colour shows where typing goes. Grows to eight lines, then scrolls. */
+.note {
+  position: relative;
+  margin: -6px 0 14px;
+}
+
+.note textarea {
+  display: block;
+  width: 100%;
+  min-height: 26px;
+  max-height: calc(8 * 1.45em + 10px);
+  padding: 5px 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--viewer-label);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: auto;
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.note textarea::placeholder {
+  color: var(--viewer-label-2);
+  opacity: 0.7;
+}
+
+.note textarea:hover:not(:focus) {
+  border-bottom-color: var(--viewer-sep);
+}
+
+.note textarea:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+
+.note-saved {
+  position: absolute;
+  right: 0;
+  bottom: -16px;
+  font-size: 11px;
+  color: var(--viewer-label-2);
+  opacity: 0;
+  transition: opacity var(--t) var(--ease);
+  pointer-events: none;
+}
+
+.note-saved.on {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note textarea,
+  .note-saved {
+    transition: none;
+  }
+}
+
 /* Rating and flag, above the facts in the info panel. */
 .rate {
   display: flex;

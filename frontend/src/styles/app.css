@@ -1820,6 +1820,23 @@ button.stat {
   color: #d9822b;
 }
 
+.prefs .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.prefs .more-row {
+  min-height: 36px;
+}
+
+.prefs .link:hover {
+  text-decoration: underline;
+}
+
 .prefs .add-row {
   min-height: 44px;
 }
