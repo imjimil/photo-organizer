@@ -1536,15 +1536,17 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
     let recommended = opal_core::models::choose_pack(None, |_| false, memory).id;
     let packs = opal_core::models::PACKS
         .iter()
+        .filter(|p| p.legacy_of.is_none())
         .map(|p| {
-            let is_active = active.is_some_and(|a| a.id == p.id);
+            // Earlier full-size files in use count as this pack (they search the same).
+            let is_active = active.is_some_and(|a| a.id == p.id || a.legacy_of == Some(p.id));
             let own = p.files.iter().filter(|f| !active_files.iter().any(|a| a.repo == f.repo && a.path == f.path));
             PackInfo {
                 id: p.id,
                 name: p.name,
                 summary: p.summary,
                 bytes: p.bytes(),
-                downloaded: missing_in(builtin, p.files).is_empty(),
+                downloaded: is_active || missing_in(builtin, p.files).is_empty(),
                 on_disk: if is_active { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(builtin)).ok()).map(|m| m.len()).sum() },
                 active: is_active,
                 recommended: p.id == recommended,

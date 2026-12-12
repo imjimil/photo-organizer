@@ -91,7 +91,7 @@ the name, which Apple weights most.
 > Your photos stay where they are. Opal indexes the folders you choose in place and never moves your files. It follows your Mac's light and dark appearance and accent colour.
 >
 > REQUIREMENTS
-> A Mac with Apple silicon. 16 GB of memory for the Best search models (6.4 GB download), or 8 GB for Compact (2.8 GB). Opal suggests the right one for your Mac. You can browse your library right away; search turns on when the download finishes.
+> A Mac with Apple silicon. 16 GB of memory for the Best search models (1.5 GB download), or 8 GB for Compact (1.9 GB). Opal suggests the right one for your Mac. You can browse your library right away; search turns on when the download finishes.
 
 **What's New** [4000] (not shown for the first version; use from 1.0.1 on)
 
@@ -100,7 +100,7 @@ download sends no user data, and Hugging Face, which hosts the models, receives 
 
 **App Review notes** (App Review Information ▸ Notes)
 
-> Opal is a local photo library. To try it: click Add Folder and choose any folder of pictures (the sandbox asks for access; Opal keeps it across launches with a security-scoped bookmark). Browsing works at once. Search needs the on-device models: Opal offers to download them (Compact is 2.8 GB) from Hugging Face. They are model weights (data), not executable code, and are checked against SHA-256 hashes. After the download, try searching "beach" or a phrase in quotes that appears in one of your images. No account or sign-in exists.
+> Opal is a local photo library. To try it: click Add Folder and choose any folder of pictures (the sandbox asks for access; Opal keeps it across launches with a security-scoped bookmark). Browsing works at once. Search needs the on-device models: Opal offers to download them (Compact is 1.9 GB) from Hugging Face. They are model weights (data), not executable code, and are checked against SHA-256 hashes. After the download, try searching "beach" or a phrase in quotes that appears in one of your images. No account or sign-in exists.
 
 ## Microsoft Store (Partner Center)
 
@@ -120,7 +120,7 @@ Use the Mac description with these changes:
 - Replace REQUIREMENTS with:
 
 > REQUIREMENTS
-> Windows 10 or 11, 64-bit. 16 GB of memory for the Best search models (6.4 GB download), or 8 GB for Compact (2.8 GB). Opal suggests the right one for your PC. A DirectX 12 GPU speeds up indexing but is not required. HEIC photos need Microsoft's free HEIF Image Extensions; camera RAW needs the Raw Image Extension (included in recent Windows 11).
+> Windows 10 or 11, 64-bit. 16 GB of memory for the Best search models (1.5 GB download), or 8 GB for Compact (1.9 GB). Opal suggests the right one for your PC. A DirectX 12 GPU speeds up indexing but is not required. HEIC photos need Microsoft's free HEIF Image Extensions; camera RAW needs the Raw Image Extension (included in recent Windows 11).
 
 **Product features** [up to 20, 200 each]
 
@@ -153,4 +153,4 @@ models over the network).
 
 **Notes for certification**
 
-> Opal is a local photo library. Add a folder of pictures to browse. Search uses on-device models that Opal offers to download on first use (Compact is 2.8 GB, from Hugging Face, checked against SHA-256 hashes). No account or sign-in exists. The package declares runFullTrust because it is a desktop app packaged as MSIX.
+> Opal is a local photo library. Add a folder of pictures to browse. Search uses on-device models that Opal offers to download on first use (Compact is 1.9 GB, from Hugging Face, checked against SHA-256 hashes). No account or sign-in exists. The package declares runFullTrust because it is a desktop app packaged as MSIX.

@@ -1,8 +1,9 @@
-# Chosen by the bake-off (eval/bakeoff-report.md). Files live at <models_dir>/<hf_repo>/<file>.
+# Chosen by the bake-off (eval/bakeoff-report.md), int8 since Phase C (eval/indexing-speed.md): same search
+# quality, ~1.5 GB instead of 6.4 GB to download, faster image indexing. Files live at <models_dir>/<hf_repo>/<file>.
 
 [text_embedder]
 hf_repo = "onnx-community/embeddinggemma-300m-ONNX"
-onnx_file = "onnx/model.onnx"
+onnx_file = "onnx/model_quantized.onnx"
 tokenizer_file = "tokenizer.json"
 pooling = "mean"            # unused: the export emits a pooled `sentence_embedding`
 dim = 768
@@ -12,8 +13,8 @@ doc_prefix = "title: none | text: "
 
 [image_embedder]
 hf_repo = "onnx-community/siglip2-so400m-patch16-384-ONNX"
-vision_onnx = "onnx/vision_model.onnx"
-text_onnx = "onnx/text_model.onnx"
+vision_onnx = "onnx/vision_model_int8.onnx"
+text_onnx = "onnx/text_model_int8.onnx"
 tokenizer_file = "tokenizer.json"
 image_size = 384
 dim = 1152

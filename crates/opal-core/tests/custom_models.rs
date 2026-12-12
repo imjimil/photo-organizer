@@ -15,7 +15,7 @@ fn missing_model_files_are_named() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(CUSTOM_TOML), include_str!("../../../eval/models-compact.toml")).unwrap();
     let err = check_custom(dir.path()).unwrap_err().to_string();
-    assert!(err.contains("onnx/model.onnx"), "{err}");
+    assert!(err.contains("onnx/model_quantized.onnx"), "{err}");
 }
 
 #[test]

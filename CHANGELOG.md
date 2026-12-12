@@ -5,6 +5,9 @@ their version.
 
 ## Unreleased
 
+- **Faster indexing, much smaller download.** The Best search models are now 1.5 GB instead of 6.4 GB and look
+  at photos about 1.5× faster, finding as much as before. Compact is 1.9 GB and lighter on memory. If you already
+  downloaded the models, nothing is downloaded or indexed again.
 - **Indexing shows what you can search.** Newest photos are indexed first, and the sidebar says how many
   photos search covers and about how long is left.
 - **Import from Apple Photos (Mac).** File ▸ Import from Photos Library… copies your originals in, from iCloud

@@ -2,7 +2,7 @@
 
 [text_embedder]
 hf_repo = "onnx-community/embeddinggemma-300m-ONNX"
-onnx_file = "onnx/model.onnx"
+onnx_file = "onnx/model_quantized.onnx"
 tokenizer_file = "tokenizer.json"
 pooling = "mean"            # unused: the export emits a pooled `sentence_embedding`
 dim = 768

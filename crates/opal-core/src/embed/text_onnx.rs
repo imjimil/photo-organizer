@@ -8,7 +8,23 @@ use super::{normalize, TextEmbedder};
 use crate::error::Result;
 use crate::models::{Pooling, TextModelConfig};
 
-const BATCH: usize = 32;
+/// Texts per run, grouped by length so little padding is computed (`by_length`).
+const BATCH: usize = 8;
+
+/// Runs `run` over `texts` in batches of `batch`, shortest first, so each batch pads to a similar length; the
+/// results come back in `texts`' order.
+fn by_length<T: AsRef<str>>(texts: &[T], batch: usize, mut run: impl FnMut(&[&str]) -> Result<Vec<Vec<f32>>>) -> Result<Vec<Vec<f32>>> {
+    let mut order: Vec<usize> = (0..texts.len()).collect();
+    order.sort_by_key(|&i| texts[i].as_ref().len());
+    let mut out = vec![Vec::new(); texts.len()];
+    for idx in order.chunks(batch) {
+        let chunk: Vec<&str> = idx.iter().map(|&i| texts[i].as_ref()).collect();
+        for (&i, v) in idx.iter().zip(run(&chunk)?) {
+            out[i] = v;
+        }
+    }
+    Ok(out)
+}
 
 pub(crate) struct OnnxTextEmbedder {
     id: String,
@@ -94,13 +110,28 @@ impl TextEmbedder for OnnxTextEmbedder {
         self.cfg.dim
     }
     fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
-        let mut out = Vec::with_capacity(texts.len());
-        for chunk in texts.chunks(BATCH) {
-            out.extend(self.run(&chunk.iter().map(|t| format!("{}{t}", self.cfg.doc_prefix)).collect::<Vec<_>>())?);
-        }
-        Ok(out)
+        let docs: Vec<String> = texts.iter().map(|t| format!("{}{t}", self.cfg.doc_prefix)).collect();
+        by_length(&docs, BATCH, |chunk| self.run(&chunk.iter().map(|t| t.to_string()).collect::<Vec<_>>()))
     }
     fn embed_query(&self, q: &str) -> Result<Vec<f32>> {
         Ok(self.run(&[format!("{}{q}", self.cfg.query_prefix)])?.remove(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::by_length;
+
+    #[test]
+    fn batches_hold_similar_lengths_and_results_keep_their_order() {
+        let texts = ["a much longer text here", "b", "ccc", "dd", "a long one"];
+        // Each "embedding" is the text's length, so order is easy to check.
+        let out = by_length(&texts, 2, |chunk| {
+            let lens: Vec<usize> = chunk.iter().map(|t| t.len()).collect();
+            assert!(lens.windows(2).all(|w| w[0] <= w[1]), "a batch is sorted by length: {lens:?}");
+            Ok(lens.iter().map(|&n| vec![n as f32]).collect())
+        })
+        .unwrap();
+        assert_eq!(out, texts.iter().map(|t| vec![t.len() as f32]).collect::<Vec<_>>());
     }
 }

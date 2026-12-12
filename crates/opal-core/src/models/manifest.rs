@@ -13,8 +13,22 @@ const fn f(repo: &'static str, rev: &'static str, path: &'static str, size: u64,
     ModelFile { repo, rev, path, size, sha256 }
 }
 
-/// Everything search and Tier 1 indexing need with the Best pack (~6.4 GB).
+/// Everything search and Tier 1 indexing need with the Best pack (~1.5 GB): int8 files, which search as well as
+/// the full-size ones on the eval set and index images faster (`eval/indexing-speed.md`).
 pub const TIER1: &[ModelFile] = &[
+    f(GEMMA, GEMMA_REV, "tokenizer.json", 20_323_312, "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47"),
+    GEMMA_INT8,
+    GEMMA_INT8_DATA,
+    f(SIGLIP, SIGLIP_REV, "tokenizer.json", 34_363_039, "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"),
+    f(SIGLIP, SIGLIP_REV, "onnx/text_model_int8.onnx", 711_126_655, "96bb04c4987f7e0d35ae64c4ef1a3121f833c2d0ad95faaae223c59dbbdd639c"),
+    f(SIGLIP, SIGLIP_REV, "onnx/vision_model_int8.onnx", 433_701_623, "7b015bfdf140d7d13d74c7fc4b00553b65747620c0a8f11d0f7cbd4cad772cc5"),
+];
+
+const GEMMA_INT8: ModelFile = f(GEMMA, GEMMA_REV, "onnx/model_quantized.onnx", 567_874, "172efde319fe1542dc41f31be6154910b05b78f7a861c265c4600eec906bd6d8");
+const GEMMA_INT8_DATA: ModelFile = f(GEMMA, GEMMA_REV, "onnx/model_quantized.onnx_data", 308_890_624, "705626e28e4c23c82ade34566b4197d97f534c12275fa406dfb71e9937d388c0");
+
+/// Best before Phase C, full size (~6.4 GB): still used where it's downloaded.
+const BEST_FP32: &[ModelFile] = &[
     f(GEMMA, GEMMA_REV, "tokenizer.json", 20_323_312, "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47"),
     f(GEMMA, GEMMA_REV, "onnx/model.onnx", 479_932, "ea91fd315a7c152d427d231746f0f811a1ac93beaba656abfdf2b24e091265e4"),
     f(GEMMA, GEMMA_REV, "onnx/model.onnx_data", 1_234_521_088, "ef835ae565d8695236652475903078e8ed794c7c35faf1164d78ec3238e8a88d"),
@@ -24,8 +38,18 @@ pub const TIER1: &[ModelFile] = &[
     f(SIGLIP, SIGLIP_REV, "onnx/vision_model.onnx", 1_713_609_535, "e3f730b2a37c69ac08c2159fe3c7fab97f23fbe3f32319f9953375ba82ecb1e6"),
 ];
 
-/// The Compact pack: the same text model, SigLIP 2 Base for images (~2.8 GB).
+/// The Compact pack: the same text model, SigLIP 2 Base for images (~1.8 GB).
 const COMPACT_FILES: &[ModelFile] = &[
+    f(GEMMA, GEMMA_REV, "tokenizer.json", 20_323_312, "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47"),
+    GEMMA_INT8,
+    GEMMA_INT8_DATA,
+    f(SIGLIP_BASE, SIGLIP_BASE_REV, "tokenizer.json", 34_363_039, "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"),
+    f(SIGLIP_BASE, SIGLIP_BASE_REV, "onnx/text_model.onnx", 1_129_469_657, "d28c21c7f12c38b0ec43aacb7ce2228fba6bd6b20641802ef2b29809ece46af8"),
+    f(SIGLIP_BASE, SIGLIP_BASE_REV, "onnx/vision_model.onnx", 372_975_112, "49ae4958b1098ca995e929d646f7be05a69c65e6344beae07d58c6598ffc5210"),
+];
+
+/// Compact before Phase C (full-size text model): still used where it's downloaded.
+const COMPACT_FP32: &[ModelFile] = &[
     f(GEMMA, GEMMA_REV, "tokenizer.json", 20_323_312, "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47"),
     f(GEMMA, GEMMA_REV, "onnx/model.onnx", 479_932, "ea91fd315a7c152d427d231746f0f811a1ac93beaba656abfdf2b24e091265e4"),
     f(GEMMA, GEMMA_REV, "onnx/model.onnx_data", 1_234_521_088, "ef835ae565d8695236652475903078e8ed794c7c35faf1164d78ec3238e8a88d"),
@@ -52,6 +76,8 @@ pub struct Pack {
     pub summary: &'static str,
     toml: &'static str,
     pub files: &'static [ModelFile],
+    /// A pack's earlier, full-size files: used where they're downloaded, never offered.
+    pub legacy_of: Option<&'static str>,
 }
 
 impl Pack {
@@ -72,6 +98,7 @@ pub const PACKS: &[Pack] = &[
         summary: "Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.",
         toml: include_str!("../../../../eval/models.toml"),
         files: TIER1,
+        legacy_of: None,
     },
     Pack {
         id: "compact",
@@ -79,14 +106,21 @@ pub const PACKS: &[Pack] = &[
         summary: "Lighter and about three times faster to index. Finds a little less by feeling.",
         toml: include_str!("../../../../eval/models-compact.toml"),
         files: COMPACT_FILES,
+        legacy_of: None,
     },
+    Pack { id: "best-fp32", name: "Best", summary: "", toml: include_str!("../../../../eval/models-fp32.toml"), files: BEST_FP32, legacy_of: Some("best") },
+    Pack { id: "compact-fp32", name: "Compact", summary: "", toml: include_str!("../../../../eval/models-compact-fp32.toml"), files: COMPACT_FP32, legacy_of: Some("compact") },
 ];
 
 /// The pack to use: the one the user chose, else one already downloaded, else what this machine runs well
 /// (Best needs ~4.6 GB at its peak, too much beside everything else on a machine under 16 GB).
 pub fn choose_pack(saved: Option<&str>, downloaded: impl Fn(&Pack) -> bool, total_memory: u64) -> &'static Pack {
     if let Some(p) = PACKS.iter().find(|p| Some(p.id) == saved) {
-        return p;
+        // Chosen before it moved to int8, with only the full-size files here: those keep serving.
+        return match PACKS.iter().find(|l| l.legacy_of == Some(p.id) && downloaded(l)) {
+            Some(old) if !downloaded(p) => old,
+            _ => p,
+        };
     }
     if let Some(p) = PACKS.iter().find(|p| downloaded(p)) {
         return p;
@@ -121,5 +155,19 @@ mod tests {
         assert_eq!(choose_pack(None, |p| p.id == "best", 8 * GB).id, "best");
         assert_eq!(choose_pack(Some("compact"), |p| p.id == "best", 32 * GB).id, "compact");
         assert_eq!(choose_pack(Some("gone"), none, 32 * GB).id, "best", "unknown saved ids are ignored");
+    }
+
+    #[test]
+    fn earlier_full_size_downloads_keep_working() {
+        const GB: u64 = 1 << 30;
+        let old = |p: &super::Pack| p.id == "best-fp32";
+        // Chose Best before it moved to int8: the files on disk keep serving, nothing to download or index again.
+        assert_eq!(choose_pack(Some("best"), old, 16 * GB).id, "best-fp32");
+        assert_eq!(choose_pack(None, old, 16 * GB).id, "best-fp32");
+        // Once the int8 files are there too, they win.
+        assert_eq!(choose_pack(Some("best"), |p| p.id == "best" || p.id == "best-fp32", 16 * GB).id, "best");
+        // Settings offers only the current packs.
+        assert!(PACKS.iter().filter(|p| p.legacy_of.is_none()).map(|p| p.id).eq(["best", "compact"]));
+        assert_eq!(PACKS.iter().find(|p| p.id == "best").unwrap().bytes() / 100_000_000, 15, "Best is about 1.5 GB");
     }
 }

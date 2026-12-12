@@ -1,0 +1,28 @@
+# The full-size (fp32) files packs used before Phase C: kept for people who downloaded them, so nothing is
+# downloaded or indexed again. Not offered in Settings.
+# Compact: the bake-off text model with SigLIP 2 Base (about 2.8 GB instead of 6.4 GB). Files live at <models_dir>/<hf_repo>/<file>.
+
+[text_embedder]
+hf_repo = "onnx-community/embeddinggemma-300m-ONNX"
+onnx_file = "onnx/model.onnx"
+tokenizer_file = "tokenizer.json"
+pooling = "mean"            # unused: the export emits a pooled `sentence_embedding`
+dim = 768
+max_tokens = 512
+query_prefix = "task: search result | query: "
+doc_prefix = "title: none | text: "
+
+[image_embedder]
+hf_repo = "onnx-community/siglip2-base-patch16-384-ONNX"
+vision_onnx = "onnx/vision_model.onnx"
+text_onnx = "onnx/text_model.onnx"
+tokenizer_file = "tokenizer.json"
+image_size = 384
+dim = 768
+text_max_tokens = 64
+lowercase_text = true
+
+[fusion]
+w_fts = 0.0
+w_text_vec = 1.0
+w_image_vec = 1.0

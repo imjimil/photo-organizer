@@ -47,7 +47,7 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
   substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
   group starts.
 
-- **Search models** (Settings ▸ Models): two packs as radio cards, Best (6.4 GB) and Compact (2.8 GB), the one
+- **Search models** (Settings ▸ Models): two packs as radio cards, Best (1.5 GB) and Compact (1.9 GB), the one
   this machine's memory suits marked "Suggested"; switching downloads if needed and looks at photos again with
   the new image model. A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
   and ONNX files, loaded and checked (obvious sentence and colour matches must rank first) before switching;
