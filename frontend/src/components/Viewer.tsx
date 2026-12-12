@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { markFor, type Mark } from '../lib/marks'
 import { Note } from './Note'
+import type { UndoEntry } from '../lib/undo'
 import { Tags } from './Tags'
 import { CropEditor } from './CropEditor'
 import { AdjustEditor } from './AdjustEditor'
@@ -52,6 +53,10 @@ interface Props {
   /** Switch to images like `card`, opening `cards[index]`. */
   onOpenSimilar: (card: Card, cards: Card[], index: number) => void
   toast: (msg: string) => void
+  /** Something the user did here that Edit ▸ Undo can take back. */
+  record: (e: UndoEntry) => void
+  /** Goes up after an undo or redo: what's shown is read again. */
+  rev: number
 }
 
 const BAR = 56
@@ -199,7 +204,7 @@ export function Viewer(p: Props) {
     return () => {
       live = false
     }
-  }, [card.id])
+  }, [card.id, p.rev])
 
   useEffect(() => {
     if (!p.infoOpen) return
@@ -628,7 +633,15 @@ export function Viewer(p: Props) {
             </button>
           </div>
 
-          {detail && <Note key={card.id} id={card.id} initial={detail.note} onError={p.toast} />}
+          {detail && (
+            <Note
+              key={`${card.id}:${p.rev}`}
+              id={card.id}
+              initial={detail.note}
+              onError={p.toast}
+              onEdited={(id, before, after) => p.record({ label: 'Note', undo: () => api.setNote(id, before), redo: () => api.setNote(id, after) })}
+            />
+          )}
 
           {detail && detail.people.length > 0 && (
             <div className="tags" role="group" aria-label="People">
@@ -646,12 +659,20 @@ export function Viewer(p: Props) {
               tags={detail.tags}
               known={p.knownTags}
               onAdd={(add) => {
+                const id = card.id
                 setDetail((d) => d && { ...d, tags: [...d.tags, ...add].sort((a, b) => a.localeCompare(b)) })
-                api.addTags([card.id], add).then(p.onTagsChanged, (e) => p.toast(String(e)))
+                api.addTags([id], add).then((added) => {
+                  p.onTagsChanged()
+                  if (added.length) p.record({ label: 'Tag', undo: async () => void (await Promise.all(added.map((a) => api.removeTag(a.ids, a.tag)))), redo: async () => void (await api.addTags([id], add)) })
+                }, (e) => p.toast(String(e)))
               }}
               onRemove={(tag) => {
+                const id = card.id
                 setDetail((d) => d && { ...d, tags: d.tags.filter((t) => t !== tag) })
-                api.removeTag([card.id], tag).then(p.onTagsChanged, (e) => p.toast(String(e)))
+                api.removeTag([id], tag).then(() => {
+                  p.onTagsChanged()
+                  p.record({ label: 'Remove Tag', undo: async () => void (await api.addTags([id], [tag])), redo: () => api.removeTag([id], tag) })
+                }, (e) => p.toast(String(e)))
               }}
               onOpen={p.onOpenTag}
             />

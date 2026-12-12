@@ -217,17 +217,26 @@ impl Store {
     }
 
     /// Tags these contents; a tag already used keeps its first spelling ("Beach", not "beach").
-    pub fn add_tags(&self, hashes: &[ContentHash], tags: &[&str]) -> Result<()> {
+    /// Tags these contents. Returns, per tag as spelled in the library, the contents that didn't have it yet:
+    /// what an undo takes back.
+    pub fn add_tags(&self, hashes: &[ContentHash], tags: &[&str]) -> Result<Vec<(String, Vec<ContentHash>)>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let mut added = Vec::new();
         for t in tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
             let spelled: String = tx.query_row("SELECT tag FROM tags WHERE tag = ? LIMIT 1", [t], |r| r.get(0)).optional()?.unwrap_or_else(|| t.to_string());
+            let mut new = Vec::new();
             for h in hashes {
-                tx.execute("INSERT OR IGNORE INTO tags (content_hash, tag, added_at) VALUES (?, ?, ?)", params![h.0, spelled, now()])?;
+                if tx.execute("INSERT OR IGNORE INTO tags (content_hash, tag, added_at) VALUES (?, ?, ?)", params![h.0, spelled, now()])? > 0 {
+                    new.push(h.clone());
+                }
+            }
+            if !new.is_empty() {
+                added.push((spelled, new));
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(added)
     }
 
     pub fn remove_tag(&self, hashes: &[ContentHash], tag: &str) -> Result<()> {
@@ -306,14 +315,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn add_to_album(&self, id: i64, hashes: &[ContentHash]) -> Result<()> {
+    /// Adds contents to an album. Returns those that weren't in it yet: what an undo takes back.
+    pub fn add_to_album(&self, id: i64, hashes: &[ContentHash]) -> Result<Vec<ContentHash>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        let mut new = Vec::new();
         for h in hashes {
-            tx.execute("INSERT OR IGNORE INTO album_items (album_id, content_hash, added_at) VALUES (?, ?, ?)", params![id, h.0, now()])?;
+            if tx.execute("INSERT OR IGNORE INTO album_items (album_id, content_hash, added_at) VALUES (?, ?, ?)", params![id, h.0, now()])? > 0 {
+                new.push(h.clone());
+            }
         }
         tx.commit()?;
-        Ok(())
+        Ok(new)
     }
 
     pub fn remove_from_album(&self, id: i64, hashes: &[ContentHash]) -> Result<()> {

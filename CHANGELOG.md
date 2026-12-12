@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Undo and redo.** Edit ▸ Undo (⌘Z, Ctrl+Z) takes back ratings, tags, albums, edits, notes, naming people and
+  more, and puts every photo back as it was. A change to many photos offers Undo right in its message.
 - **Notes.** Write a note on any photo in its info panel. Notes are saved as you type and found by search.
 - **Sidecar files.** Turn on Settings ▸ Library ▸ Save to sidecar files and Opal keeps your ratings, tags, notes
   and named people in small `.xmp` files next to your photos, where Lightroom, darktable and digiKam can read

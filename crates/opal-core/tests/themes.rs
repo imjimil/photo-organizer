@@ -211,3 +211,24 @@ fn hidden_themes_can_be_shown_again() {
     assert_eq!(s.unhide_themes().unwrap(), 1);
     assert_eq!(titles(&s, "m"), [("Dogs".to_string(), 1)]);
 }
+
+#[test]
+fn undo_puts_a_removed_photo_back() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let (a, b) = (seed(&s, &src, "a.png", b"a"), seed(&s, &src, "b.png", b"b"));
+    s.put_themes("m", &[theme("Dogs", &[&a, &b])]).unwrap();
+    s.remove_from_theme("Dogs", std::slice::from_ref(&a)).unwrap();
+    s.restore_to_theme("Dogs", std::slice::from_ref(&a)).unwrap();
+    assert_eq!(titles(&s, "m"), [("Dogs".to_string(), 2)]);
+}
+
+#[test]
+fn undo_shows_one_hidden_theme_again() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    s.put_themes("m", &[theme("Dogs", &[&a]), theme("Cats", &[&a])]).unwrap();
+    s.hide_theme("Dogs").unwrap();
+    s.hide_theme("Cats").unwrap();
+    s.unhide_theme("Dogs").unwrap();
+    assert_eq!(titles(&s, "m"), [("Dogs".to_string(), 1)], "Cats stays hidden");
+}

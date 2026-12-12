@@ -77,6 +77,8 @@ const people = [
   { id: 5, name: null as string | null, hidden: true, every: 13 },
 ]
 const notIn = new Set<string>()
+/** People merged away by naming, kept so Undo can bring them back. */
+const gonePeople = new Map<number, (typeof people)[number]>()
 const hiddenThemes = new Set<string>()
 /** Themes over the mock photos: fixed slices, so the browser preview shows the view with real pictures. */
 const themeList = () =>
@@ -357,7 +359,9 @@ export const mock: Api = {
     albums = albums.filter((a) => a.id !== id)
   },
   async addTags(ids, add) {
+    const added = add.map((tag) => ({ tag, ids: ids.filter((id) => !(tags.get(id) ?? []).some((t) => t.toLowerCase() === tag.toLowerCase())) }))
     ids.forEach((id) => tags.set(id, [...new Set([...(tags.get(id) ?? []), ...add])].sort()))
+    return added.filter((a) => a.ids.length)
   },
   async removeTag(ids, tag) {
     ids.forEach((id) => tags.set(id, (tags.get(id) ?? []).filter((t) => t.toLowerCase() !== tag.toLowerCase())))
@@ -390,6 +394,12 @@ export const mock: Api = {
   },
   async hideTheme(title) {
     hiddenThemes.add(title)
+  },
+  async unhideTheme(title) {
+    hiddenThemes.delete(title)
+  },
+  async restoreToTheme(title, ids) {
+    ids.forEach((i) => notIn.delete(`theme ${title} ${i}`))
   },
   async unhideThemes() {
     const n = hiddenThemes.size
@@ -439,17 +449,27 @@ export const mock: Api = {
     const other = people.find((p) => p.id !== id && p.name?.toLowerCase() === name.toLowerCase())
     if (other) {
       const from = people.find((p) => p.id === id)!
+      gonePeople.set(id, from)
       people.splice(people.indexOf(from), 1)
-      return other.id
+      return { person: other.id, merged: [id] } // the mock's "faces" are whole people
     }
-    people.find((p) => p.id === id)!.name = name
-    return id
+    people.find((p) => p.id === id)!.name = name || null
+    return { person: id, merged: [] }
   },
+  async restorePerson(person, name, hidden, faces) {
+    const back = gonePeople.get(person)
+    if (back && !people.includes(back)) people.push(back)
+    const p = people.find((x) => x.id === person)
+    if (p) Object.assign(p, { name, hidden })
+    faces.forEach((f) => notIn.delete(`${person} ${f}`)) // the mock's faces are the photos Not This Person took
+  },
+  async setEditLabels() {},
   async hidePerson(id, hidden) {
     people.find((p) => p.id === id)!.hidden = hidden
   },
   async removeFromPerson(person, ids) {
     ids.forEach((i) => notIn.add(`${person} ${i}`))
+    return ids
   },
   async places() {
     await wait(80)
@@ -479,7 +499,9 @@ export const mock: Api = {
   },
   async addToAlbum(album, ids) {
     const a = albums.find((x) => x.id === album)!
+    const added = ids.filter((i) => !a.ids.includes(i))
     a.ids = [...new Set([...ids, ...a.ids])]
+    return added
   },
   async removeFromAlbum(album, ids) {
     const a = albums.find((x) => x.id === album)!

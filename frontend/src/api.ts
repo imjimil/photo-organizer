@@ -364,7 +364,8 @@ export interface Api {
   renameAlbum(id: number, name: string): Promise<void>
   deleteAlbum(id: number): Promise<void>
   smartAlbums(): Promise<SmartAlbum[]>
-  addTags(ids: number[], tags: string[]): Promise<void>
+  /** Returns, per tag, the photos that didn't have it yet (what Undo takes back). */
+  addTags(ids: number[], tags: string[]): Promise<{ tag: string; ids: number[] }[]>
   removeTag(ids: number[], tag: string): Promise<void>
   /** Every tag with how many photos carry it. */
   allTags(): Promise<[string, number][]>
@@ -379,6 +380,8 @@ export interface Api {
   themePhotos(title: string): Promise<Card[]>
   /** Never shows this theme again. */
   hideTheme(title: string): Promise<void>
+  unhideTheme(title: string): Promise<void>
+  restoreToTheme(title: string, ids: number[]): Promise<void>
   /** Shows every hidden theme again; returns how many. */
   unhideThemes(): Promise<number>
   /** Takes photos out of a theme for good. */
@@ -386,16 +389,23 @@ export interface Api {
   people(): Promise<Person[]>
   personPhotos(id: number): Promise<Card[]>
   /** Names someone; a name someone else has merges the two. Returns the id of whoever has the name now. */
-  namePerson(id: number, name: string): Promise<number>
+  /** Who carries the name now; `merged` lists the faces that moved when the name merged two people. */
+  namePerson(id: number, name: string): Promise<{ person: number; merged: number[] }>
+  /** Undo of Not This Person and of a merge: the person as they were, with these faces. */
+  restorePerson(person: number, name: string | null, hidden: boolean, faces: number[]): Promise<void>
   hidePerson(id: number, hidden: boolean): Promise<void>
   /** "Not this person": takes them out of these photos for good. */
-  removeFromPerson(person: number, ids: number[]): Promise<void>
+  /** Returns the faces taken away (for Undo). */
+  removeFromPerson(person: number, ids: number[]): Promise<number[]>
+  /** What the Edit menu's Undo and Redo say (Mac); `null` greys one out. */
+  setEditLabels(undo: string | null, redo: string | null): Promise<void>
   /** Cards for these images, in order (gone ones left out). */
   cards(ids: number[]): Promise<Card[]>
   createSmartAlbum(name: string, query: string): Promise<number>
   renameSmartAlbum(id: number, name: string): Promise<void>
   deleteSmartAlbum(id: number): Promise<void>
-  addToAlbum(album: number, ids: number[]): Promise<void>
+  /** Returns the photos that weren't in the album yet (what Undo takes back). */
+  addToAlbum(album: number, ids: number[]): Promise<number[]>
   removeFromAlbum(album: number, ids: number[]): Promise<void>
   sources(): Promise<Source[]>
   addSource(path: string): Promise<void>
@@ -484,6 +494,8 @@ const tauri: Api = {
   themes: () => invoke('themes'),
   themePhotos: (title) => invoke('theme_photos', { title }),
   hideTheme: (title) => invoke('hide_theme', { title }),
+  unhideTheme: (title) => invoke('unhide_theme', { title }),
+  restoreToTheme: (title, ids) => invoke('restore_to_theme', { title, ids }),
   unhideThemes: () => invoke('unhide_themes'),
   removeFromTheme: (title, ids) => invoke('remove_from_theme', { title, ids }),
   people: () => invoke('people'),
@@ -491,6 +503,8 @@ const tauri: Api = {
   namePerson: (id, name) => invoke('name_person', { id, name }),
   hidePerson: (id, hidden) => invoke('hide_person', { id, hidden }),
   removeFromPerson: (person, ids) => invoke('remove_from_person', { person, ids }),
+  restorePerson: (person, name, hidden, faces) => invoke('restore_person', { person, name, hidden, faces }),
+  setEditLabels: (undo, redo) => invoke('set_edit_labels', { undo, redo }),
   cards: (ids) => invoke('cards', { ids }),
   createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
   renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),

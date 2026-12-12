@@ -28,7 +28,7 @@ import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { KEY_COMMANDS, keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
-import { markFor, starsLabel, type Mark } from './lib/marks'
+import { markFor, starsLabel, type Flag, type Mark } from './lib/marks'
 import { splitTags, tagQuery } from './lib/tags'
 import { MEDIA } from './lib/media'
 import { withoutWords } from './lib/palette'
@@ -38,6 +38,8 @@ import { remember } from './lib/recent'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
 import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
+import { createUndo, groupIds, type UndoEntry } from './lib/undo'
+import { inTauri } from './lib/platform'
 import { cssMs } from './lib/motion'
 
 const PAGE = 400
@@ -109,6 +111,11 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
+  /** The toast's Undo button, shown after an action on several items. */
+  const [toastUndo, setToastUndo] = useState(false)
+  const undo = useMemo(() => createUndo(), [])
+  /** Goes up after each undo or redo, so open views read what they show again. */
+  const [rev, setRev] = useState(0)
   /** The import running now: `[done, total]` (total 0 while the source is being listed). */
   const [importing, setImporting] = useState<[number, number] | null>(null)
   const [scrolled, setScrolled] = useState(false)
@@ -215,10 +222,21 @@ export default function App() {
     return () => ro.disconnect()
   }, [])
 
-  const toast = useCallback((msg: string, ms = 2000) => {
+  const toast = useCallback((msg: string, ms = 2000, withUndo = false) => {
     setToastMsg(msg)
+    setToastUndo(withUndo)
     window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
   }, [])
+
+  // The Edit menu says what Undo and Redo would act on.
+  useEffect(
+    () =>
+      undo.subscribe(() => {
+        const { undo: u, redo: r } = undo.peek()
+        api.setEditLabels(u ?? null, r ?? null).catch(() => {})
+      }),
+    [undo],
+  )
 
   // What happened to the library as Opal opened (a restore, a recovery), said once.
   useEffect(() => {
@@ -518,6 +536,71 @@ export default function App() {
     setView(v)
   }
 
+  /** Pushes something to undo and says what was done: after a change to several items the toast offers Undo. */
+  const record = (e: UndoEntry, msg?: string, items = 1) => {
+    undo.push(e)
+    if (msg) toast(msg, items > 1 ? 5000 : 2000, items > 1)
+  }
+
+  /** The value each photo had before a change, grouped: undo sets each group back. */
+  const before = <T,>(ids: number[], of: (c: Card) => T) => {
+    const byId = new Map(shown.map((c) => [c.id, c]))
+    return groupIds(ids.flatMap((id) => (byId.has(id) ? [[id, of(byId.get(id)!)] as [number, T]] : [])))
+  }
+  const each = <T,>(groups: [T, number[]][], f: (v: T, ids: number[]) => Promise<unknown>) => async () => void (await Promise.all(groups.map(([v, ids]) => f(v, ids))))
+
+  /** After an undo or redo: everything on screen is read again. */
+  const refreshShown = async () => {
+    setRev((n) => n + 1)
+    const x = similarTo
+    if (x?.person != null) api.personPhotos(x.person).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs }), () => {})
+    else if (x?.theme) api.themePhotos(x.theme).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs, subtitle: count(cs.length) }), () => {})
+    else if (x) api.cards(x.cards.map((c) => c.id)).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs }), () => {})
+    else if (searching && sent) api.search(sent, 300).then(setResult, () => {})
+    else void load(view, true, 0, sort, Math.max(cards.length, PAGE))
+    api.albums().then(setAlbums, () => {})
+    api.allTags().then(setTags, () => {})
+    if (Array.isArray(themes)) api.themes().then(setThemes, () => {})
+  }
+  const refreshRef = useRef(refreshShown)
+  useEffect(() => {
+    refreshRef.current = refreshShown
+  })
+
+  /** Edit ▸ Undo / Redo. In a text field they act on its typing, as everywhere on the system. */
+  const step = useCallback(
+    async (which: 'undo' | 'redo') => {
+      const t = document.activeElement
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return void document.execCommand(which)
+      try {
+        const label = await undo[which]()
+        if (!label) return
+        await refreshRef.current()
+        toast(`${which === 'undo' ? 'Undid' : 'Redid'} ${label}`)
+      } catch (e) {
+        toast(`Couldn’t ${which} that: ${String(e)}`, 4000)
+      }
+    },
+    [undo, toast],
+  )
+
+  // ⌘Z, ⇧⌘Z; Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z. In the Mac app the Edit menu takes these keys first.
+  useEffect(() => {
+    if (inTauri && isMac) return
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const k = e.key.toLowerCase()
+      const redo = (k === 'z' && e.shiftKey) || (!isMac && k === 'y' && !e.shiftKey)
+      if (k !== 'z' && !redo) return
+      const t = e.target
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return // the field's own undo
+      e.preventDefault()
+      void step(redo ? 'redo' : 'undo')
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [step])
+
   const patchCards = (ids: number[], patch: Partial<Card>) => {
     const set = new Set(ids)
     const fix = (c: Card) => (set.has(c.id) ? { ...c, ...patch } : c)
@@ -527,10 +610,15 @@ export default function App() {
   }
 
   const setFavorite = async (ids: number[], on: boolean) => {
+    const was = before(ids, (c) => c.favorite)
     patchCards(ids, { favorite: on })
     if (!on && view.kind === 'favorites') setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
     await api.setFavorite(ids, on)
-    toast(on ? (ids.length === 1 ? 'Added to Favorites' : `${ids.length} added to Favorites`) : 'Removed from Favorites')
+    record(
+      { label: 'Favorite', undo: each(was, (v, is) => api.setFavorite(is, v)), redo: () => api.setFavorite(ids, on) },
+      on ? (ids.length === 1 ? 'Added to Favorites' : `${ids.length} added to Favorites`) : ids.length === 1 ? 'Removed from Favorites' : `${ids.length} removed from Favorites`,
+      ids.length,
+    )
   }
 
   /** What a mark key applies to: the selection, else the focused tile. */
@@ -548,14 +636,19 @@ export default function App() {
     setCards((cs) => cs.map(fix))
     setResult((r) => r && { ...r, cards: r.cards.map(fix) })
     setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+    record({ label: 'Rotate', undo: async () => void (await api.rotate(ids, -quarters)), redo: async () => void (await api.rotate(ids, quarters)) }, ids.length > 1 ? `${ids.length} items rotated` : undefined, ids.length)
   }
 
   const mark = async (ids: number[], m: Mark) => {
     if (!ids.length) return
+    const entry: UndoEntry =
+      'rating' in m
+        ? { label: 'Rating', undo: each(before(ids, (c) => c.rating ?? 0), (v, is) => api.setRating(is, v)), redo: () => api.setRating(ids, m.rating) }
+        : { label: 'Flag', undo: each(before(ids, (c): Flag => c.flag ?? 'none'), (v, is) => api.setFlag(is, v)), redo: () => api.setFlag(ids, m.flag) }
     patchCards(ids, m)
     await ('rating' in m ? api.setRating(ids, m.rating) : api.setFlag(ids, m.flag))
     const n = ids.length > 1 ? ` (${ids.length} items)` : ''
-    toast(('rating' in m ? starsLabel(m.rating) : m.flag === 'pick' ? 'Marked as pick' : m.flag === 'reject' ? 'Marked as rejected' : 'Flag cleared') + n)
+    record(entry, ('rating' in m ? starsLabel(m.rating) : m.flag === 'pick' ? 'Marked as pick' : m.flag === 'reject' ? 'Marked as rejected' : 'Flag cleared') + n, ids.length)
   }
 
   const addToAlbum = async (album: Album | 'new', ids: number[]) => {
@@ -565,10 +658,15 @@ export default function App() {
       name = 'New Album'
       id = await api.createAlbum(name)
     } else ({ id, name } = album)
-    await api.addToAlbum(id, ids)
+    const added = await api.addToAlbum(id, ids)
     setAlbums(await api.albums())
     if (album === 'new') setRenaming(id)
-    toast(`Added to ${name}`)
+    // Undoing a new album's first photos takes the album away too.
+    const entry: UndoEntry =
+      album === 'new'
+        ? { label: 'New Album', undo: () => api.deleteAlbum(id), redo: async () => void (await api.addToAlbum((id = await api.createAlbum(name)), ids)) }
+        : { label: 'Add to Album', undo: () => api.removeFromAlbum(id, added), redo: async () => void (await api.addToAlbum(id, added)) }
+    record(entry, `Added to ${name}`, ids.length)
   }
 
   const albumEntries = (ids: number[]): MenuEntry[] => [
@@ -593,11 +691,16 @@ export default function App() {
 
   const removeFromAlbum = async (ids: number[]) => {
     if (view.kind !== 'album') return
-    await api.removeFromAlbum(view.id, ids)
+    const album = view.id
+    await api.removeFromAlbum(album, ids)
     setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
     setSelection(new Set())
     setAlbums(await api.albums())
-    toast('Removed from album')
+    record(
+      { label: 'Remove from Album', undo: async () => void (await api.addToAlbum(album, ids)), redo: () => api.removeFromAlbum(album, ids) },
+      ids.length === 1 ? 'Removed from album' : `${ids.length} removed from album`,
+      ids.length,
+    )
   }
 
   const addFolder = async () => {
@@ -641,6 +744,7 @@ export default function App() {
 
   const removeFolder = async (s: Source) => {
     await api.removeSource(s.id)
+    undo.clear() // what was done to its photos can't be taken back now
     if (view.kind === 'folder' && view.id === s.id) goTo({ kind: 'all' })
     else load(view, true, 0, sort)
     await refreshMeta()
@@ -670,9 +774,13 @@ export default function App() {
     setTagging(false)
     const add = splitTags(text)
     if (!add.length) return
-    await api.addTags(ids, add)
+    const added = await api.addTags(ids, add)
     setTags(await api.allTags())
-    toast(`Tagged ${ids.length === 1 ? '1 item' : `${ids.length} items`} ${add.map((t) => `“${t}”`).join(', ')}`)
+    record(
+      { label: 'Tag', undo: async () => void (await Promise.all(added.map((a) => api.removeTag(a.ids, a.tag)))), redo: async () => void (await api.addTags(ids, add)) },
+      `Tagged ${ids.length === 1 ? '1 item' : `${ids.length} items`} ${add.map((t) => `“${t}”`).join(', ')}`,
+      ids.length,
+    )
   }
 
   /** A named person's photos are a search the user can refine; someone unnamed shows as a set. */
@@ -689,8 +797,14 @@ export default function App() {
     const other = namedLike(list, p.id, name)
     if (other && !window.confirm(`Someone is already called “${other.name}”. Are they the same person? Their photos will be together under one name.`)) return
     try {
-      await api.namePerson(p.id, name)
+      const { merged } = await api.namePerson(p.id, name)
       setPeople(await api.people())
+      // A merge is undone by giving this person back their own faces; a rename by the old name.
+      record({
+        label: 'Name',
+        undo: merged.length ? () => api.restorePerson(p.id, p.name, p.hidden, merged) : async () => void (await api.namePerson(p.id, p.name ?? '')),
+        redo: async () => void (await api.namePerson(p.id, name)),
+      })
     } catch (e) {
       toast(String(e))
     }
@@ -706,7 +820,11 @@ export default function App() {
         {
           label: p.hidden ? 'Show in People' : 'Hide from People',
           icon: 'person',
-          run: () => void api.hidePerson(p.id, !p.hidden).then(async () => setPeople(await api.people())),
+          run: () =>
+            void api.hidePerson(p.id, !p.hidden).then(async () => {
+              setPeople(await api.people())
+              record({ label: p.hidden ? 'Show Person' : 'Hide Person', undo: () => api.hidePerson(p.id, p.hidden), redo: () => api.hidePerson(p.id, !p.hidden) })
+            }),
         },
       ],
     })
@@ -714,11 +832,16 @@ export default function App() {
   const removeFromPerson = async (ids: number[]) => {
     const person = openPersonId
     if (person === null) return
-    await api.removeFromPerson(person, ids)
+    const who = Array.isArray(people) ? people.find((x) => x.id === person) : undefined
+    let faces = await api.removeFromPerson(person, ids)
     setSelection(new Set())
     if (similarTo) setSimilarTo({ ...similarTo, cards: similarTo.cards.filter((c) => !ids.includes(c.id)) })
     else setResult((r) => r && { ...r, cards: r.cards.filter((c) => !ids.includes(c.id)) })
-    toast(ids.length === 1 ? 'Removed from this person' : `Removed from ${ids.length} photos of this person`)
+    record(
+      { label: 'Not This Person', undo: () => api.restorePerson(person, who?.name ?? openNamed?.name ?? null, who?.hidden ?? false, faces), redo: async () => void (faces = await api.removeFromPerson(person, ids)) },
+      ids.length === 1 ? 'Removed from this person' : `Removed from ${ids.length} photos of this person`,
+      ids.length,
+    )
   }
 
   /** Shows a photo's new card (after an edit) wherever it is listed. */
@@ -758,7 +881,11 @@ export default function App() {
     const left = similarTo.cards.filter((c) => !ids.includes(c.id))
     setSimilarTo({ ...similarTo, cards: left, subtitle: count(left.length) })
     api.themes().then(setThemes, () => {})
-    toast(ids.length === 1 ? `Removed from ${title}` : `${ids.length} items removed from ${title}`)
+    record(
+      { label: 'Remove from Theme', undo: () => api.restoreToTheme(title, ids), redo: () => api.removeFromTheme(title, ids) },
+      ids.length === 1 ? `Removed from ${title}` : `${ids.length} items removed from ${title}`,
+      ids.length,
+    )
   }
 
   const themeMenu = (e: React.MouseEvent, t: PhotoTheme) =>
@@ -775,7 +902,8 @@ export default function App() {
           run: () =>
             void api.hideTheme(t.title).then(() => {
               setThemes((ts) => (Array.isArray(ts) ? ts.filter((x) => x.title !== t.title) : ts))
-              toast(`${t.title} hidden. Show it again from View Options.`)
+              undo.push({ label: 'Hide Theme', undo: () => api.unhideTheme(t.title), redo: () => api.hideTheme(t.title) })
+              toast(`${t.title} hidden. Undo, or show it again from View Options.`, 3000)
             }),
         },
       ],
@@ -854,6 +982,7 @@ export default function App() {
   const trashDuplicates = async (groups: number[][]) => {
     try {
       const n = await api.trashDuplicates(groups)
+      undo.clear() // the files are in the Trash; Opal can't put them back
       toast(n === 1 ? 'Moved 1 file to the Trash' : `Moved ${n} files to the Trash`)
       setDupes(await api.duplicates())
     } catch (e) {
@@ -970,6 +1099,10 @@ export default function App() {
       case 'palette':
         setViewer(null)
         setPalette(true)
+        break
+      case 'undo':
+      case 'redo':
+        void step(id)
         break
     }
   }
@@ -1613,8 +1746,20 @@ export default function App() {
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
           onRotate={(c, q) => void rotate([c], q)}
-          onCrop={(c, crop) => void api.setCrop(c.id, crop).then(replaceCard, (e) => toast(String(e)))}
-          onAdjust={(c, adjust) => void api.setAdjust(c.id, adjust).then(replaceCard, (e) => toast(String(e)))}
+          onCrop={(c, crop) => {
+            const was = c.crop ?? null
+            void api.setCrop(c.id, crop).then((next) => {
+              replaceCard(next)
+              undo.push({ label: 'Crop', undo: async () => void (await api.setCrop(c.id, was)), redo: async () => void (await api.setCrop(c.id, crop)) })
+            }, (e) => toast(String(e)))
+          }}
+          onAdjust={(c, adjust) => {
+            const was = c.adjust ?? [0, 0, 0, 0]
+            void api.setAdjust(c.id, adjust).then((next) => {
+              replaceCard(next)
+              undo.push({ label: 'Adjust', undo: async () => void (await api.setAdjust(c.id, was)), redo: async () => void (await api.setAdjust(c.id, adjust)) })
+            }, (e) => toast(String(e)))
+          }}
           knownTags={tags.map(([t]) => t)}
           onTagsChanged={() => void api.allTags().then(setTags)}
           onOpenTag={openTag}
@@ -1626,6 +1771,8 @@ export default function App() {
           onShowSimilar={(c) => void showSimilar(c)}
           onOpenSimilar={(c, cards, index) => void showSimilar(c, { cards, index })}
           toast={toast}
+          record={(e) => undo.push(e)}
+          rev={rev}
         />
       )}
 
@@ -1759,6 +1906,17 @@ export default function App() {
 
       <div className={toastMsg ? 'toast show' : 'toast'} role="status">
         {toastMsg}
+        {toastMsg && toastUndo && (
+          <button
+            className="toast-undo"
+            onClick={() => {
+              setToastMsg(null)
+              void step('undo')
+            }}
+          >
+            Undo
+          </button>
+        )}
       </div>
     </div>
   )

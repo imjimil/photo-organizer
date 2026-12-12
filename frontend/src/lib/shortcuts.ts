@@ -22,6 +22,8 @@ export type MenuId =
   | 'welcome'
   | 'sidebar'
   | 'palette'
+  | 'undo'
+  | 'redo'
 
 export interface Shortcut {
   /** Platform-neutral keys; `Mod` is ⌘ on macOS and Ctrl elsewhere. */
@@ -36,6 +38,8 @@ export interface Shortcut {
 /** Every keyboard shortcut, in the order the Keyboard Shortcuts sheet lists them. */
 export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+K', label: 'Command Palette', menu: 'palette' },
+  { context: 'Library', keys: 'Mod+Z', label: 'Undo', menu: 'undo' },
+  { context: 'Library', keys: 'Ctrl+Y', macKeys: '⇧⌘Z', label: 'Redo', menu: 'redo' },
   { context: 'Library', keys: 'Mod+F', label: 'Search', menu: 'find' },
   { context: 'Library', keys: 'Mod+O', label: 'Add Folder…', menu: 'add-folder' },
   { context: 'Library', keys: 'Mod+Shift+I', label: 'Import…', menu: 'import' },

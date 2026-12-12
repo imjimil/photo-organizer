@@ -207,6 +207,20 @@ opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window w
 - If the library file is damaged at launch, Opal opens the newest good backup by itself and says so once in a
   toast. A failed restore says the library is as it was.
 
+## Undo
+
+- Edit ▸ Undo and Redo (⌘Z, ⇧⌘Z; Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z on Windows) take back the everyday changes:
+  rating, flag, favorite, tags, albums, rotate, crop, light and color, note, Not This Person, naming (a merge
+  comes apart again), hiding a person or a theme, and taking photos out of a theme. Up to 100 steps.
+- The Mac menu says what it would undo ("Undo Rating"), and is greyed out when there's nothing to undo.
+- Undo puts each photo back as it was: rating a mixed selection 4 stars, then undoing, gives every photo its own
+  earlier rating, not one value for all.
+- A change to several items shows its toast for 5 seconds with an Undo button. One item gets the plain toast.
+  After an undo the toast says "Undid Rating"; after a redo, "Redid Rating".
+- In a text field (search, tags, a note), ⌘Z undoes typing as everywhere on the system. A note is one step
+  once it loses focus.
+- Removing a folder or moving duplicates to the Trash empties the history: those can't be taken back.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,

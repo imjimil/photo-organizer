@@ -397,9 +397,23 @@ pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
 
 /// Adds every tag to every image (comma-separated input is split by the app).
 #[tauri::command(async)]
-pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<()> {
+pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<Vec<TagAdded>> {
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-    engine.store.add_tags(&hashes(&engine, &ids)?, &tags).map_err(s)
+    let hs = hashes(&engine, &ids)?;
+    let added = engine.store.add_tags(&hs, &tags).map_err(s)?;
+    Ok(added.into_iter().map(|(tag, new)| TagAdded { tag, ids: ids_with(&ids, &hs, &new) }).collect())
+}
+
+/// A tag and the photos that got it (they didn't have it before): what Undo takes back.
+#[derive(Serialize)]
+pub struct TagAdded {
+    tag: String,
+    ids: Vec<i64>,
+}
+
+/// The ids among `ids` (whose contents are `hs`, in order) whose content is in `of`.
+fn ids_with(ids: &[i64], hs: &[ContentHash], of: &[ContentHash]) -> Vec<i64> {
+    ids.iter().zip(hs).filter(|(_, h)| of.contains(h)).map(|(&i, _)| i).collect()
 }
 
 #[tauri::command(async)]
@@ -520,8 +534,11 @@ pub fn delete_smart_album(engine: Eng<'_>, id: i64) -> Res<()> {
 }
 
 #[tauri::command(async)]
-pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
-    engine.store.add_to_album(album, &hashes(&engine, &ids)?).map_err(s)
+/// Returns the photos that weren't in the album yet: what Undo takes back.
+pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<Vec<i64>> {
+    let hs = hashes(&engine, &ids)?;
+    let new = engine.store.add_to_album(album, &hs).map_err(s)?;
+    Ok(ids_with(&ids, &hs, &new))
 }
 
 #[tauri::command(async)]
@@ -907,6 +924,18 @@ pub fn hide_theme(engine: Eng<'_>, title: String) -> Res<()> {
     engine.store.hide_theme(&title).map_err(s)
 }
 
+/// Shows one hidden theme again (Undo of Hide Theme).
+#[tauri::command(async)]
+pub fn unhide_theme(engine: Eng<'_>, title: String) -> Res<()> {
+    engine.store.unhide_theme(&title).map_err(s)
+}
+
+/// Puts photos back in a theme (Undo of Remove from Theme).
+#[tauri::command(async)]
+pub fn restore_to_theme(engine: Eng<'_>, title: String, ids: Vec<i64>) -> Res<()> {
+    engine.store.restore_to_theme(&title, &hashes(&engine, &ids)?).map_err(s)
+}
+
 /// Shows every hidden theme again; returns how many come back.
 #[tauri::command(async)]
 pub fn unhide_themes(engine: Eng<'_>) -> Res<usize> {
@@ -979,13 +1008,28 @@ pub async fn person_photos(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
 
 /// Names someone (empty: forgets the name). A name someone else has merges the two; returns who has the name.
 #[tauri::command(async)]
-pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<i64> {
+pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<Named> {
     // Quotes would end a `person:"…"` search; one space between words, as typed names vary.
     let name = name.replace(['"', '“', '”'], "").split_whitespace().collect::<Vec<_>>().join(" ");
     if name.chars().count() > 80 {
         return Err("Names can be up to 80 characters".into());
     }
-    engine.store.name_person(id, Some(&name)).map_err(s)
+    let faces = engine.store.person_faces(id).map_err(s)?;
+    let person = engine.store.name_person(id, Some(&name)).map_err(s)?;
+    Ok(Named { person, merged: if person == id { Vec::new() } else { faces } })
+}
+
+/// Who carries the name now, and the faces that moved to them when naming merged two people (for Undo).
+#[derive(Serialize)]
+pub struct Named {
+    person: i64,
+    merged: Vec<i64>,
+}
+
+/// Undo of Not This Person and of a merge: the person exists again as they were, with these faces.
+#[tauri::command(async)]
+pub fn restore_person(engine: Eng<'_>, person: i64, name: Option<String>, hidden: bool, faces: Vec<i64>) -> Res<()> {
+    engine.store.restore_person(person, name.as_deref(), hidden, &faces).map_err(s)
 }
 
 #[tauri::command(async)]
@@ -995,7 +1039,7 @@ pub fn hide_person(engine: Eng<'_>, id: i64, hidden: bool) -> Res<()> {
 
 /// "Not this person": takes them out of these photos for good.
 #[tauri::command(async)]
-pub fn remove_from_person(engine: Eng<'_>, person: i64, ids: Vec<i64>) -> Res<()> {
+pub fn remove_from_person(engine: Eng<'_>, person: i64, ids: Vec<i64>) -> Res<Vec<i64>> {
     engine.store.remove_from_person(person, &hashes(&engine, &ids)?).map_err(s)
 }
 
@@ -1361,4 +1405,20 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
         cores: opal_core::runtime::cores(),
         memory_bytes: memory,
     }
+}
+
+/// The Edit menu's Undo and Redo say what they act on ("Undo Rating"); `None` greys the item out. Mac only:
+/// Windows has no menu bar.
+#[tauri::command]
+pub fn set_edit_labels(app: AppHandle, undo: Option<String>, redo: Option<String>) -> Res<()> {
+    #[cfg(target_os = "macos")]
+    if let Some(items) = app.try_state::<crate::menu::EditItems>() {
+        for (item, verb, label) in [(&items.undo, "Undo", undo), (&items.redo, "Redo", redo)] {
+            item.set_text(label.as_deref().map_or_else(|| verb.to_string(), |l| format!("{verb} {l}"))).map_err(s)?;
+            item.set_enabled(label.is_some()).map_err(s)?;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, undo, redo);
+    Ok(())
 }

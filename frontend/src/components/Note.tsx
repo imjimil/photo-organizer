@@ -9,8 +9,10 @@ const SAVED_MS = 900
  * A photo's note in the info panel: a quiet field that grows with what's typed and saves itself (after a
  * pause, and when it loses focus or the viewer moves on). Key it by photo so each photo gets its own.
  */
-export function Note({ id, initial, onError }: { id: number; initial: string; onError: (message: string) => void }) {
+export function Note({ id, initial, onError, onEdited }: { id: number; initial: string; onError: (message: string) => void; onEdited?: (id: number, before: string, after: string) => void }) {
   const [text, setText] = useState(initial)
+  // The text when the field took focus: one editing session is one Undo.
+  const before = useRef<string | null>(null)
   const [saved, setSaved] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const errorRef = useRef(onError)
@@ -58,7 +60,14 @@ export function Note({ id, initial, onError }: { id: number; initial: string; on
           setText(e.target.value)
           saver.current?.change(e.target.value)
         }}
-        onBlur={() => void saver.current?.flush()}
+        onFocus={() => (before.current = text)}
+        onBlur={() => {
+          const from = before.current
+          before.current = null
+          void saver.current?.flush().then(() => {
+            if (from !== null && from.trim() !== text.trim()) onEdited?.(id, from, text)
+          })
+        }}
         onKeyDown={(e) => {
           // Escape, or ⌘↩ / Ctrl+↩, ends the note (it is saved) instead of closing the viewer.
           if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
