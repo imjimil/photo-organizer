@@ -5,6 +5,9 @@ their version.
 
 ## Unreleased
 
+- **Pets.** Media Types lists your photos of dogs and cats, and "pets" works in search.
+- **Search inside videos (Mac).** Opal looks through each video, not only its first frame, and reads words that
+  appear in it. A video found this way shows the matching moment and starts playing there.
 - **Faster indexing, much smaller download.** The Best search models are now 1.5 GB instead of 6.4 GB and look
   at photos about 1.5× faster, finding as much as before. Compact is 1.9 GB and lighter on memory. If you already
   downloaded the models, nothing is downloaded or indexed again.
