@@ -20,7 +20,10 @@ their version.
 - **Crash reports.** If Opal quits unexpectedly, the next launch offers a report you can copy, with your home
   folder's name left out. Nothing is sent anywhere.
 - **Accessibility.** Dialogs keep focus inside and return it when they close, photos are read out with their
-  date and marks, and Reduce Transparency makes every glass surface solid.
+  date and marks, and Reduce Transparency makes every glass surface solid. Arrow keys move around the photo
+  grid (Shift+arrow selects), and the selection and search result counts are read out.
+- **Linux, experimental.** An AppImage and a .deb. Photos are found by what they show; the words in them
+  aren't read on Linux yet.
 
 ## 0.3.0
 
