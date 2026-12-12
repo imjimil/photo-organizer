@@ -793,6 +793,21 @@ pub async fn phones(app: AppHandle) -> Res<Vec<crate::phone::Phone>> {
     blocking(move || crate::phone::list(&app)).await
 }
 
+/// Files a staged batch (phone or Photos) like a camera card: remembers what each item was (by its key, so
+/// importing again skips it), records what came in under the import, then clears the staging folder.
+fn file_staged(e: &Engine, stage: &Path, to: &Path, batch_id: i64, staged: &mut Vec<(String, ContentHash, std::path::PathBuf)>, dto: &mut ImportDto) -> Res<()> {
+    let r = opal_core::library::import(&e.store, stage, to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
+    let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
+    let done: Vec<_> = staged.drain(..).filter(|(_, _, p)| !failed.contains(p)).map(|(k, h, _)| (k, h)).collect();
+    e.store.remember_photos_imported(&done).map_err(s)?;
+    e.store.add_import_items(batch_id, &r.hashes).map_err(s)?;
+    dto.copied += r.copied;
+    dto.already += r.already;
+    dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
+    let _ = std::fs::remove_dir_all(stage);
+    Ok(())
+}
+
 /// Copies a connected phone's photos and videos into the library folder `source`: staged in the cache in
 /// batches, each imported like a camera card (by day, skipping what's already in the library, Live Photos
 /// together). Files an earlier phone import brought in are skipped before copying. Emits `import-progress`.
@@ -815,16 +830,8 @@ pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, name: Str
             let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false, import: None };
             // Each batch: remember what each file is, file them all, forget the staging copies.
             let mut file = |batch: Vec<crate::phone::Staged>| -> Res<()> {
-                let hashes: Vec<(String, ContentHash, std::path::PathBuf)> = batch.into_iter().filter_map(|x| Some((x.key?, ContentHash::from_file(&x.path).ok()?, x.path))).collect();
-                let r = opal_core::library::import(&e.store, &stage, &to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
-                let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
-                let done: Vec<_> = hashes.into_iter().filter(|(_, _, p)| !failed.contains(p)).map(|(k, h, _)| (k, h)).collect();
-                e.store.remember_photos_imported(&done).map_err(s)?;
-                e.store.add_import_items(batch_id, &r.hashes).map_err(s)?;
-                dto.copied += r.copied;
-                dto.already += r.already;
-                dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
-                let _ = std::fs::remove_dir_all(&stage);
+                let mut staged: Vec<(String, ContentHash, std::path::PathBuf)> = batch.into_iter().filter_map(|x| Some((x.key?, ContentHash::from_file(&x.path).ok()?, x.path))).collect();
+                file_staged(&e, &stage, &to, batch_id, &mut staged, &mut dto)?;
                 std::fs::create_dir_all(&stage).map_err(s)
             };
             let copied = crate::phone::download(&app, &id, &stage, &cancel, &emit, &known, &mut file);
@@ -884,21 +891,7 @@ pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>) -> Res<Impor
                 // A batch is staged, imported like a camera card, then deleted: at most 100 items or 2 GB at a time.
                 let mut batch: Vec<(String, ContentHash, std::path::PathBuf)> = Vec::new();
                 let mut bytes = 0u64;
-                let flush = |batch: &mut Vec<(String, ContentHash, std::path::PathBuf)>, dto: &mut ImportDto| -> Res<()> {
-                    if batch.is_empty() {
-                        return Ok(());
-                    }
-                    let r = opal_core::library::import(&e.store, &stage, &to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
-                    dto.copied += r.copied;
-                    dto.already += r.already;
-                    let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
-                    let done: Vec<_> = batch.drain(..).filter(|(_, _, p)| !failed.contains(p)).map(|(id, h, _)| (id, h)).collect();
-                    e.store.remember_photos_imported(&done).map_err(s)?;
-                    e.store.add_import_items(batch_id, &r.hashes).map_err(s)?;
-                    dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
-                    let _ = std::fs::remove_dir_all(&stage);
-                    Ok(())
-                };
+                let flush = |batch: &mut Vec<(String, ContentHash, std::path::PathBuf)>, dto: &mut ImportDto| if batch.is_empty() { Ok(()) } else { file_staged(&e, &stage, &to, batch_id, batch, dto) };
                 for i in 0..total {
                     if cancel.is_cancelled() {
                         dto.stopped = true;
