@@ -248,6 +248,10 @@ export default function App() {
     setToastAction(action)
     window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
   }, [])
+  const openAttention = useCallback(() => {
+    setAttention(null)
+    api.failures().then(setAttention, (e) => toast(String(e)))
+  }, [toast])
 
   // The Edit menu says what Undo and Redo would act on.
   useEffect(
@@ -1486,6 +1490,7 @@ export default function App() {
         onAddFolder={addFolder}
         onPause={() => void api.cancelIndex()}
         onResume={() => void api.startIndex()}
+        onAttention={openAttention}
       />
       <div
         className="side-handle"
@@ -2013,10 +2018,7 @@ export default function App() {
             setSettings(false)
             setShortcuts(true)
           }}
-          onAttention={() => {
-            setAttention(null)
-            api.failures().then(setAttention, (e) => toast(String(e)))
-          }}
+          onAttention={openAttention}
           onCopyDiagnostics={() =>
             api
               .diagnostics()

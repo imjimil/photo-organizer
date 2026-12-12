@@ -1,3 +1,4 @@
+import { indexState } from '../lib/indexState'
 import { useState, type MouseEvent } from 'react'
 import { isMac, type Album, type DownloadEvent, type IndexStatus, type MediaType, type Overview, type SmartAlbum, type Source, type View } from '../api'
 import { MEDIA } from '../lib/media'
@@ -42,6 +43,8 @@ interface Props {
   onAddFolder: () => void
   onPause: () => void
   onResume: () => void
+  /** Opens the list of photos that couldn't be read. */
+  onAttention: () => void
   /** Windows: Settings sits at the foot of the navigation pane. */
   onSettings?: () => void
   /** Windows: the collapsed pane is a rail of icons. */
@@ -111,7 +114,7 @@ export function Sidebar(p: Props) {
     </button>
   )
   const o = p.overview
-  const pending = o ? o.images > 0 && (o.read < o.images || o.understood < o.read || o.seen < o.images) : false
+  const { pending, failed } = o ? indexState(o) : { pending: false, failed: 0 }
 
   return (
     <nav className={p.compact ? 'sidebar compact' : 'sidebar'} aria-label="Sidebar" {...(isMac && { 'data-tauri-drag-region': '' })}>
@@ -300,6 +303,13 @@ export function Sidebar(p: Props) {
           <div className="status-row">
             <span>Indexing paused</span>
             <button onClick={p.onResume}>Resume</button>
+          </div>
+        </div>
+      ) : failed > 0 ? (
+        <div className="status">
+          <div className="status-row">
+            <span>{failed === 1 ? "1 photo couldn't be read" : `${n(failed)} photos couldn't be read`}</span>
+            <button onClick={p.onAttention}>Review</button>
           </div>
         </div>
       ) : null}
