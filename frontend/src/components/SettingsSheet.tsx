@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, isMac, revealLabel, type Backup, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
+import { cloudProvider } from '../lib/cloud'
 import { whenLabel } from '../lib/dates'
 import { useFocusTrap } from '../lib/focusTrap'
 import { packFacts } from '../lib/packs'
@@ -155,9 +156,9 @@ function LibraryPage(p: Props) {
                   </span>
                   {s.online && s.cloudOnly > 0 && (
                     <span className="cloud-note">
-                      {s.cloudOnly === 1 ? '1 photo is' : `${s.cloudOnly.toLocaleString()} photos are`} only in the cloud, so Opal leaves{' '}
-                      {s.cloudOnly === 1 ? 'it' : 'them'} there. To include {s.cloudOnly === 1 ? 'it' : 'them'}, choose{' '}
-                      {isMac ? '“Keep Downloaded” in Finder' : '“Always keep on this device” in File Explorer'}.
+                      {s.cloudOnly === 1 ? '1 photo is' : `${s.cloudOnly.toLocaleString()} photos are`} only in {cloudProvider(s.path)}, so Opal
+                      leaves {s.cloudOnly === 1 ? 'it' : 'them'} there. To include {s.cloudOnly === 1 ? 'it' : 'them'}, right-click the folder and choose{' '}
+                      {isMac ? '“Keep Downloaded”' : '“Always keep on this device”'}.
                     </span>
                   )}
                 </>
