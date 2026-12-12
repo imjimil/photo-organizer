@@ -106,3 +106,17 @@ fn decoding_turns_rotated_photos_upright() {
     let top = img.get_pixel(10, 5).0;
     assert!(top[0] > 200 && top[2] < 60, "top is {top:?}");
 }
+
+#[test]
+fn meta_reads_sidecar_note_and_opal() {
+    use opal_core::library::xmp::{render, OpalProps, Props};
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("a.png");
+    write_png(&photo, 4, 4, 1);
+    let p = Props { rating: Some(3), tags: vec!["lake".into()], note: Some("At the lake".into()), opal: OpalProps { turns: 1, flag: 1, ..Default::default() }, ..Default::default() };
+    std::fs::write(dir.path().join("a.png.xmp"), render(None, &p)).unwrap();
+    let m = meta::read(&photo);
+    assert_eq!((m.xmp_rating, m.xmp_keywords.clone(), m.xmp_note.as_deref()), (Some(3), vec!["lake".to_string()], Some("At the lake")));
+    let o = m.xmp_opal.expect("Opal's own values");
+    assert_eq!((o.turns, o.flag), (1, 1));
+}

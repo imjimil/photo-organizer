@@ -60,12 +60,17 @@ pub struct Meta {
     pub xmp_rating: Option<i8>,
     /// Keywords (`dc:subject`) from the same XMP.
     pub xmp_keywords: Vec<String>,
+    /// The description (`dc:description`): a note.
+    pub xmp_note: Option<String>,
+    /// Opal's own values from a sidecar it wrote (favorite, flag, turns, crop, adjust).
+    pub xmp_opal: Option<super::xmp::OpalProps>,
 }
 
 /// Everything known about `path`. Never fails: a file without readable metadata has none.
 pub fn read(path: &Path) -> Meta {
-    let xmp = xmp_packet(path).unwrap_or_default();
-    Meta { xmp_rating: rating_in(&xmp), xmp_keywords: keywords_in(&xmp), ..read_own(path) }
+    let xmp = super::xmp::parse(&String::from_utf8_lossy(&xmp_packet(path).unwrap_or_default()));
+    let opal = (xmp.opal != super::xmp::OpalProps::default()).then_some(xmp.opal);
+    Meta { xmp_rating: xmp.rating, xmp_keywords: xmp.tags, xmp_note: xmp.note, xmp_opal: opal, ..read_own(path) }
 }
 
 /// The XMP of `<photo>.xmp` (Lightroom), `<photo>.<ext>.xmp` (darktable), else the packet near the start of the
@@ -82,30 +87,8 @@ fn xmp_packet(path: &Path) -> Option<Vec<u8>> {
     Some(head[start..end].to_vec())
 }
 
-/// The `rdf:li` items of `dc:subject`, XML entities decoded.
-fn keywords_in(xmp: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(xmp);
-    let Some(start) = text.find("<dc:subject") else { return vec![] };
-    let end = text[start..].find("</dc:subject>").map_or(text.len(), |e| start + e);
-    let unescape = |s: &str| s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
-    text[start..end]
-        .split("<rdf:li")
-        .skip(1)
-        .filter_map(|item| Some(unescape(item.split_once('>')?.1.split("</rdf:li>").next()?.trim())))
-        .filter(|k| !k.is_empty())
-        .collect()
-}
-
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
-}
-
-/// `xmp:Rating="4"` (attribute) or `<xmp:Rating>4</xmp:Rating>` (element).
-fn rating_in(xmp: &[u8]) -> Option<i8> {
-    let text = String::from_utf8_lossy(xmp);
-    let at = text.find("xmp:Rating")? + "xmp:Rating".len();
-    let value: String = text[at..].trim_start_matches(['=', '"', '\'', '>', ' ']).chars().take_while(|c| *c == '-' || c.is_ascii_digit()).collect();
-    value.parse::<i8>().ok().filter(|r| (-1..=5).contains(r))
 }
 
 fn read_own(path: &Path) -> Meta {
@@ -115,10 +98,10 @@ fn read_own(path: &Path) -> Meta {
     let exif = File::open(path).ok().and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
     let facts = exif.as_ref().map(facts).unwrap_or_default();
     if let Some(t) = exif.as_ref().and_then(capture_time) {
-        return Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None, xmp_keywords: vec![] };
+        return Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, ..Default::default() };
     }
     let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-    Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None, xmp_keywords: vec![] }
+    Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, ..Default::default() }
 }
 
 /// QuickTime/MP4 metadata: creation time (UTC in the file), place (ISO 6709), camera, duration. Videos are
@@ -128,7 +111,7 @@ fn video(path: &Path) -> Meta {
     let info = MediaSource::open(path).ok().and_then(|ms| MediaParser::new().parse_track(ms).ok());
     let Some(info) = info else {
         let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-        return Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts: Facts::default(), xmp_rating: None, xmp_keywords: vec![] };
+        return Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts: Facts::default(), ..Default::default() };
     };
     let text = |tag| info.get(tag).and_then(EntryValue::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
     // An unset MP4 creation time decodes to 1904-01-01 (negative here): that means "unknown".
@@ -152,10 +135,10 @@ fn video(path: &Path) -> Meta {
         ..Facts::default()
     };
     match taken {
-        Some(t) => Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, xmp_rating: None, xmp_keywords: vec![] },
+        Some(t) => Meta { taken_at: Some(t), taken_from: Some(TakenFrom::Exif), facts, ..Default::default() },
         None => {
             let from_name = path.file_name().and_then(|n| n.to_str()).and_then(date_from_name).and_then(local_seconds);
-            Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, xmp_rating: None, xmp_keywords: vec![] }
+            Meta { taken_at: from_name, taken_from: from_name.map(|_| TakenFrom::Name), facts, ..Default::default() }
         }
     }
 }
