@@ -3,6 +3,25 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
+## 0.3.1
+
+- **Videos open again.** Opening a video no longer leaves an empty window. If something does go wrong, Opal
+  shows what happened with a Reload button, and your library is untouched.
+- **Bursts stack.** Shots taken a moment apart that look alike show as one photo: your Pick, else the sharpest.
+  Click the count on it to see them all. Turn it off in Settings ▸ Library.
+- **RAW+JPEG pairs are one photo.** The JPEG shows with a RAW badge. Press R to see the RAW, export it with
+  your originals, and sidecar files reach both.
+- **Choose models knowing the trade-off.** Settings ▸ Models shows how much each pack finds, how long your
+  library would take and how much memory it needs.
+- **Cloud folders are safe to add.** Photos in iCloud Drive, OneDrive or Dropbox that are only online are never
+  downloaded or lost; Settings says how to include them. First run suggests your Pictures and cloud folders.
+- **Clearer indexing problems.** If the search models can't be opened, indexing stops with a Try Again button
+  instead of marking every photo as failed. Photos that can't be read get a Review button.
+- **Crash reports.** If Opal quits unexpectedly, the next launch offers a report you can copy, with your home
+  folder's name left out. Nothing is sent anywhere.
+- **Accessibility.** Dialogs keep focus inside and return it when they close, photos are read out with their
+  date and marks, and Reduce Transparency makes every glass surface solid.
+
 ## 0.3.0
 
 - **Faster indexing, much smaller download.** The Best search models are 1.5 GB instead of 6.4 GB and look at
