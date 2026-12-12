@@ -3,6 +3,20 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
+## 0.3.2
+
+- **Auto and looks.** In Adjust Light & Color, Auto balances a photo in one click: darker photos get lighter
+  without losing their highlights, flat ones get more contrast, and a color cast is softened. Eight looks
+  (Vivid, Warm, Cool, Dramatic, Soft, Mono, Noir and Original) show as small previews of the photo you're
+  editing. Each only sets the sliders, so you can take it further, undo it or export it like any edit.
+- **Clearer sliders.** Each slider fills from its middle toward its value, and changed values read "+12" or "−8".
+- **Editing on Windows.** The crop bar and the light and color panel are readable again in light mode, on a
+  proper Windows surface with Windows sliders and buttons.
+- **Remove Import is more careful.** It moves only the copies the import made to the Trash. A copy of the same
+  photo you put elsewhere in your imports folder stays.
+- **Exporting big videos.** Originals and videos are copied straight to the destination instead of being read
+  into memory first, so long videos export without slowing down your Mac or PC.
+
 ## 0.3.1
 
 - **Videos open again.** Opening a video no longer leaves an empty window. If something does go wrong, Opal
