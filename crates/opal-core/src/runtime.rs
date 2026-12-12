@@ -42,9 +42,10 @@ pub fn set_accelerate(on: bool) {
     ACCELERATE.store(on, Ordering::SeqCst);
 }
 
-/// GPU / Neural Engine for model inference: the setting, or `OPAL_EP=accel` (measurement runs).
+/// GPU for model inference: the setting where there is an accelerator to offer, or `OPAL_EP=accel` (measurement
+/// runs, which can still try Core ML on the Mac).
 pub fn accelerate() -> bool {
-    ACCELERATE.load(Ordering::SeqCst) || std::env::var("OPAL_EP").is_ok_and(|v| v == "accel")
+    (ACCELERATE.load(Ordering::SeqCst) && accelerator().is_some()) || std::env::var("OPAL_EP").is_ok_and(|v| v == "accel")
 }
 
 pub fn set_speed(s: Speed) {
@@ -98,9 +99,9 @@ pub fn ocr_threads() -> usize {
 
 /// The accelerator this build can use, by the name people know it by.
 pub fn accelerator() -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
-        Some("Core ML")
-    } else if cfg!(windows) {
+    // Not Core ML: with these models it hangs in the Neural Engine compiler or fails every photo, and gains
+    // nothing measurable (eval/indexing-speed.md). The Mac runs them on its CPU cores.
+    if cfg!(windows) {
         Some("DirectML")
     } else {
         None
@@ -167,5 +168,19 @@ mod tests {
         assert_eq!(share(Speed::Balanced, 16), 8);
         assert_eq!(share(Speed::Full, 16), 16);
         assert_eq!(share(Speed::Balanced, 2), 2);
+    }
+}
+
+#[cfg(test)]
+mod accel_tests {
+    /// Core ML hangs in the Neural Engine compiler or fails every photo with these models (eval/indexing-speed.md),
+    /// so the Mac doesn't offer it, and an "on" saved by an earlier version doesn't apply.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_has_no_accelerator_to_offer() {
+        assert_eq!(super::accelerator(), None);
+        super::set_accelerate(true);
+        assert!(!super::accelerate() || std::env::var("OPAL_EP").is_ok_and(|v| v == "accel"));
+        super::set_accelerate(false);
     }
 }

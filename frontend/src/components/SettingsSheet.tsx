@@ -1,3 +1,4 @@
+import { packFacts } from '../lib/packs'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, isMac, revealLabel, type Backup, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
 import { whenLabel } from '../lib/dates'
@@ -497,7 +498,7 @@ function ModelsPage(p: Props) {
         note={
           p.downloading
             ? 'You can switch once the download finishes or is cancelled.'
-            : `${suggested ? `${suggested.name} suits this ${isMac ? 'Mac' : 'PC'} with ${ram(sys.memoryBytes)} of memory. ` : ''}Switching looks at your photos again with the new model; search keeps working meanwhile.`
+            : `${suggested ? `${suggested.name} suits this ${isMac ? 'Mac' : 'PC'} with ${ram(sys.memoryBytes)} of memory. ` : ''}Switching looks at your photos again with the new model; search keeps working meanwhile. Times were measured on an M-series Mac with 16 GB; older computers take longer.`
         }
       >
         <div className="speeds packs" role="radiogroup" aria-label="Search models">
@@ -509,6 +510,11 @@ function ModelsPage(p: Props) {
                 {k.recommended && <span className="pack-badge">Suggested</span>}
               </b>
               <span>{k.summary}</span>
+              <ul className="pack-facts">
+                {packFacts(k, p.overview?.images ?? 0).map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
               <small>{k.downloaded ? `${gb(k.bytes)}, downloaded` : `${gb(k.bytes)} to download`}</small>
             </button>
           ))}

@@ -206,8 +206,8 @@ export const mock: Api = {
         { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 1_179_191_000, ready: true },
       ],
       packs: [
-        { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 1_508_603_000, downloaded: true, onDisk: pack === 'best' ? 0 : 1_145_000_000, active: pack === 'best', recommended: true },
-        { id: 'compact', name: 'Compact', summary: 'For Macs and PCs with 8 GB of memory, and about three times faster to index. Finds a little less by feeling.', bytes: 1_866_187_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false },
+        { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 1_508_603_000, downloaded: true, onDisk: pack === 'best' ? 0 : 1_145_000_000, active: pack === 'best', recommended: true, findsPct: 100, photosPerMin: 100, peakGb: 4.6 },
+        { id: 'compact', name: 'Compact', summary: 'For Macs and PCs with 8 GB of memory, and about three times faster to index. Finds a little less by feeling.', bytes: 1_866_187_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false, findsPct: 90, photosPerMin: 280, peakGb: 3.8 },
       ],
       customModels: null,
       modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',

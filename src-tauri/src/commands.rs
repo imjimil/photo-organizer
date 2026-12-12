@@ -1524,6 +1524,10 @@ pub struct PackInfo {
     active: bool,
     /// What this machine's memory suggests.
     recommended: bool,
+    /// Measured trade-offs: how much it finds next to Best, photos per minute, peak memory while indexing.
+    finds_pct: u8,
+    photos_per_min: u32,
+    peak_gb: f32,
 }
 
 fn model_name(repo: &str) -> String {
@@ -1576,6 +1580,9 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
                 on_disk: if is_active { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(builtin)).ok()).map(|m| m.len()).sum() },
                 active: is_active,
                 recommended: p.id == recommended,
+                finds_pct: p.finds_pct,
+                photos_per_min: p.photos_per_min,
+                peak_gb: p.peak_gb,
             }
         })
         .collect();

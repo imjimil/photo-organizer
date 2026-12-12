@@ -178,6 +178,17 @@ index queue (one visibility rule, `VISIBLE` in the store, keyed by a virtual `st
 The still's card carries the motion's path: the grid marks it LIVE, and in the viewer pointing at the LIVE
 pill (or clicking it) plays the motion over the still, muted, once.
 
+### Choosing a model pack
+
+Each pack card in Settings ▸ Models gives its summary and three measured lines: how much it finds next to Best,
+how long this library takes to look at, and its peak memory. The numbers are from `eval/indexing-speed.md`
+(quote set, M-series Mac with 16 GB) and the note says so. They are not marketing: Compact really finds about
+90% of what Best does, and is about three times faster.
+
+The Mac has no "Use the Neural Engine and GPU" switch. With these models, Core ML hangs or fails every photo
+and measures no faster than the CPU. A saved "on" from an earlier version is ignored there. Windows keeps
+DirectML.
+
 ## RAW+JPEG pairs
 
 A camera set to RAW+JPEG writes `DSC_0001.NEF` and `DSC_0001.JPG` side by side. They're one photo, by the same

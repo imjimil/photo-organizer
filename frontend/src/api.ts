@@ -309,6 +309,10 @@ export interface PackInfo {
   onDisk: number
   active: boolean
   recommended: boolean
+  /** Measured trade-offs (eval/indexing-speed.md): share of what Best finds, photos per minute, peak memory. */
+  findsPct: number
+  photosPerMin: number
+  peakGb: number
 }
 
 export interface SystemInfo {

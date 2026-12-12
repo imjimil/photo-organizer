@@ -78,6 +78,12 @@ pub struct Pack {
     pub files: &'static [ModelFile],
     /// A pack's earlier, full-size files: used where they're downloaded, never offered.
     pub legacy_of: Option<&'static str>,
+    /// Measured on the quote eval set and an M-series Mac with 16 GB (eval/indexing-speed.md), for Settings:
+    /// how much it finds next to Best (nDCG@10 as a share of Best's), photos it looks at per minute, and its
+    /// peak memory while indexing.
+    pub finds_pct: u8,
+    pub photos_per_min: u32,
+    pub peak_gb: f32,
 }
 
 impl Pack {
@@ -99,6 +105,9 @@ pub const PACKS: &[Pack] = &[
         toml: include_str!("../../../../eval/models.toml"),
         files: TIER1,
         legacy_of: None,
+        finds_pct: 100,  // 0.733 nDCG@10
+        photos_per_min: 100, // image step 1.5 to 2.0 photos/s
+        peak_gb: 4.6,
     },
     Pack {
         id: "compact",
@@ -107,9 +116,12 @@ pub const PACKS: &[Pack] = &[
         toml: include_str!("../../../../eval/models-compact.toml"),
         files: COMPACT_FILES,
         legacy_of: None,
+        finds_pct: 90,   // 0.658 nDCG@10
+        photos_per_min: 280, // image step 4.0 to 5.9 photos/s
+        peak_gb: 3.8,
     },
-    Pack { id: "best-fp32", name: "Best", summary: "", toml: include_str!("../../../../eval/models-fp32.toml"), files: BEST_FP32, legacy_of: Some("best") },
-    Pack { id: "compact-fp32", name: "Compact", summary: "", toml: include_str!("../../../../eval/models-compact-fp32.toml"), files: COMPACT_FP32, legacy_of: Some("compact") },
+    Pack { id: "best-fp32", name: "Best", summary: "", toml: include_str!("../../../../eval/models-fp32.toml"), files: BEST_FP32, legacy_of: Some("best"), finds_pct: 100, photos_per_min: 70, peak_gb: 5.1 },
+    Pack { id: "compact-fp32", name: "Compact", summary: "", toml: include_str!("../../../../eval/models-compact-fp32.toml"), files: COMPACT_FP32, legacy_of: Some("compact"), finds_pct: 91, photos_per_min: 340, peak_gb: 4.5 },
 ];
 
 /// The pack to use: the one the user chose, else one already downloaded, else what this machine runs well
