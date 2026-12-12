@@ -200,7 +200,7 @@ export const mock: Api = {
       ],
       packs: [
         { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 1_508_603_000, downloaded: true, onDisk: pack === 'best' ? 0 : 1_145_000_000, active: pack === 'best', recommended: true },
-        { id: 'compact', name: 'Compact', summary: 'Lighter and about three times faster to index. Finds a little less by feeling.', bytes: 1_866_187_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false },
+        { id: 'compact', name: 'Compact', summary: 'For Macs and PCs with 8 GB of memory, and about three times faster to index. Finds a little less by feeling.', bytes: 1_866_187_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false },
       ],
       customModels: null,
       modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',

@@ -103,7 +103,7 @@ pub const PACKS: &[Pack] = &[
     Pack {
         id: "compact",
         name: "Compact",
-        summary: "Lighter and about three times faster to index. Finds a little less by feeling.",
+        summary: "For Macs and PCs with 8 GB of memory, and about three times faster to index. Finds a little less by feeling.",
         toml: include_str!("../../../../eval/models-compact.toml"),
         files: COMPACT_FILES,
         legacy_of: None,
