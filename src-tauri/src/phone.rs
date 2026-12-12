@@ -70,7 +70,7 @@ mod win {
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     use windows::core::HSTRING;
-    use windows::Media::Import::{PhotoImportContentTypeFilter, PhotoImportItemSelectionMode, PhotoImportManager, PhotoImportSource, PhotoImportSubfolderCreationMode};
+    use windows::Media::Import::{PhotoImportContentTypeFilter, PhotoImportImportItemsResult, PhotoImportProgress, PhotoImportItemSelectionMode, PhotoImportManager, PhotoImportSource, PhotoImportSubfolderCreationMode};
     use windows::Storage::StorageFolder;
     use windows_future::AsyncOperationProgressHandler;
 
@@ -107,10 +107,8 @@ mod win {
         // Windows reports progress on its own thread; the count is read back here, beside Stop.
         let imported = std::sync::Arc::new(AtomicUsize::new(0));
         let seen = imported.clone();
-        let _ = op.SetProgress(&AsyncOperationProgressHandler::new(move |_, p| {
-            if let Some(p) = &*p {
-                seen.store(p.ItemsImported as usize, Relaxed);
-            }
+        let _ = op.SetProgress(&AsyncOperationProgressHandler::<PhotoImportImportItemsResult, PhotoImportProgress>::new(move |_, p| {
+            seen.store(p.ItemsImported as usize, Relaxed);
             Ok(())
         }));
         let done = AtomicBool::new(false);
