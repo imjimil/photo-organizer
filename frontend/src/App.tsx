@@ -1556,6 +1556,10 @@ export default function App() {
       </button>
 
       <main className="content">
+        {/* What a screen reader hears after a change it can't see: the selection count, then a search's result count. */}
+        <div className="sr-only" aria-live="polite">
+          {selection.size ? `${selection.size.toLocaleString()} selected` : searching && result ? subtitle : ''}
+        </div>
         <div ref={topbar} className={scrolled ? 'topbar scrolled' : 'topbar'}>
         <Toolbar
           title={title}

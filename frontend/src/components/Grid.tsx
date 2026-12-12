@@ -1,9 +1,10 @@
 import { tileLabel } from '../lib/tileLabel'
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as KeyEvent, type MouseEvent, type RefObject } from 'react'
 import { api, showsOriginal, type Card } from '../api'
 import { durationLabel } from '../lib/facts'
 import { dateOf, type GroupBy } from '../lib/dates'
-import { HEADER, layoutSections, tilesIn, type Layout } from '../lib/layout'
+import { neighbor } from '../lib/gridNav'
+import { HEADER, layoutSections, tilesIn, type Layout, type Tile as TileItem } from '../lib/layout'
 import { pop } from '../lib/pop'
 import { Icon } from './Icon'
 
@@ -262,11 +263,50 @@ export function Grid(p: Props) {
     }
   }, [p.scroller])
 
+  // ---------- keyboard ----------
+  // One tab stop for the whole grid (the tile last focused); arrow keys move between tiles by what's on screen.
+  const tiles = useMemo(() => layout.items.filter((it): it is TileItem => it.kind === 'tile').sort((a, b) => a.index - b.index), [layout.items])
+  const [focused, setFocused] = useState(0)
+  const onFocus = (e: FocusEvent<HTMLDivElement>) => {
+    const i = Number(e.target.dataset.index)
+    if (Number.isFinite(i)) setFocused(i)
+  }
+  const onKeyDown = (e: KeyEvent<HTMLDivElement>) => {
+    const from = Number((e.target as HTMLElement).dataset.index)
+    if (!Number.isFinite(from) || e.metaKey || e.ctrlKey || e.altKey) return
+    const to = neighbor(tiles, from, e.key)
+    if (to === null) return
+    e.preventDefault()
+    if (e.shiftKey && to !== from) p.onSelect(new Set([...p.selection, p.cards[from].id, p.cards[to].id]))
+    const sc = p.scroller.current
+    const box = tiles.find((t) => t.index === to)
+    if (sc && box) {
+      // Keep it clear of the floating toolbar, which covers the band above the grid's own top.
+      const pad = ref.current?.offsetTop ?? 0
+      if (box.top < sc.scrollTop) sc.scrollTo({ top: box.top - 8 })
+      else if (box.top + box.height > sc.scrollTop + sc.clientHeight - pad) sc.scrollTo({ top: box.top + box.height - sc.clientHeight + pad + 8 })
+    }
+    setFocused(to)
+    pendingFocus.current = to
+    focusPending()
+  }
+  // Home and End can land far outside what's drawn: the focus waits for the render after the scroll.
+  const pendingFocus = useRef<number | null>(null)
+  const focusPending = () => {
+    const el = pendingFocus.current === null ? null : ref.current?.querySelector<HTMLElement>(`[data-index="${pendingFocus.current}"]`)
+    if (!el) return
+    pendingFocus.current = null
+    el.focus({ preventScroll: true })
+  }
+  useEffect(focusPending)
+
   const lo = view.top - OVERSCAN
   const hi = view.top + view.height + OVERSCAN
   const selecting = p.selection.size > 0
+  const drawn = (it: { top: number; height: number }) => it.top + it.height >= lo && it.top <= hi
+  const stop = tiles.some((t) => t.index === focused && drawn(t)) ? focused : (tiles.find(drawn)?.index ?? -1)
   return (
-    <div ref={ref} className={['grid', selecting && 'selecting', !p.animate && 'no-anim'].filter(Boolean).join(' ')} style={{ height: layout.height }}>
+    <div ref={ref} className={['grid', selecting && 'selecting', !p.animate && 'no-anim'].filter(Boolean).join(' ')} style={{ height: layout.height }} onFocus={onFocus} onKeyDown={onKeyDown}>
       {layout.items.map((it) => {
         if (it.kind === 'header') {
           if (it.top + HEADER < lo || it.top > hi) return null
@@ -290,6 +330,7 @@ export function Grid(p: Props) {
               box={it}
               index={it.index}
               selected={p.selection.has(c.id)}
+              tabbable={it.index === stop}
               onTile={p.onTile}
               onOpen={p.onOpen}
               onToggle={p.onToggle}
@@ -305,6 +346,7 @@ export function Grid(p: Props) {
             index={it.index}
             feature={it.feature}
             selected={p.selection.has(c.id)}
+            tabbable={it.index === stop}
             hidden={c.id === p.hiddenId}
             showWhy={p.showWhy}
             burstOpen={c.id === p.openBurst}
@@ -352,10 +394,10 @@ function Thumb({ card, small, loaded, onLoad }: { card: Card; small: boolean; lo
   )
 }
 
-type RowProps = Pick<TileProps, 'card' | 'box' | 'index' | 'selected' | 'onTile' | 'onOpen' | 'onToggle' | 'onFavorite' | 'onContext'>
+type RowProps = Pick<TileProps, 'card' | 'box' | 'index' | 'selected' | 'tabbable' | 'onTile' | 'onOpen' | 'onToggle' | 'onFavorite' | 'onContext'>
 
 /** Details list: thumbnail, name, date, kind and size, folder. */
-const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOpen, onToggle, onFavorite, onContext }: RowProps) {
+const ListRow = memo(function ListRow({ card, box, index, selected, tabbable, onTile, onOpen, onToggle, onFavorite, onContext }: RowProps) {
   const [loaded, setLoaded] = useState(false)
   const ext = card.name.includes('.') ? card.name.split('.').pop()!.toUpperCase() : ''
   const kind = card.video ? `Video · ${durationLabel(card.duration)}` : card.unreadable ? `${ext} · can't open` : `${ext} · ${card.fullWidth} × ${card.fullHeight}`
@@ -363,7 +405,7 @@ const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOp
     <div
       className={['tile', 'row', selected && 'selected'].filter(Boolean).join(' ')}
       style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
-      tabIndex={0}
+      tabIndex={tabbable ? 0 : -1}
       role="button"
       aria-label={tileLabel(card)}
       aria-pressed={selected}
@@ -436,6 +478,8 @@ interface TileProps {
   index: number
   feature: boolean
   selected: boolean
+  /** The grid's one tab stop. */
+  tabbable: boolean
   hidden: boolean
   showWhy: boolean
   burstOpen: boolean
@@ -447,7 +491,7 @@ interface TileProps {
   onContext: Props['onContext']
 }
 
-const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, showWhy, burstOpen, onBurst, onTile, onOpen, onToggle, onFavorite, onContext }: TileProps) {
+const Tile = memo(function Tile({ card, box, index, feature, selected, tabbable, hidden, showWhy, burstOpen, onBurst, onTile, onOpen, onToggle, onFavorite, onContext }: TileProps) {
   const [loaded, setLoaded] = useState(false)
   // Large tiles ask for the original once the thumbnail is up: a 2× tile from a small thumbnail looks soft.
   const [sharp, setSharp] = useState(false)
@@ -456,7 +500,7 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
     <div
       className={['tile', selected && 'selected', hidden && 'hidden', feature && 'feature', small && 'small', card.flag === 'reject' && 'rejected', card.burst && !burstOpen && 'stacked'].filter(Boolean).join(' ')}
       style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
-      tabIndex={0}
+      tabIndex={tabbable ? 0 : -1}
       role="button"
       aria-label={tileLabel(card)}
       aria-pressed={selected}

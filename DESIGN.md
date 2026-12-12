@@ -204,7 +204,11 @@ DirectML.
   5, 4 stars, favorite, pick" (`lib/tileLabel.ts`).
 - **Reduce transparency** (macOS Accessibility, or Windows with transparency effects off): every glass surface
   turns solid and nothing blurs. Check both looks with it on.
-- **Announcements:** toasts, the import and export bars, and indexing progress are live regions.
+- **Announcements:** toasts, the import and export bars, and indexing progress are live regions. So are
+  the selection count ("3 selected") and a search's result count.
+- **Grid keyboard:** the grid is one Tab stop, the tile last focused. Arrow keys move by what's on screen:
+  left and right in date order, up and down to the nearest tile in the row above or below (`lib/gridNav.ts`).
+  Home and End go to the first and last item. Shift+arrow adds to the selection; Return or Space opens.
 
 ## Bursts
 
