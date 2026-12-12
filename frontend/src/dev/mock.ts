@@ -631,6 +631,7 @@ export const mock: Api = {
   startIndex: async () => {},
   cancelIndex: async () => {},
   reveal: async () => {},
+  openTakeout: async () => void window.open('https://takeout.google.com/settings/takeout/custom/photos'),
   suggestedFolders: async () => [
     { name: 'Pictures', path: '/Users/me/Pictures', cloud: false },
     { name: 'iCloud Drive', path: '/Users/me/Library/Mobile Documents/com~apple~CloudDocs', cloud: true },

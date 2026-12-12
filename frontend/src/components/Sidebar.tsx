@@ -48,6 +48,8 @@ interface Props {
   onTag: (tag: string) => void
   onFolderMenu: (s: Source, e: MouseEvent) => void
   onAddFolder: () => void
+  /** Windows has no File menu: + opens a menu of ways to bring photos in. */
+  onAddMenu?: (e: MouseEvent) => void
   onPause: () => void
   onResume: () => void
   /** Opens the list of photos that couldn't be read. */
@@ -248,7 +250,7 @@ export function Sidebar(p: Props) {
           {title(
             'folders',
             'Folders',
-            <button onClick={p.onAddFolder} aria-label="Add folder" title="Add folder">
+            <button onClick={(e) => (p.onAddMenu ? p.onAddMenu(e) : p.onAddFolder())} aria-label={p.onAddMenu ? 'Add photos' : 'Add folder'} title={p.onAddMenu ? 'Add photos' : 'Add folder'} aria-haspopup={p.onAddMenu ? 'menu' : undefined}>
               <Icon name="plus" />
             </button>,
           )}

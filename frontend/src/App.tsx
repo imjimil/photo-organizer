@@ -16,6 +16,7 @@ import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
 import { ExportSheet } from './components/ExportSheet'
 import { ImportSheet } from './components/ImportSheet'
+import { GooglePhotosSheet } from './components/GooglePhotosSheet'
 import { importedOn } from './lib/importCopy'
 import { Slideshow } from './components/Slideshow'
 import { Compare } from './components/Compare'
@@ -123,6 +124,7 @@ export default function App() {
   const [renamingSmart, setRenamingSmart] = useState<number | null>(null)
   const [renamingImport, setRenamingImport] = useState<number | null>(null)
   const [settings, setSettings] = useState(false)
+  const [googlePhotos, setGooglePhotos] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('library')
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
   const [dropping, setDropping] = useState(false)
@@ -1265,6 +1267,9 @@ export default function App() {
       case 'import-photos':
         void importFrom(true)
         break
+      case 'google-photos':
+        setGooglePhotos(true)
+        break
       case 'rescan':
         api.startIndex()
         toast('Rescanning folders')
@@ -1382,6 +1387,7 @@ export default function App() {
       act('Add Folder…', 'plus', 'add-folder'),
       act('Import from Camera or Folder…', 'download', 'import'),
       ...(isMac && inTauri ? [act('Import from Photos Library…', 'download', 'import-photos')] : []),
+      act('Move from Google Photos…', 'download', 'google-photos'),
       act('Rescan Folders', 'refresh', 'rescan'),
       ...(selection.size ? [act(selection.size === 1 ? 'Print…' : `Print ${selection.size.toLocaleString()} Photos…`, 'print', 'print')] : []),
       ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing([...selection]) }] : []),
@@ -1604,6 +1610,23 @@ export default function App() {
           })
         }
         onAddFolder={() => void addFolder()}
+        onAddMenu={
+          isMac
+            ? undefined
+            : (e) => {
+                const r = (e.currentTarget as Element).getBoundingClientRect()
+                setMenu({
+                  x: r.left,
+                  y: r.bottom + 4,
+                  entries: [
+                    { label: 'Add Folder…', icon: 'plus', shortcut: 'Ctrl+O', run: () => void addFolder() },
+                    { label: 'Import from Camera or Phone…', icon: 'download', shortcut: 'Ctrl+Shift+I', run: () => void importFrom() },
+                    'separator',
+                    { label: 'Move from Google Photos…', icon: 'download', run: () => setGooglePhotos(true) },
+                  ],
+                })
+              }
+        }
         onPause={() => void api.cancelIndex()}
         onResume={() => void api.startIndex()}
         onAttention={openAttention}
@@ -2205,6 +2228,7 @@ export default function App() {
       {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
 
       {printFor && <PrintSheet cards={printFor} onClose={() => setPrintFor(null)} />}
+      {googlePhotos && <GooglePhotosSheet onClose={() => setGooglePhotos(false)} onAddFolder={() => (setGooglePhotos(false), void addFolder())} />}
       {importAsk && <ImportSheet from={importAsk.from} name={importAsk.name} icon={importAsk.icon} onClose={() => setImportAsk(null)} onImport={() => void runImport(importAsk.run)} />}
       {exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}
 

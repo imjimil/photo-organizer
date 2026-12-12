@@ -1308,6 +1308,20 @@ pub fn reveal(path: String) -> Res<()> {
     Ok(())
 }
 
+/// Opens Google Takeout, with only Google Photos chosen, in the default browser. A fixed address: the web view can't
+/// open others.
+#[tauri::command(async)]
+pub fn open_takeout() -> Res<()> {
+    const URL: &str = "https://takeout.google.com/settings/takeout/custom/photos";
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").arg(URL).spawn().map_err(s)?;
+    #[cfg(windows)]
+    std::process::Command::new("explorer").arg(URL).spawn().map_err(s)?;
+    #[cfg(target_os = "linux")]
+    std::process::Command::new("xdg-open").arg(URL).spawn().map_err(s)?;
+    Ok(())
+}
+
 /// Opens a library item in the system's default app (e.g. a video the web view cannot play). Takes an id, not a
 /// path, so the web view can only open files that are in the library.
 #[tauri::command(async)]

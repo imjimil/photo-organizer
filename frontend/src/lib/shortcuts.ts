@@ -26,6 +26,7 @@ export type MenuId =
   | 'export'
   | 'print'
   | 'import-photos'
+  | 'google-photos'
   | 'redo'
 
 export interface Shortcut {

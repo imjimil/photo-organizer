@@ -110,6 +110,7 @@ pub fn run() {
             commands::cancel_index,
             commands::reveal,
             commands::open_default,
+            commands::open_takeout,
             commands::months,
             commands::text_lines,
             commands::set_model_pack,

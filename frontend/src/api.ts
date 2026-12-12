@@ -520,6 +520,8 @@ export interface Api {
   startIndex(): Promise<void>
   cancelIndex(): Promise<void>
   reveal(path: string): Promise<void>
+  /** Opens Google Takeout (Google Photos only) in the browser. */
+  openTakeout(): Promise<void>
   modelStatus(): Promise<ModelStatus>
   downloadModels(): Promise<void>
   setModelPack(id: string): Promise<void>
@@ -658,6 +660,7 @@ const tauri: Api = {
   startIndex: () => invoke('start_index'),
   cancelIndex: () => invoke('cancel_index'),
   reveal: (path) => invoke('reveal', { path }),
+  openTakeout: () => invoke('open_takeout'),
   modelStatus: () => invoke('model_status'),
   downloadModels: () => invoke('download_models'),
   setModelPack: (id) => invoke('set_model_pack', { id }),

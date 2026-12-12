@@ -99,7 +99,8 @@ under a `.opal-part` name and renamed when whole, keeping its modified date. A L
 its still under the same final name. Progress shows as toasts; indexing starts when anything came in. Importing
 from a folder inside the destination is refused.
 One import runs at a time, shown in a bar with its progress and Stop; Stop ends it between files (whole files
-only) and reports what was copied. Ctrl+Shift+I on Windows (mapped in `KEY_COMMANDS`, as there is no menu bar).
+only) and reports what was copied. Ctrl+Shift+I on Windows (mapped in `KEY_COMMANDS`, as there is no menu bar). On
+Windows, + beside Folders opens a menu: Add Folder…, Import from Camera or Phone…, Move from Google Photos….
 
 **The import folder.** Every import copies into one folder: Pictures ▸ Opal unless the user picks another
 (Import sheet or Settings ▸ Library ▸ Imports ▸ Change…). The first import creates it and adds it as a library
@@ -481,7 +482,10 @@ Select 2 to 4 photos, then Compare in the selection bar, ⌥C (Alt+C) or the pal
 
 ## Import from other apps
 
-**Google Takeout.** Add the unzipped Takeout folder (or import it) like any other. No step of its own:
+**Google Takeout.** Add the unzipped Takeout folder (or import it) like any other. Google lets no app read a whole
+library, so File ▸ Move from Google Photos… (the palette, and + beside Folders on Windows) is only a guide: Open
+Takeout (Google Photos preselected, a fixed address the web view can't change), unzip every part into one folder
+(an external drive is fine: originals stay there), Choose Folder… adds it. Reading it needs no step of its own:
 
 - Each photo's JSON sidecar (Google strips dates and places from many files it exports) is found under every name
   Google uses: `a.jpg.json`, `a.jpg.supplemental-metadata.json` and its cut-short forms (`a.jpg.suppl.json`),
