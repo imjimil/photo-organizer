@@ -1,0 +1,180 @@
+- id: c01
+  text: "a dog"
+  kind: object
+- id: c02
+  text: "my cat"
+  kind: object
+- id: c03
+  text: "horses"
+  kind: object
+- id: c04
+  text: "pizza"
+  kind: object
+- id: c05
+  text: "a bicycle"
+  kind: object
+- id: c06
+  text: "laptop on a desk"
+  kind: object
+- id: c07
+  text: "giraffes"
+  kind: object
+- id: c08
+  text: "elephants"
+  kind: object
+- id: c09
+  text: "an airplane"
+  kind: object
+- id: c10
+  text: "a train"
+  kind: object
+- id: c11
+  text: "boats"
+  kind: object
+- id: c12
+  text: "a teddy bear"
+  kind: object
+- id: c13
+  text: "cake"
+  kind: object
+- id: c14
+  text: "umbrellas in the rain"
+  kind: object
+- id: c15
+  text: "a bowl of fruit"
+  kind: object
+- id: c16
+  text: "kitchen"
+  kind: scene
+- id: c17
+  text: "at the beach"
+  kind: scene
+- id: c18
+  text: "snowy mountains"
+  kind: scene
+- id: c19
+  text: "city street at night"
+  kind: scene
+- id: c20
+  text: "bathroom"
+  kind: scene
+- id: c21
+  text: "living room"
+  kind: scene
+- id: c22
+  text: "in the park"
+  kind: scene
+- id: c23
+  text: "at the airport"
+  kind: scene
+- id: c24
+  text: "cows on a farm"
+  kind: scene
+- id: c25
+  text: "fruit market"
+  kind: scene
+- id: c26
+  text: "bedroom"
+  kind: scene
+- id: c27
+  text: "a train station"
+  kind: scene
+- id: c28
+  text: "surfing"
+  kind: activity
+- id: c29
+  text: "skateboarding"
+  kind: activity
+- id: c30
+  text: "skiing"
+  kind: activity
+- id: c31
+  text: "playing tennis"
+  kind: activity
+- id: c32
+  text: "baseball game"
+  kind: activity
+- id: c33
+  text: "flying a kite"
+  kind: activity
+- id: c34
+  text: "riding a motorcycle"
+  kind: activity
+- id: c35
+  text: "someone eating"
+  kind: activity
+- id: c36
+  text: "throwing a frisbee"
+  kind: activity
+- id: c37
+  text: "cooking dinner"
+  kind: activity
+- id: c38
+  text: "horseback riding"
+  kind: activity
+- id: c39
+  text: "playing soccer"
+  kind: activity
+- id: c40
+  text: "two dogs"
+  kind: count
+- id: c41
+  text: "two cats"
+  kind: count
+- id: c42
+  text: "two giraffes"
+  kind: count
+- id: c43
+  text: "two zebras"
+  kind: count
+- id: c44
+  text: "two people"
+  kind: count
+- id: c45
+  text: "a person alone"
+  kind: count
+- id: c46
+  text: "three elephants"
+  kind: count
+- id: c47
+  text: "a large group of people"
+  kind: count
+- id: c48
+  text: "stop sign"
+  kind: text
+- id: c49
+  text: "street sign"
+  kind: text
+- id: c50
+  text: "clock tower"
+  kind: text
+- id: c51
+  text: "a book"
+  kind: text
+- id: c52
+  text: "a bus with its route on the front"
+  kind: text
+- id: c53
+  text: "parking meter"
+  kind: text
+- id: c54
+  text: "a lazy cat napping"
+  kind: feeling
+- id: c55
+  text: "a cozy afternoon on the couch"
+  kind: feeling
+- id: c56
+  text: "a peaceful lake"
+  kind: feeling
+- id: c57
+  text: "a busy city street"
+  kind: feeling
+- id: c58
+  text: "a happy birthday"
+  kind: feeling
+- id: c59
+  text: "kids having fun"
+  kind: feeling
+- id: c60
+  text: "a romantic dinner"
+  kind: feeling
