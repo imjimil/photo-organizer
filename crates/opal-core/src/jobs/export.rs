@@ -98,12 +98,17 @@ fn one(store: &Store, id: &ImageId, index: usize, opts: &ExportOptions, dest: &P
     let exts: Vec<String> = beside.iter().map(|p| ext_of(p)).collect();
     let base = free_name(dest, &stem, &ext, &exts);
     let still = with_ext(&base, &ext);
-    let bytes = if copy { std::fs::read(src)? } else { render(store, &row, opts)? };
-    write_new(&still, &bytes)?;
+    // Copies stream file to file: a video can be larger than memory.
+    if copy {
+        write_new(&still, |part| stream(src, part))?;
+    } else {
+        let bytes = render(store, &row, opts)?;
+        write_new(&still, |part| std::fs::write(part, &bytes))?;
+    }
     let mut out = vec![still];
     for (p, e) in beside.iter().zip(&exts) {
         let to = with_ext(&base, e);
-        write_new(&to, &std::fs::read(p)?)?;
+        write_new(&to, |part| stream(p, part))?;
         out.push(to);
     }
     Ok(out)
@@ -121,10 +126,19 @@ fn free_name(dest: &Path, stem: &str, ext: &str, beside: &[String]) -> PathBuf {
         .expect("some name is free")
 }
 
-/// Writes a file that must not exist yet, through `.opal-part` so a cut-off export leaves no broken file.
-fn write_new(to: &Path, bytes: &[u8]) -> Result<()> {
+/// Copies bytes only (`fs::copy` would carry a read-only flag over, and Windows can't remove a read-only part).
+fn stream(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::io::copy(&mut std::fs::File::open(from)?, &mut std::fs::File::create(to)?).map(drop)
+}
+
+/// Writes a file that must not exist yet (`fill` writes the `.opal-part` beside it), so a cut-off export leaves no
+/// broken file.
+fn write_new(to: &Path, fill: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<()> {
     let part = to.with_file_name(format!("{}.opal-part", to.file_name().unwrap_or_default().to_string_lossy()));
-    std::fs::write(&part, bytes)?;
+    if let Err(e) = fill(&part) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.into());
+    }
     let taken = || Error::InvalidInput(format!("{} appeared while exporting", to.display()));
     // A hard link fails if the name is taken, where a rename would replace it.
     match std::fs::hard_link(&part, to) {
