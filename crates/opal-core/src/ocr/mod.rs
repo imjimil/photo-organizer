@@ -5,6 +5,10 @@ mod fake;
 mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(target_os = "linux", feature = "ocrs"))]
+mod ocrs;
+#[cfg(any(target_os = "linux", feature = "ocrs"))]
+pub use ocrs::{OcrsOcr, OCR_MODELS};
 
 use std::path::Path;
 
@@ -80,28 +84,23 @@ impl FallbackTracker {
     }
 }
 
-pub fn native_ocr() -> Result<Box<dyn Ocr>> {
+/// The system's text reader (Vision, Windows OCR). Linux has none: there it's ocrs, from the models in
+/// `models_dir` ([`OCR_MODELS`]). `OPAL_OCR=ocrs` uses ocrs anywhere it's built in (the `ocrs` feature), to measure it.
+pub fn native_ocr(models_dir: &Path) -> Result<Box<dyn Ocr>> {
+    #[cfg(not(any(target_os = "linux", feature = "ocrs")))]
+    let _ = models_dir;
+    #[cfg(feature = "ocrs")]
+    if std::env::var("OPAL_OCR").as_deref() == Ok("ocrs") {
+        return Ok(Box::new(OcrsOcr::load(models_dir)?));
+    }
     #[cfg(target_os = "macos")]
     return Ok(Box::new(macos::VisionOcr));
     #[cfg(windows)]
     return Ok(Box::new(windows::WinOcr));
     #[cfg(not(any(target_os = "macos", windows)))]
-    return Ok(Box::new(NoOcr));
-}
-
-/// Linux has no OCR built into the system: photos are found by what they show, not the words in them.
-/// shortcut: no text search on Linux; a bundled ONNX OCR (PaddleOCR det+rec, eval-gated) would replace this.
-#[cfg(not(any(target_os = "macos", windows)))]
-struct NoOcr;
-
-#[cfg(not(any(target_os = "macos", windows)))]
-impl Ocr for NoOcr {
-    fn engine_id(&self) -> &str {
-        "none"
-    }
-    fn recognize(&self, _path: &Path) -> Result<OcrText> {
-        Ok(OcrText::default())
-    }
+    return Ok(Box::new(OcrsOcr::load(models_dir)?));
+    #[allow(unreachable_code)]
+    Err(Error::Ocr("no text reader on this platform".into()))
 }
 
 /// The line boxes of `h` for the viewer. Text read before boxes were kept gets them now, once: stored only when
@@ -121,7 +120,6 @@ pub fn lines_for(store: &crate::store::Store, ocr: &dyn Ocr, h: &crate::types::C
     Ok(read.lines)
 }
 
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // the system engines' helpers
 pub(crate) fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
         Ok(())
@@ -131,7 +129,7 @@ pub(crate) fn require_file(path: &Path) -> Result<()> {
 }
 
 /// Lines in reading order (with their confidence) into one result.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // the system engines' helper
 pub(crate) fn join_lines(lines: Vec<(TextLine, f32)>) -> OcrText {
     let confidence = if lines.is_empty() { 1.0 } else { lines.iter().map(|l| l.1).sum::<f32>() / lines.len() as f32 };
     let lines: Vec<TextLine> = lines.into_iter().map(|l| l.0).collect();

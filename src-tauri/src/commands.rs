@@ -872,7 +872,7 @@ pub async fn text_lines(engine: Eng<'_>, id: i64) -> Res<Vec<opal_core::ocr::Tex
     let e = engine.inner().clone();
     blocking(move || {
         let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
-        let ocr = opal_core::ocr::native_ocr().map_err(s)?;
+        let ocr = opal_core::ocr::native_ocr(e.builtin_dir()).map_err(s)?;
         opal_core::ocr::lines_for(&e.store, ocr.as_ref(), &row.file.content_hash, &row.abs_path).map_err(s)
     })
     .await
@@ -1640,7 +1640,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
         packs,
         custom_models: active.is_none().then(|| dir.display().to_string()),
         models_dir: dir.display().to_string(),
-        ocr: if cfg!(target_os = "macos") { "Apple Vision" } else if cfg!(windows) { "Windows OCR" } else { "" },
+        ocr: if cfg!(target_os = "macos") { "Apple Vision" } else if cfg!(windows) { "Windows OCR" } else { "ocrs" },
         accelerator: opal_core::runtime::accelerator(),
         cores: opal_core::runtime::cores(),
         memory_bytes: memory,

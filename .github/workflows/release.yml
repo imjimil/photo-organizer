@@ -87,6 +87,6 @@ jobs:
 
             **Mac** (Apple silicon, macOS 13.4 or later): download the `.dmg`, open it and drag Opal to Applications.
             **Windows** (10 or 11, 64-bit): download the `-setup.exe` (or the `.msi`) and run it. Until the installer is code-signed, Windows SmartScreen may say it is unrecognized: choose More info ▸ Run anyway.
-            **Linux** (experimental, x86-64): the `.AppImage` or the `.deb`. Photos are found by what they show; the words in them aren't read yet.
+            **Linux** (experimental, x86-64): the `.AppImage` or the `.deb`. Text in photos is read in Latin script; install heif-dec, dcraw and ffmpeg for HEIC, RAW and video.
 
             On first launch Opal downloads its search models once (2.8 or 6.4 GB); after that it never goes online.

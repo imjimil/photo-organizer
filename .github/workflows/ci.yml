@@ -12,6 +12,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
+      # Linux reads text with ocrs: its two models, pinned as the app downloads them, for tests/ocr.rs.
+      - name: ffmpeg and the text reading models (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          d="$RUNNER_TEMP/ocr/ocrs"; mkdir -p "$d"
+          for f in text-detection.onnx text-recognition.onnx; do curl -sSfL -o "$d/$f" "https://ocrs-models.s3-accelerate.amazonaws.com/$f"; done
+          echo "OPAL_OCR_MODELS=$RUNNER_TEMP/ocr" >> "$GITHUB_ENV"
       - run: cargo test -p opal-core
       - run: cargo clippy -p opal-core --all-targets -- -D warnings
 

@@ -4,6 +4,8 @@
 mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(not(any(target_os = "macos", windows)))]
+mod linux;
 
 use std::path::Path;
 
@@ -90,19 +92,18 @@ pub fn dimensions(path: &Path) -> Result<(u32, u32)> {
 use macos as os;
 #[cfg(windows)]
 use windows as os;
+#[cfg(not(any(target_os = "macos", windows)))]
+use linux as os;
 
-#[cfg(any(target_os = "macos", windows))]
 fn os_open(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage> {
     os::open(path, max_edge).map_err(|e| image_err(path, e))
 }
 
-#[cfg(any(target_os = "macos", windows))]
 fn os_dimensions(path: &Path) -> Result<(u32, u32)> {
     os::dimensions(path).map_err(|e| image_err(path, e))
 }
 
 /// A video's poster frame, upright, longest edge at most `max_edge` when given.
-#[cfg(any(target_os = "macos", windows))]
 fn os_video(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage> {
     os::video_frame(path, max_edge).map_err(|e| image_err(path, e))
 }
@@ -131,27 +132,6 @@ pub fn video_frames(path: &Path, n: usize, max_edge: Option<u32>) -> Result<Vec<
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
 fn os_video_size(path: &Path) -> Result<(u32, u32)> {
     os::video_size(path).map_err(|e| image_err(path, e))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn os_video(path: &Path, _max_edge: Option<u32>) -> Result<DynamicImage> {
-    Err(image_err(path, "videos are not supported on this platform"))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn os_video_size(path: &Path) -> Result<(u32, u32)> {
-    Err(image_err(path, "videos are not supported on this platform"))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn os_open(path: &Path, _max_edge: Option<u32>) -> Result<DynamicImage> {
-    Err(image_err(path, "this format is not supported on this platform"))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn os_dimensions(path: &Path) -> Result<(u32, u32)> {
-    Err(image_err(path, "this format is not supported on this platform"))
 }

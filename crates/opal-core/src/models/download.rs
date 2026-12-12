@@ -24,7 +24,12 @@ impl ModelFile {
         dir.join(self.repo).join(self.path)
     }
 
+    /// A Hugging Face file at its pinned revision; a `rev` that is itself a URL is another host's folder (the
+    /// hash still pins the file).
     pub fn url(&self) -> String {
+        if self.rev.starts_with("https://") {
+            return format!("{}/{}", self.rev, self.path);
+        }
         format!("https://huggingface.co/{}/resolve/{}/{}", self.repo, self.rev, self.path)
     }
 }

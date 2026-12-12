@@ -115,3 +115,12 @@ fn real_download_in_small_chunks() {
     download(dir.path(), &small, &HttpFetch::with_chunk(100_000), &CancelToken::new(), &|_| {}).unwrap();
     assert!(missing(dir.path(), &small).is_empty());
 }
+
+#[test]
+fn a_file_from_another_host_downloads_from_there_into_its_own_folder() {
+    let f = ModelFile { repo: "ocrs", rev: "https://example.com/models", path: "a.onnx", size: 1, sha256: "" };
+    assert_eq!(f.url(), "https://example.com/models/a.onnx");
+    assert_eq!(f.dest(std::path::Path::new("/m")), std::path::Path::new("/m/ocrs/a.onnx"));
+    let hf = ModelFile { repo: "org/model", rev: "abc", path: "x.onnx", size: 1, sha256: "" };
+    assert_eq!(hf.url(), "https://huggingface.co/org/model/resolve/abc/x.onnx");
+}

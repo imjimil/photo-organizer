@@ -352,7 +352,15 @@ impl Engine {
 
     /// Bytes still to download; 0 means search and indexing can run (always 0 for the user's own models).
     pub fn missing_model_bytes(&self) -> u64 {
-        self.pack().map_or(0, |p| missing(&self.builtin_dir, p.files).iter().map(|f| f.size).sum())
+        missing(&self.builtin_dir, &self.needed_files()).iter().map(|f| f.size).sum()
+    }
+
+    /// What indexing needs downloaded: the pack's files, and on Linux the text reader's (it has no system OCR).
+    fn needed_files(&self) -> Vec<opal_core::models::download::ModelFile> {
+        let files = self.pack().map_or(&[][..], |p| p.files).to_vec();
+        #[cfg(target_os = "linux")]
+        let files = [files, opal_core::ocr::OCR_MODELS.to_vec()].concat();
+        files
     }
 
     /// Where built-in packs are downloaded.
@@ -377,8 +385,8 @@ impl Engine {
             let emit = |e: DownloadEvent| {
                 let _ = app.emit("model-download", e);
             };
-            let files = me.pack().map_or(&[][..], |p| p.files);
-            let result = download(&me.builtin_dir, files, &HttpFetch::default(), &cancel, &|p| {
+            let files = me.needed_files();
+            let result = download(&me.builtin_dir, &files, &HttpFetch::default(), &cancel, &|p| {
                 emit(DownloadEvent { file: p.file, done: p.done, total: p.total, error: None, finished: false })
             });
             *me.download.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -683,7 +691,7 @@ impl Engine {
         if self.missing_model_bytes() > 0 {
             return Ok(()); // browsing works after the scan; Tier 1 starts once Setup has downloaded the models
         }
-        let ocr = native_ocr().map_err(err)?;
+        let ocr = native_ocr(&self.builtin_dir).map_err(err)?;
         let cfg = self.config();
         let (text_id, image_id) = (cfg.text_model_id(), cfg.image_model_id());
         // Text already read by a fallback model is kept until the accurate model works again (next launch).

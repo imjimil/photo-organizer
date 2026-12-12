@@ -85,7 +85,7 @@ fn run() -> opal_core::error::Result<ExitCode> {
     let baseline = arg("--baseline").map_or_else(|| eval_dir.join("baseline.json"), PathBuf::from);
 
     let cfg = ModelConfig::load(&arg("--config").map_or_else(|| eval_dir.join("models.toml"), PathBuf::from))?;
-    let (text, image, ocr) = (load_text_embedder(&cfg, &models_dir)?, load_image_embedder(&cfg, &models_dir)?, native_ocr()?);
+    let (text, image, ocr) = (load_text_embedder(&cfg, &models_dir)?, load_image_embedder(&cfg, &models_dir)?, native_ocr(&models_dir)?);
     let store = Store::open(&db)?;
     store.add_source("eval", &library)?;
     let src = store.list_sources()?.into_iter().find(|s| s.path == library).expect("source just added");
