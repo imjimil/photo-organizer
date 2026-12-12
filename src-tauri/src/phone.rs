@@ -108,7 +108,7 @@ mod win {
         let imported = std::sync::Arc::new(AtomicUsize::new(0));
         let seen = imported.clone();
         let _ = op.SetProgress(&AsyncOperationProgressHandler::new(move |_, p| {
-            if let Some(p) = p {
+            if let Some(p) = &*p {
                 seen.store(p.ItemsImported as usize, Relaxed);
             }
             Ok(())
