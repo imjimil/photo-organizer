@@ -121,6 +121,7 @@ pub fn lines_for(store: &crate::store::Store, ocr: &dyn Ocr, h: &crate::types::C
     Ok(read.lines)
 }
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // the system engines' helpers
 pub(crate) fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
         Ok(())
@@ -130,6 +131,7 @@ pub(crate) fn require_file(path: &Path) -> Result<()> {
 }
 
 /// Lines in reading order (with their confidence) into one result.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub(crate) fn join_lines(lines: Vec<(TextLine, f32)>) -> OcrText {
     let confidence = if lines.is_empty() { 1.0 } else { lines.iter().map(|l| l.1).sum::<f32>() / lines.len() as f32 };
     let lines: Vec<TextLine> = lines.into_iter().map(|l| l.0).collect();
