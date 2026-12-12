@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { api, fullPath, isMac, revealLabel, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { timeLeft } from './lib/eta'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -106,6 +107,9 @@ export default function App() {
   const [sources, setSources] = useState<Source[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [status, setStatus] = useState<IndexStatus>(IDLE)
+  // When the current indexing phase started (and how far it was), for an honest time left.
+  const phaseMark = useRef<{ phase: string; t: number; done: number } | null>(null)
+  const [eta, setEta] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
   const [renaming, setRenaming] = useState<number | 'new' | null>(null)
   const [smartAlbums, setSmartAlbums] = useState<SmartAlbum[]>([])
@@ -400,6 +404,12 @@ export default function App() {
     })
     const offStatus = api.onIndexStatus((s) => {
       setStatus(s)
+      const m = phaseMark.current
+      const now = { t: Date.now(), done: s.done }
+      if (!s.running || s.paused || !m || m.phase !== s.phase || s.done < m.done) {
+        phaseMark.current = s.running && !s.paused ? { phase: s.phase, ...now } : null
+        setEta(null)
+      } else setEta(timeLeft(m, now, s.total))
       if (!s.running) {
         refreshMeta()
         // Looking for Takeout albums walks every folder: once a session, and after a folder is added or imported into.
@@ -1418,6 +1428,7 @@ export default function App() {
         themes={Array.isArray(themes) ? themes.length : 0}
         searching={searching}
         overview={overview}
+        eta={eta}
         status={status}
         models={models && !models.ready ? { missingBytes: models.missingBytes, progress: download.progress, downloading: download.running, error: download.error } : undefined}
         onDownload={startDownload}

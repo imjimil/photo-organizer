@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Indexing shows what you can search.** Newest photos are indexed first, and the sidebar says how many
+  photos search covers and about how long is left.
 - **Import from Apple Photos (Mac).** File ▸ Import from Photos Library… copies your originals in, from iCloud
   if needed, with favorites, albums and Live Photos.
 - **Google Takeout.** Add your Google Photos export as a folder: dates, places, favorites and descriptions

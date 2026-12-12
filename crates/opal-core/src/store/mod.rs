@@ -720,6 +720,7 @@ impl Store {
         } else {
             ""
         };
+        // Newest first, so search is useful early for the photos people look for most.
         // `MIN(i.id)` is the only aggregate, so SQLite takes `s.path` and `i.rel_path` from that one row; a second
         // aggregate (e.g. `MIN(i.rel_path)`) could pair one copy's folder with another copy's file name.
         let sql = format!(
@@ -731,7 +732,7 @@ impl Store {
              WHERE {VISIBLE} AND NOT EXISTS (
                SELECT 1 FROM stage_status t WHERE t.content_hash = i.content_hash AND t.stage = ?1
                  AND (t.status = 'failed' OR t.model_id IN (?2, ?4))) {needs_ocr}
-             GROUP BY i.content_hash ORDER BY first LIMIT ?3"
+             GROUP BY i.content_hash ORDER BY (SELECT COALESCE(f.taken_at, f.mtime) FROM images f WHERE f.id = first) DESC, first LIMIT ?3"
         );
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;

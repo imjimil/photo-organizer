@@ -9,6 +9,8 @@ interface Props {
   themes: number
   searching: boolean
   overview: Overview | null
+  /** "about 9 min left" for the current indexing phase, once it can be told. */
+  eta?: string | null
   status: IndexStatus
   albums: Album[]
   sources: Source[]
@@ -258,13 +260,18 @@ export function Sidebar(p: Props) {
           <div className="status-row">
             <span>
               {p.status.paused ?? PHASE[p.status.phase]}
-              {!p.status.paused && p.status.total > 0 && ` ${Math.floor((100 * p.status.done) / p.status.total)}%`}
+              {!p.status.paused && (p.eta ? `, ${p.eta}` : p.status.total > 0 && ` ${Math.floor((100 * p.status.done) / p.status.total)}%`)}
             </span>
             <button onClick={p.onPause}>Pause</button>
           </div>
           <div className="status-bar">
             <div style={{ transform: `scaleX(${p.status.total ? Math.max(0.02, p.status.done / p.status.total) : 0.02})` }} />
           </div>
+          {o && o.images > 0 && p.status.phase !== 'scanning' && (
+            <p className="status-note">
+              Search covers {o.seen.toLocaleString()} of {o.images.toLocaleString()} photos
+            </p>
+          )}
         </div>
       ) : p.status.error ? (
         <div className="status" role="alert">

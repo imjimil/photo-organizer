@@ -441,3 +441,16 @@ fn notes_are_searchable() {
     s.set_note(&b, "hi").unwrap();
     assert_eq!(q("hi"), vec![b], "short words match notes too");
 }
+
+#[test]
+fn indexing_takes_the_newest_photos_first() {
+    let store = opal_core::store::Store::open_in_memory().unwrap();
+    let src = store.add_source("lib", std::path::Path::new("/lib")).unwrap();
+    // Added oldest first (the scan's order), dated by file time: 2019, 2024, 2021.
+    for (rel, mtime) in [("old.jpg", 1_550_000_000), ("new.jpg", 1_710_000_000), ("mid.jpg", 1_620_000_000)] {
+        let h = opal_core::types::ContentHash::from_bytes(rel.as_bytes());
+        store.upsert_image(&opal_core::store::ImageFile { source_id: src.clone(), rel_path: rel.into(), content_hash: h, size: 1, mtime, width: Some(10), height: Some(10) }).unwrap();
+    }
+    let order: Vec<String> = store.pending(opal_core::types::Stage::Ocr, "m", 10).unwrap().iter().map(|w| w.abs_path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(order, ["new.jpg", "mid.jpg", "old.jpg"], "search is useful early for the photos people look for most");
+}

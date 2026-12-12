@@ -38,6 +38,10 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 - **Sidebar**: Library (Library, Favorites, Recently Added, Duplicates), Albums, Folders. The foot shows
   indexing (phase, %, Pause), or, until the search models are downloaded, "Smart search · Download". Browsing
   never waits for models; searching before they exist shows the download in place of results.
+  - Indexing takes the newest photos first, so search is useful early for the ones people look for most.
+  - Under the bar: "Search covers 3,200 of 12,400 photos" (photos whose last step, looking, is done). After a
+    minute in a phase, its % gives way to "about 9 min left" (whole minutes, rounded up; hours past 90 min);
+    it starts over with each phase and after a pause.
 - **Command palette** (⌘K / Ctrl+K, also View ▸ Command Palette…): go to any view, album or folder; switch
   layout, grouping, zoom, sidebar, appearance; add folder, rescan, settings, shortcuts. Prefix, word-start,
   substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
