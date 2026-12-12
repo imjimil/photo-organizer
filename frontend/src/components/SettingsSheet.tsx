@@ -145,9 +145,18 @@ function LibraryPage(p: Props) {
               key={s.id}
               title={s.name}
               detail={
-                <span className={s.online ? undefined : 'warn'} title={s.path}>
-                  {s.online ? s.path : `Not connected: ${s.path}`}
-                </span>
+                <>
+                  <span className={s.online ? undefined : 'warn'} title={s.path}>
+                    {s.online ? s.path : `Not connected: ${s.path}`}
+                  </span>
+                  {s.online && s.cloudOnly > 0 && (
+                    <span className="cloud-note">
+                      {s.cloudOnly === 1 ? '1 photo is' : `${s.cloudOnly.toLocaleString()} photos are`} only in the cloud, so Opal leaves{' '}
+                      {s.cloudOnly === 1 ? 'it' : 'them'} there. To include {s.cloudOnly === 1 ? 'it' : 'them'}, choose{' '}
+                      {isMac ? '“Keep Downloaded” in Finder' : '“Always keep on this device” in File Explorer'}.
+                    </span>
+                  )}
+                </>
               }
             >
               {confirm === s.id ? (

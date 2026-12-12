@@ -109,6 +109,11 @@ impl Drop for Scratch {
 
 /// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
 /// Light and color are left out: the models read what is in the photo, not how it is shown.
+/// Work whose file is here to read: one only in iCloud Drive or OneDrive stays waiting rather than be downloaded.
+fn on_this_device(work: Vec<WorkItem>) -> Vec<WorkItem> {
+    work.into_iter().filter(|w| std::fs::metadata(&w.abs_path).map_or(true, |m| !crate::library::cloud_only(&m))).collect()
+}
+
 /// Up to `n` frames of a video written as JPEGs in `dir`, with their times; none if it can't be read.
 fn frame_files(w: &WorkItem, n: usize, max_edge: Option<u32>, dir: &std::path::Path) -> Vec<(f64, std::path::PathBuf)> {
     let _ = std::fs::create_dir_all(dir);
@@ -144,6 +149,7 @@ impl Tier1<'_> {
 
         // With a degraded engine, text already read by its fallback is kept rather than read again.
         let work = self.store.pending_except(Stage::Ocr, self.ocr.engine_id(), &self.ocr.kept_engine(), usize::MAX)?;
+        let work = on_this_device(work);
         let mut meter = self.meter(Stage::Ocr, work.len(), on_progress);
         for chunk in work.chunks(OCR_CHUNK) {
             self.wait(cancel, &meter)?;
@@ -207,6 +213,7 @@ impl Tier1<'_> {
         }
 
         let work = self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?;
+        let work = on_this_device(work);
         let mut meter = self.meter(Stage::ImageEmbed, work.len(), on_progress);
         for chunk in work.chunks(IMAGE_CHUNK) {
             self.wait(cancel, &meter)?;
@@ -269,6 +276,7 @@ impl Tier1<'_> {
     fn find_faces(&self, pass: &FacePass, pool: &rayon::ThreadPool, scratch: &std::path::Path, cancel: &CancelToken, on_progress: &dyn Fn(Progress), stats: &mut Tier1Stats) -> Result<()> {
         let id = pass.finder.model_id();
         let work = self.store.pending(Stage::Faces, id, usize::MAX)?;
+        let work = on_this_device(work);
         let mut meter = self.meter(Stage::Faces, work.len(), on_progress);
         if meter.total == 0 {
             return Ok(());

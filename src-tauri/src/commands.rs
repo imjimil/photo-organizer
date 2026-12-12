@@ -890,6 +890,7 @@ pub struct SourceDto {
     path: String,
     online: bool,
     last_scan_at: Option<i64>,
+    cloud_only: usize,
 }
 
 #[tauri::command(async)]
@@ -899,7 +900,7 @@ pub fn sources(engine: Eng<'_>) -> Res<Vec<SourceDto>> {
         .list_sources()
         .map_err(s)?
         .into_iter()
-        .map(|x| SourceDto { id: x.id.0, name: x.name, path: x.path.to_string_lossy().into_owned(), online: x.online, last_scan_at: x.last_scan_at })
+        .map(|x| SourceDto { id: x.id.0, name: x.name, path: x.path.to_string_lossy().into_owned(), online: x.online, last_scan_at: x.last_scan_at, cloud_only: x.cloud_only })
         .collect())
 }
 

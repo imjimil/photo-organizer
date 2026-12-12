@@ -30,6 +30,8 @@ pub struct ScanReport {
     pub moved_or_copied: usize,
     pub missing: usize,
     pub failed: usize,
+    /// New photos that are only in iCloud Drive, OneDrive or another cloud folder: left there, not downloaded.
+    pub cloud_only: usize,
     /// Files that could not even be read (permissions, vanished mid-scan): `(rel_path, reason)`.
     pub errors: Vec<(String, String)>,
 }
@@ -39,6 +41,8 @@ pub(super) struct Entry {
     pub(super) abs: PathBuf,
     size: u64,
     pub(super) mtime: i64,
+    /// Only a placeholder on disk: reading it would download it from the cloud.
+    cloud: bool,
 }
 
 fn is_hidden(e: &walkdir::DirEntry) -> bool {
@@ -49,6 +53,30 @@ pub(crate) fn is_image(p: &Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Whether a file is only a placeholder for one in iCloud Drive, OneDrive, Dropbox or Google Drive: its details
+/// are on disk, its bytes are not, and opening it would download them. Reading its details (this) never does.
+pub fn cloud_only(meta: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const SF_DATALESS: u32 = 0x4000_0000;
+        meta.st_flags() & SF_DATALESS != 0
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const OFFLINE: u32 = 0x1000;
+        const RECALL_ON_OPEN: u32 = 0x4_0000;
+        const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+        meta.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = meta;
+        false
+    }
 }
 
 /// `p` under `root`, `/`-separated (`""` for the root itself), as rows store it.
@@ -68,7 +96,7 @@ pub(super) fn list(root: &Path) -> (Vec<Entry>, Vec<(String, String)>) {
             }
             let meta = e.metadata().map_err(|err| (Some(e.path().to_path_buf()), err.to_string()))?;
             let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-            Ok(rel_of(root, e.path()).map(|rel| Entry { rel, abs: e.path().to_path_buf(), size: meta.len(), mtime }))
+            Ok(rel_of(root, e.path()).map(|rel| Entry { rel, abs: e.path().to_path_buf(), size: meta.len(), mtime, cloud: cloud_only(&meta) }))
         });
         match read {
             Ok(entry) => entries.extend(entry),
@@ -114,6 +142,16 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     let (entries, unreadable) = list(&source.path);
     for e in entries {
         seen.insert(e.rel.clone());
+        if e.cloud {
+            // Present (so never "missing"), but not opened: a known photo keeps its row and thumbnail as they are,
+            // and a new one waits until it's kept on this device.
+            if store.known_file(&source.id, &e.rel)?.is_some() {
+                report.unchanged += 1;
+            } else {
+                report.cloud_only += 1;
+            }
+            continue;
+        }
         match store.known_file(&source.id, &e.rel)? {
             Some((size, mtime, h, meta_v)) if size == e.size && mtime == e.mtime => {
                 report.unchanged += 1;
@@ -209,7 +247,7 @@ pub fn scan_source(store: &Store, source: &Source, thumbs: &Path, cancel: &Cance
     // What could not be read this time was not seen, but is not gone either (a locked folder, a network hiccup).
     report.missing = store.mark_missing(&source.id, &|rel| seen.contains(rel) || unreadable.iter().any(|(p, _)| under(rel, p)))?;
     report.errors.extend(unreadable);
-    store.set_source_scanned(&source.id)?;
+    store.set_source_scanned(&source.id, report.cloud_only)?;
     tracing::info!(source = %source.name, added = report.added, missing = report.missing, failed = report.failed, "scan finished");
     Ok(report)
 }

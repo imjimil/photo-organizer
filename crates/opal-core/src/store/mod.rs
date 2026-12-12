@@ -26,7 +26,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords. 3: notes and Opal's own values from sidecars.
 pub const META_VERSION: i64 = 4; // 4: Google Takeout sidecars
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql"), include_str!("migrate_21.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -73,6 +73,8 @@ pub struct Source {
     pub enabled: bool,
     pub online: bool,
     pub last_scan_at: Option<i64>,
+    /// New photos only in the cloud at the last scan (left there, not downloaded).
+    pub cloud_only: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -327,7 +329,7 @@ impl Store {
 
     pub fn list_sources(&self) -> Result<Vec<Source>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT id, name, path, enabled, online, last_scan_at FROM sources ORDER BY created_at")?;
+        let mut stmt = conn.prepare("SELECT id, name, path, enabled, online, last_scan_at, cloud_only FROM sources ORDER BY created_at")?;
         let rows = stmt.query_map([], |r| {
             Ok(Source {
                 id: SourceId(r.get(0)?),
@@ -336,6 +338,7 @@ impl Store {
                 enabled: r.get(3)?,
                 online: r.get(4)?,
                 last_scan_at: r.get(5)?,
+                cloud_only: r.get::<_, i64>(6)? as usize,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -346,8 +349,8 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_source_scanned(&self, id: &SourceId) -> Result<()> {
-        self.conn().execute("UPDATE sources SET last_scan_at = ?, online = 1 WHERE id = ?", params![now(), id.0])?;
+    pub fn set_source_scanned(&self, id: &SourceId, cloud_only: usize) -> Result<()> {
+        self.conn().execute("UPDATE sources SET last_scan_at = ?, online = 1, cloud_only = ? WHERE id = ?", params![now(), cloud_only as i64, id.0])?;
         Ok(())
     }
 

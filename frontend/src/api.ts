@@ -225,6 +225,8 @@ export interface Source {
   path: string
   online: boolean
   lastScanAt: number | null
+  /** New photos only in iCloud Drive, OneDrive or another cloud folder at the last scan: not downloaded. */
+  cloudOnly: number
 }
 
 export interface IndexStatus {

@@ -101,6 +101,23 @@ from a folder inside the destination is refused.
 One import runs at a time, shown in a bar with its progress and Stop; Stop ends it between files (whole files
 only) and reports what was copied. Ctrl+Shift+I on Windows (mapped in `KEY_COMMANDS`, as there is no menu bar).
 
+## Cloud folders
+
+iCloud Drive, OneDrive, Dropbox and Google Drive keep some files only in the cloud, with a placeholder on disk.
+Opal never opens a placeholder, because opening it downloads the file. On the Mac it checks the `SF_DATALESS`
+flag; on Windows, the offline and recall-on-access attributes. Neither check reads the file.
+
+- A new placeholder isn't added. Settings ▸ Folders says, under that folder's path: "312 photos are only in the
+  cloud, so Opal leaves them there. To include them, choose "Keep Downloaded" in Finder" ("Always keep on this
+  device" in File Explorer on Windows).
+- A photo that's already in the library and has been freed up by the provider stays in the library, with its
+  thumbnail, marks and search data. It isn't "missing".
+- Indexing skips placeholders and leaves them waiting until the file is on this device.
+
+The sidebar's status also counts photos that couldn't be read separately from work that's left. With only
+failures left it says "3 photos couldn't be read · Review", which opens the attention list, never a Resume that
+has nothing to do.
+
 ## Rotate
 
 Non-destructive: quarter turns per content (`marks.turns`), never written to the file. ⌘[ and ⌘] (Ctrl on

@@ -557,8 +557,9 @@ export const mock: Api = {
     // `?first` previews first run: no folders yet.
     if (new URLSearchParams(location.search).has('first')) return []
     return [
-      { id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1 },
-      { id: 's2', name: 'Instagram saves', path: '/Volumes/Archive/Instagram saves', online: false, lastScanAt: 1 },
+      { id: 's1', name: 'demo_photos', path: '/Users/me/Downloads/demo_photos', online: true, lastScanAt: 1, cloudOnly: 0 },
+      { id: 's3', name: 'iCloud Photos', path: '/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Photos', online: true, lastScanAt: 1, cloudOnly: 312 },
+      { id: 's2', name: 'Instagram saves', path: '/Volumes/Archive/Instagram saves', online: false, lastScanAt: 1, cloudOnly: 0 },
     ]
   },
   addSource: async () => {},

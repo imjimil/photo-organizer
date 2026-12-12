@@ -335,3 +335,27 @@ fn an_unreadable_folder_hides_none_of_its_photos() {
     assert_eq!(r.errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["trip"]);
     assert_eq!(store.stats("txt", "img").unwrap().images, 4);
 }
+
+/// A file that lives only in OneDrive or iCloud Drive is never read (that would download it), and a known photo
+/// that the provider moved off the disk is still in the library, not "missing".
+#[cfg(windows)]
+#[test]
+fn cloud_only_files_are_counted_not_downloaded_or_lost() {
+    let (_d, store, src) = setup();
+    assert_eq!(scan(&store, &src).added, 3);
+    let offline = |p: &std::path::Path| assert!(std::process::Command::new("attrib").arg("+O").arg(p).status().unwrap().success());
+    offline(&src.path.join("q0.png")); // a known photo, freed up by the provider
+    write_png(&src.path.join("new.png"), 8, 8, 9);
+    offline(&src.path.join("new.png")); // a new photo that is only in the cloud
+    let r = scan(&store, &src);
+    assert_eq!((r.added, r.missing, r.cloud_only), (0, 0, 1), "{r:?}");
+    assert_eq!(store.recent_images(10).unwrap().len(), 3);
+    assert_eq!(store.list_sources().unwrap()[0].cloud_only, 1, "Settings can say so");
+}
+
+#[test]
+fn a_normal_file_is_not_cloud_only() {
+    let (_d, _store, src) = setup();
+    let meta = std::fs::metadata(src.path.join("q0.png")).unwrap();
+    assert!(!opal_core::library::cloud_only(&meta));
+}

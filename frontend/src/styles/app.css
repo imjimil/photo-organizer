@@ -3265,3 +3265,11 @@ button.stat {
   white-space: pre-wrap;
   text-align: left;
 }
+
+/* Under a folder's path: why some of its photos aren't in the library yet, and how to include them. */
+.list-row .detail .cloud-note {
+  display: block;
+  margin-top: 3px;
+  white-space: normal;
+  color: var(--label-2);
+}
