@@ -189,6 +189,16 @@ The Mac has no "Use the Neural Engine and GPU" switch. With these models, Core M
 and measures no faster than the CPU. A saved "on" from an earlier version is ignored there. Windows keeps
 DirectML.
 
+## Accessibility
+
+- **Dialogs** (sheets, Settings, Welcome) keep Tab inside while open, take focus themselves so their name is
+  read, and give focus back to where it was when they close.
+- **Tiles** are read as name, day, then what their marks show: "IMG_0001.jpg, Tue, Nov 17, Live Photo, burst of
+  5, 4 stars, favorite, pick" (`lib/tileLabel.ts`).
+- **Reduce transparency** (macOS Accessibility, or Windows with transparency effects off): every glass surface
+  turns solid and nothing blurs. Check both looks with it on.
+- **Announcements:** toasts, the import and export bars, and indexing progress are live regions.
+
 ## Bursts
 
 Shots from one camera (same make and model), 2 seconds or less apart, that look alike (image cosine ≥ 0.92)

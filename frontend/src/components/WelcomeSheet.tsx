@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
+import { useFocusTrap } from '../lib/focusTrap'
 import { isMac } from '../api'
 import { Icon, type IconName } from './Icon'
 
@@ -11,6 +12,8 @@ const ROWS: [IconName, string, string][] = [
 
 /** First run, Apple style: what Opal does in four rows, the one-time download said up front, one button. */
 export function WelcomeSheet({ missingBytes, onContinue }: { missingBytes: number; onContinue: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  useFocusTrap(box)
   useEffect(() => {
     // Return presses the default button, as in a native sheet; Escape closes it too.
     const key = (e: KeyboardEvent) => (e.key === 'Escape' || e.key === 'Enter') && onContinue()
@@ -19,7 +22,7 @@ export function WelcomeSheet({ missingBytes, onContinue }: { missingBytes: numbe
   }, [onContinue])
   return (
     <div className="sheet-backdrop welcome-backdrop">
-      <div className="sheet welcome-sheet" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+      <div ref={box} className="sheet welcome-sheet" role="dialog" aria-modal="true" aria-labelledby="welcome-title" tabIndex={-1}>
         <img className="welcome-glyph" src="/favicon.svg" alt="" draggable={false} />
         <h1 id="welcome-title">Welcome to Opal</h1>
         <ul>

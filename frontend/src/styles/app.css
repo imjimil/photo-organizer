@@ -3361,3 +3361,9 @@ button.stat {
     background: rgb(0 0 0 / 0.72);
   }
 }
+
+/* A dialog takes focus itself on opening (for its name to be read); the ring belongs to its controls. */
+.sheet:focus,
+.prefs:focus {
+  outline: none;
+}

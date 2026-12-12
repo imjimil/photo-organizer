@@ -1,7 +1,8 @@
-import { packFacts } from '../lib/packs'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, isMac, revealLabel, type Backup, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
 import { whenLabel } from '../lib/dates'
+import { useFocusTrap } from '../lib/focusTrap'
+import { packFacts } from '../lib/packs'
 import { Icon, type IconName } from './Icon'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -64,6 +65,8 @@ const SPEEDS: { id: IndexSpeed; label: string; hint: string }[] = [
 /** Settings window: everyday choices first, the machine-level ones under Advanced. */
 export function SettingsSheet(p: Props) {
   const { page, onPage: setPage, onClose } = p
+  const box = useRef<HTMLDivElement>(null)
+  useFocusTrap(box)
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', key)
@@ -73,7 +76,7 @@ export function SettingsSheet(p: Props) {
   const title = PAGES.find((x) => x.id === page)!.label
   return (
     <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
-      <div className="prefs" role="dialog" aria-modal="true" aria-label="Settings">
+      <div ref={box} className="prefs" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
         <nav className="prefs-nav" aria-label="Settings sections">
           {PAGES.map((x, i) => (
             <div key={x.id}>

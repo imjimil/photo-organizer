@@ -1,3 +1,4 @@
+import { tileLabel } from '../lib/tileLabel'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { api, showsOriginal, type Card } from '../api'
 import { durationLabel } from '../lib/facts'
@@ -364,7 +365,7 @@ const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOp
       style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
       tabIndex={0}
       role="button"
-      aria-label={card.name}
+      aria-label={tileLabel(card)}
       aria-pressed={selected}
       data-id={card.id}
       data-index={index}
@@ -457,7 +458,7 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
       style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
       tabIndex={0}
       role="button"
-      aria-label={card.name}
+      aria-label={tileLabel(card)}
       aria-pressed={selected}
       data-id={card.id}
       data-index={index}
