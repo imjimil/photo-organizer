@@ -118,6 +118,13 @@ The sidebar's status also counts photos that couldn't be read separately from wo
 failures left it says "3 photos couldn't be read · Review", which opens the attention list, never a Resume that
 has nothing to do.
 
+- **Suggested on first run:** under Add Folder…, chips for the folders that likely hold photos and exist on this
+  computer: Pictures, iCloud Drive, and Dropbox, Google Drive (its My Drive), OneDrive or Box under
+  `~/Library/CloudStorage` on the Mac; on Windows, Pictures, OneDrive (from its `OneDrive` variable), Dropbox and
+  Google Drive. A chip opens the folder picker there: choosing in the picker is what gives a sandboxed build access.
+  Folders already added, or inside one, aren't offered. The sandboxed build sees only its own container, so it
+  shows none.
+
 ## Rotate
 
 Non-destructive: quarter turns per content (`marks.turns`), never written to the file. ⌘[ and ⌘] (Ctrl on

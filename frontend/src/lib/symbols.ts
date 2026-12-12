@@ -47,6 +47,7 @@ const SF: Record<IconName, string> = {
   compare: 'rectangle.split.2x1',
   shuffle: 'shuffle',
   paw: 'pawprint',
+  cloud: 'icloud',
   person: 'person',
   pin: 'mappin.and.ellipse',
   sort: 'arrow.up.arrow.down',

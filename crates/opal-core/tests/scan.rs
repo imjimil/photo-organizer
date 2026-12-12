@@ -359,3 +359,41 @@ fn a_normal_file_is_not_cloud_only() {
     let meta = std::fs::metadata(src.path.join("q0.png")).unwrap();
     assert!(!opal_core::library::cloud_only(&meta));
 }
+
+#[test]
+fn suggested_folders_are_the_ones_that_exist_and_arent_added() {
+    use opal_core::library::suggested_folders;
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    for d in ["Pictures", "Library/Mobile Documents/com~apple~CloudDocs", "Library/CloudStorage/Dropbox", "Library/CloudStorage/GoogleDrive-someone@example.com/My Drive", "Library/CloudStorage/OneDrive-Personal"] {
+        std::fs::create_dir_all(h.join(d)).unwrap();
+    }
+    let added = [h.join("Library/CloudStorage/Dropbox")];
+    let got: Vec<(String, std::path::PathBuf)> = suggested_folders(h, None, &added).into_iter().map(|f| (f.name, f.path)).collect();
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            got,
+            [
+                ("Pictures".to_string(), h.join("Pictures")),
+                ("iCloud Drive".to_string(), h.join("Library/Mobile Documents/com~apple~CloudDocs")),
+                ("Google Drive".to_string(), h.join("Library/CloudStorage/GoogleDrive-someone@example.com/My Drive")),
+                ("OneDrive".to_string(), h.join("Library/CloudStorage/OneDrive-Personal")),
+            ]
+        );
+    }
+    // A folder inside one already added is covered by it.
+    assert!(suggested_folders(h, None, &[h.to_path_buf()]).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn suggested_folders_on_windows_read_onedrive_from_its_variable() {
+    use opal_core::library::suggested_folders;
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    for d in ["Pictures", "Dropbox", "OneDrive - Contoso"] {
+        std::fs::create_dir_all(h.join(d)).unwrap();
+    }
+    let names: Vec<String> = suggested_folders(h, Some(&h.join("OneDrive - Contoso")), &[]).into_iter().map(|f| f.name).collect();
+    assert_eq!(names, ["Pictures", "OneDrive", "Dropbox"]);
+}

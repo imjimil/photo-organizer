@@ -5,6 +5,7 @@ pub mod decode;
 pub mod dupes;
 mod import;
 pub mod meta;
+mod suggest;
 pub mod takeout;
 pub mod xmp;
 mod scan;
@@ -19,6 +20,7 @@ pub use scan::{cloud_only, scan_source, ScanReport, IMAGE_EXTENSIONS};
 pub use thumbs::{cropped, ensure_display, ensure_edited, forget_copies, thumbnail_path, trim_borders, turned};
 /// Longest edge of grid thumbnails.
 pub use scan::THUMB_EDGE;
+pub use suggest::{suggested_folders, Suggested};
 pub use watch::Watcher;
 
 /// Video formats both platforms' system frameworks can read (AVFoundation, Windows media).

@@ -581,6 +581,11 @@ export const mock: Api = {
   startIndex: async () => {},
   cancelIndex: async () => {},
   reveal: async () => {},
+  suggestedFolders: async () => [
+    { name: 'Pictures', path: '/Users/me/Pictures', cloud: false },
+    { name: 'iCloud Drive', path: '/Users/me/Library/Mobile Documents/com~apple~CloudDocs', cloud: true },
+    { name: 'Dropbox', path: '/Users/me/Library/CloudStorage/Dropbox', cloud: true },
+  ],
   pickFolder: async (title) => (title?.includes('models') ? '/Users/me/my-models' : title?.startsWith('Import') ? '/Volumes/EOS_DIGITAL' : null),
   onIndexStatus(cb) {
     listeners.add(cb)

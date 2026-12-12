@@ -1,6 +1,6 @@
 import { expandBurst, type OpenBurst } from './lib/bursts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type SuggestedFolder, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { timeLeft } from './lib/eta'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
@@ -189,6 +189,8 @@ export default function App() {
   const openTagged = searching ? (tags.find(([t]) => tagQuery(t) === query.trim())?.[0] ?? null) : null
   const grouped = !searching && !similarTo && sort.kind === 'newest' && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
   const [openBurst, setOpenBurst] = useState<OpenBurst | null>(null)
+  /** Folders that likely hold photos, offered on the first-run screen. */
+  const [suggested, setSuggested] = useState<SuggestedFolder[]>([])
   const shown = useMemo(
     () => expandBurst(similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards, openBurst),
     [similarTo, searching, result, grouped, cards, openBurst],
@@ -792,8 +794,8 @@ export default function App() {
     )
   }
 
-  const addFolder = async () => {
-    const path = await api.pickFolder()
+  const addFolder = async (from?: string) => {
+    const path = await api.pickFolder(undefined, from)
     if (!path) return
     try {
       await api.addSource(path)
@@ -1440,6 +1442,10 @@ export default function App() {
           ? count(overview.images)
           : count(cards.length, more)
   const noSources = sources !== null && sources.length === 0
+  useEffect(() => {
+    // Only set after awaiting the backend.
+    if (noSources) api.suggestedFolders().then(setSuggested, () => setSuggested([]))
+  }, [noSources])
   const sel = [...selection]
   const allSelFav = sel.length > 0 && sel.every((id) => shown.find((c) => c.id === id)?.favorite)
 
@@ -1516,7 +1522,7 @@ export default function App() {
             ],
           })
         }
-        onAddFolder={addFolder}
+        onAddFolder={() => void addFolder()}
         onPause={() => void api.cancelIndex()}
         onResume={() => void api.startIndex()}
         onAttention={openAttention}
@@ -1742,7 +1748,7 @@ export default function App() {
 
         <div ref={scroller} className={timeline ? 'scroller with-timeline' : 'scroller'} style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
           {noSources ? (
-            <Welcome dropping={dropping} onAdd={addFolder} />
+            <Welcome dropping={dropping} suggested={suggested} onAdd={(from) => void addFolder(from)} />
           ) : searching && searchError && models && !models.ready ? (
             <Setup
               missingBytes={models.missingBytes}
@@ -2044,7 +2050,7 @@ export default function App() {
               })
               .catch((e) => toast(String(e)))
           }}
-          onAddFolder={addFolder}
+          onAddFolder={() => void addFolder()}
           onRemoveFolder={(s) => void removeFolder(s)}
           onRescan={() => {
             api.startIndex()

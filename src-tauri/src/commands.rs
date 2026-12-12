@@ -931,6 +931,16 @@ pub fn sources(engine: Eng<'_>) -> Res<Vec<SourceDto>> {
         .collect())
 }
 
+/// Folders that likely hold photos and aren't added yet, for Add Folder (sandboxed, home is the app's container,
+/// so there are none and the picker is offered alone).
+#[tauri::command(async)]
+pub fn suggested_folders(app: AppHandle, engine: Eng<'_>) -> Res<Vec<opal_core::library::Suggested>> {
+    let home = app.path().home_dir().map_err(s)?;
+    let added: Vec<std::path::PathBuf> = engine.store.list_sources().map_err(s)?.into_iter().map(|x| x.path).collect();
+    let onedrive = std::env::var_os("OneDrive").map(std::path::PathBuf::from);
+    Ok(opal_core::library::suggested_folders(&home, onedrive.as_deref(), &added))
+}
+
 #[tauri::command(async)]
 pub fn add_source(app: AppHandle, engine: Eng<'_>, path: String) -> Res<()> {
     let p = Path::new(&path);

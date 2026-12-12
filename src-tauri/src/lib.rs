@@ -93,6 +93,7 @@ pub fn run() {
             commands::display_image,
             commands::similar,
             commands::sources,
+            commands::suggested_folders,
             commands::add_source,
             commands::remove_source,
             commands::overview,

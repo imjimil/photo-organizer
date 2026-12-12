@@ -302,6 +302,13 @@ export interface ModelInfo {
 }
 
 /** A set of search models (Best, Compact) Opal can download and switch between. */
+export interface SuggestedFolder {
+  name: string
+  path: string
+  /** A cloud drive's folder: some photos may be online only. */
+  cloud: boolean
+}
+
 export interface PackInfo {
   id: string
   name: string
@@ -474,7 +481,9 @@ export interface Api {
   removeModelPack(id: string): Promise<number>
   cancelDownload(): Promise<void>
   onModelDownload(cb: (e: DownloadEvent) => void): () => void
-  pickFolder(title?: string): Promise<string | null>
+  pickFolder(title?: string, from?: string): Promise<string | null>
+  /** Folders that likely hold photos and aren't added yet (none in the sandboxed build). */
+  suggestedFolders(): Promise<SuggestedFolder[]>
   /** The folder exports go to when none was chosen yet (Pictures). */
   defaultExportDir(): Promise<string>
   exportEstimate(ids: number[], options: ExportOptions): Promise<number>
@@ -582,6 +591,7 @@ const tauri: Api = {
   removeFromAlbum: (album, ids) => invoke('remove_from_album', { album, ids }),
   sources: () => invoke('sources'),
   addSource: (path) => invoke('add_source', { path }),
+  suggestedFolders: () => invoke('suggested_folders'),
   removeSource: (id) => invoke('remove_source', { id }),
   overview: () => invoke('overview'),
   startIndex: () => invoke('start_index'),
@@ -597,9 +607,9 @@ const tauri: Api = {
     const off = listen<DownloadEvent>('model-download', (e) => cb(e.payload))
     return () => void off.then((f) => f())
   },
-  async pickFolder(title = 'Choose a photo folder') {
+  async pickFolder(title = 'Choose a photo folder', from?: string) {
     const { open } = await import('@tauri-apps/plugin-dialog')
-    const picked = await open({ directory: true, title })
+    const picked = await open({ directory: true, title, defaultPath: from })
     return typeof picked === 'string' ? picked : null
   },
   async defaultExportDir() {

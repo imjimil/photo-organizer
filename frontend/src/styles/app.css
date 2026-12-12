@@ -3367,3 +3367,38 @@ button.stat {
 .prefs:focus {
   outline: none;
 }
+
+/* First run: folders that likely hold photos, one click from the picker opened there. */
+.welcome .suggested {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.welcome .suggested-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px 0 9px;
+  border: 0;
+  border-radius: 13px;
+  color: var(--label);
+  font: inherit;
+  font-size: 12px;
+  background: var(--fill);
+  cursor: default;
+  transition: background var(--t-fast);
+}
+
+.welcome .suggested-folder:hover {
+  background: var(--fill-2);
+}
+
+.welcome .suggested-folder .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
