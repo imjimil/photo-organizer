@@ -110,6 +110,24 @@ impl Store {
         })
     }
 
+    /// Photos library items already imported: Photos' id → content.
+    pub fn photos_imported(&self) -> Result<std::collections::HashMap<String, ContentHash>> {
+        let conn = self.conn();
+        let mut q = conn.prepare("SELECT local_id, content_hash FROM photos_imported")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, ContentHash(r.get(1)?))))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn remember_photos_imported(&self, items: &[(String, ContentHash)]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for (id, h) in items {
+            tx.execute("INSERT OR REPLACE INTO photos_imported (local_id, content_hash) VALUES (?, ?)", params![id, h.0])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn set_favorite(&self, hashes: &[ContentHash], on: bool) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;

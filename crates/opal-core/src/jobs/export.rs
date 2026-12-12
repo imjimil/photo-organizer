@@ -78,7 +78,7 @@ fn one(store: &Store, id: &ImageId, index: usize, opts: &ExportOptions, dest: &P
     let stem = match &opts.naming {
         Naming::Original => src.file_stem().map_or_else(|| "Photo".to_string(), |s| s.to_string_lossy().into_owned()),
         Naming::DateTime => Local.timestamp_opt(row.taken_at.unwrap_or(row.file.mtime), 0).earliest().map_or_else(|| "Photo".into(), |d| d.format("%Y-%m-%d %H.%M.%S").to_string()),
-        Naming::Title(t) => format!("{} {}", t.trim(), index + 1),
+        Naming::Title(t) => format!("{} {}", safe_name(t), index + 1),
     };
     let copy = matches!(opts.format, Format::Original) || is_video(src);
     let ext = match opts.format {
@@ -87,7 +87,8 @@ fn one(store: &Store, id: &ImageId, index: usize, opts: &ExportOptions, dest: &P
         Format::Png => "png".into(),
         Format::Original => unreachable!(),
     };
-    let motion = row.live.as_ref().filter(|_| opts.live_video && !is_video(src));
+    // A motion file carries the place as well and is copied as it is: without location, it stays behind.
+    let motion = row.live.as_ref().filter(|_| opts.live_video && !is_video(src) && (opts.location || copy));
     // A free name for the still, and for its motion beside it.
     let base = free_name(dest, &stem, &ext, motion.map(|m| ext_of(m)).as_deref());
     let still = with_ext(&base, &ext);
@@ -118,14 +119,34 @@ fn free_name(dest: &Path, stem: &str, ext: &str, motion_ext: Option<&str>) -> Pa
 fn write_new(to: &Path, bytes: &[u8]) -> Result<()> {
     let part = to.with_file_name(format!("{}.opal-part", to.file_name().unwrap_or_default().to_string_lossy()));
     std::fs::write(&part, bytes)?;
-    if to.exists() {
-        let _ = std::fs::remove_file(&part);
-        return Err(Error::InvalidInput(format!("{} appeared while exporting", to.display())));
+    let taken = || Error::InvalidInput(format!("{} appeared while exporting", to.display()));
+    // A hard link fails if the name is taken, where a rename would replace it.
+    match std::fs::hard_link(&part, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&part);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(&part);
+            Err(taken())
+        }
+        // No hard links (FAT and exFAT drives): check, then rename.
+        Err(_) if to.exists() => {
+            let _ = std::fs::remove_file(&part);
+            Err(taken())
+        }
+        Err(_) => std::fs::rename(&part, to).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            e.into()
+        }),
     }
-    std::fs::rename(&part, to).inspect_err(|_| {
-        let _ = std::fs::remove_file(&part);
-    })?;
-    Ok(())
+}
+
+/// A title as a file name: path separators and what Windows refuses become '-', no dots or spaces at the ends.
+fn safe_name(title: &str) -> String {
+    let s: String = title.chars().map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '-' } else { c }).collect();
+    let s = s.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if s.is_empty() { "Photo".into() } else { s.to_string() }
 }
 
 /// The picture as it should look (its edits, at the size asked), encoded with the metadata asked for.

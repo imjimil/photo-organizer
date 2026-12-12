@@ -582,37 +582,58 @@ pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: Stri
                 let all = crate::photokit::assets();
                 let total = unsafe { all.count() };
                 let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false };
-                let mut by_id: HashMap<String, ContentHash> = HashMap::new();
+                // What earlier runs brought in is skipped before downloading anything.
+                let mut by_id = e.store.photos_imported().map_err(s)?;
                 let mut favorites = Vec::new();
-                let mut start = 0;
-                while start < total && !dto.stopped {
-                    let batch = stage.join(start.to_string());
-                    for i in start..(start + 100).min(total) {
-                        if cancel.is_cancelled() {
-                            dto.stopped = true;
-                            break;
-                        }
+                // A batch is staged, imported like a camera card, then deleted: at most 100 items or 2 GB at a time.
+                let mut batch: Vec<(String, ContentHash, std::path::PathBuf)> = Vec::new();
+                let mut bytes = 0u64;
+                let flush = |batch: &mut Vec<(String, ContentHash, std::path::PathBuf)>, dto: &mut ImportDto| -> Res<()> {
+                    if batch.is_empty() {
+                        return Ok(());
+                    }
+                    let r = opal_core::library::import(&e.store, &stage, &to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
+                    dto.copied += r.copied;
+                    dto.already += r.already;
+                    let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
+                    let done: Vec<_> = batch.drain(..).filter(|(_, _, p)| !failed.contains(p)).map(|(id, h, _)| (id, h)).collect();
+                    e.store.remember_photos_imported(&done).map_err(s)?;
+                    dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
+                    let _ = std::fs::remove_dir_all(&stage);
+                    Ok(())
+                };
+                for i in 0..total {
+                    if cancel.is_cancelled() {
+                        dto.stopped = true;
+                        break;
+                    }
+                    objc2::rc::autoreleasepool(|_| {
                         let asset = unsafe { all.objectAtIndex(i) };
-                        match crate::photokit::export(&asset, &batch.join(i.to_string())) {
+                        if by_id.contains_key(&crate::photokit::id(&asset)) {
+                            return;
+                        }
+                        match crate::photokit::export(&asset, &stage.join(i.to_string()), &|| cancel.is_cancelled()) {
                             Ok(x) => {
                                 if let Some(h) = x.files.first().and_then(|f| ContentHash::from_file(f).ok()) {
                                     if x.favorite {
                                         favorites.push(h.clone());
                                     }
-                                    by_id.insert(x.id, h);
+                                    bytes += x.files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>();
+                                    by_id.insert(x.id.clone(), h.clone());
+                                    batch.push((x.id, h, x.files[0].clone()));
                                 }
                             }
+                            Err(_) if cancel.is_cancelled() => {}
                             Err(why) => dto.failed.push(format!("Photo {} of {total}: {why}", i + 1)),
                         }
-                        let _ = tauri::Emitter::emit(&app, "import-progress", (i + 1, total));
+                    });
+                    let _ = tauri::Emitter::emit(&app, "import-progress", (i + 1, total));
+                    if batch.len() >= 100 || bytes >= 2 << 30 {
+                        flush(&mut batch, &mut dto)?;
+                        bytes = 0;
                     }
-                    let r = opal_core::library::import(&e.store, &batch, &to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
-                    dto.copied += r.copied;
-                    dto.already += r.already;
-                    dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.display())));
-                    let _ = std::fs::remove_dir_all(&batch);
-                    start += 100;
                 }
+                flush(&mut batch, &mut dto)?;
                 let _ = std::fs::remove_dir_all(&stage);
                 // Favorites and albums, by content: they apply as soon as the scan reaches the files.
                 e.store.set_favorite(&favorites, true).map_err(s)?;
@@ -1562,7 +1583,6 @@ pub fn set_edit_labels(app: AppHandle, undo: Option<String>, redo: Option<String
     if let Some(items) = app.try_state::<crate::menu::EditItems>() {
         for (item, verb, label) in [(&items.undo, "Undo", undo), (&items.redo, "Redo", redo)] {
             item.set_text(label.as_deref().map_or_else(|| verb.to_string(), |l| format!("{verb} {l}"))).map_err(s)?;
-            item.set_enabled(label.is_some()).map_err(s)?;
         }
     }
     #[cfg(not(target_os = "macos"))]

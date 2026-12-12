@@ -131,10 +131,17 @@ export function ExportSheet({ cards, onClose, onExport }: { cards: Card[]; onClo
               <Switch label="Include edits" detail="Crop, turns, and light and color" checked={o.edits} onChange={(edits) => set({ edits })} />
               <Switch label="Include location" checked={o.location} onChange={(location) => set({ location })} />
               <Switch label="Include details" detail={o.format === 'png' ? 'Date taken and camera' : 'Date taken, camera, rating, tags and note'} checked={o.metadata} onChange={(metadata) => set({ metadata })} />
-              {lives && <Switch label="Include Live Photo motion" detail="Saved beside the photo, under the same name" checked={o.liveVideo} onChange={(liveVideo) => set({ liveVideo })} />}
+              {lives && (
+                <Switch
+                  label="Include Live Photo motion"
+                  detail={o.location ? 'Saved beside the photo, under the same name' : 'Left out without location: the motion holds the place too'}
+                  checked={o.liveVideo && o.location}
+                  onChange={(liveVideo) => set({ liveVideo, ...(liveVideo && { location: true }) })}
+                />
+              )}
             </div>
           )}
-          {videos > 0 && !copying && <p className="muted export-note">{videos === 1 ? 'The video is copied as it is.' : 'Videos are copied as they are.'}</p>}
+          {videos > 0 && !copying && <p className="muted export-note">{(videos === 1 ? 'The video is copied as it is' : 'Videos are copied as they are') + (o.location ? '.' : ', place included.')}</p>}
         </section>
         <section>
           <div className="list">

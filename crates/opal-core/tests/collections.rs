@@ -127,3 +127,15 @@ fn adding_reports_only_what_is_new_so_undo_takes_back_only_that() {
     let added = s.add_tags(&[a.clone(), b.clone()], &["Beach", "sun"]).unwrap();
     assert_eq!(added, vec![("beach".to_string(), vec![b.clone()]), ("sun".to_string(), vec![a, b])], "one spelling per tag; a had beach");
 }
+
+#[test]
+fn photos_library_imports_are_remembered() {
+    let (s, src) = store_with_source(Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    assert!(s.photos_imported().unwrap().is_empty());
+    s.remember_photos_imported(&[("ID-1/L0/001".into(), a.clone())]).unwrap();
+    s.remember_photos_imported(&[("ID-1/L0/001".into(), a.clone())]).unwrap(); // again: no error
+    let known = s.photos_imported().unwrap();
+    assert_eq!(known.len(), 1);
+    assert_eq!(known.get("ID-1/L0/001"), Some(&a));
+}

@@ -12,6 +12,11 @@
   cursor: none;
 }
 
+/* The outgoing photo keeps its push (every slide keeps .in), so nothing jumps under the crossfade; paused, all stand still. */
+.slideshow.paused .slide {
+  animation-play-state: paused;
+}
+
 .slide {
   position: absolute;
   inset: 0;

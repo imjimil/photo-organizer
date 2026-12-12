@@ -285,6 +285,7 @@ export default function App() {
   }, [])
 
   /** After a scan finds Google Photos albums in a Takeout folder, offers once to make them albums here. */
+  const takeoutChecked = useRef(false)
   const offerTakeoutAlbums = useCallback(async () => {
     const asked = new Set<string>(JSON.parse(localStorage.getItem(TAKEOUT_ASKED) ?? '[]'))
     const found = (await api.takeoutAlbums().catch(() => [])).filter((a) => !asked.has(a.title))
@@ -401,7 +402,11 @@ export default function App() {
       setStatus(s)
       if (!s.running) {
         refreshMeta()
-        void offerTakeoutAlbums()
+        // Looking for Takeout albums walks every folder: once a session, and after a folder is added or imported into.
+        if (!takeoutChecked.current) {
+          takeoutChecked.current = true
+          void offerTakeoutAlbums()
+        }
       }
     })
     return () => {
@@ -634,6 +639,7 @@ export default function App() {
       if (k !== 'z' && !redo) return
       const t = e.target
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return // the field's own undo
+      if (document.querySelector('.slideshow, .compare')) return
       e.preventDefault()
       void step(redo ? 'redo' : 'undo')
     }
@@ -748,6 +754,7 @@ export default function App() {
     if (!path) return
     try {
       await api.addSource(path)
+      takeoutChecked.current = false
       await refreshMeta()
       toast('Folder added. Indexing has started.')
     } catch (e) {
@@ -777,6 +784,7 @@ export default function App() {
         const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
         toast(parts.filter(Boolean).join(' · '))
         if (r.failed.length) console.warn('Import failures', r.failed)
+        takeoutChecked.current = false
         await refreshMeta()
       } catch (e) {
         toast(String(e))
@@ -1133,6 +1141,8 @@ export default function App() {
 
   /** One handler for menu-bar commands and their keyboard shortcuts. */
   const command = (id: MenuId) => {
+    // Slideshow and Compare cover the library: menu commands would act on what's hidden underneath.
+    if (slideshow || comparing) return
     const nav = (v: View) => {
       setViewer(null)
       goTo(v)

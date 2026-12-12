@@ -51,7 +51,8 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
         ],
     )?;
     // Opal's own Undo (ratings, albums, edits); in a text field it undoes typing (see App's `undo` menu handler).
-    let (undo, redo) = (MenuItem::with_id(app, "undo", "Undo", false, Some("CmdOrCtrl+Z"))?, MenuItem::with_id(app, "redo", "Redo", false, Some("CmdOrCtrl+Shift+Z"))?);
+    // Always enabled: these replace the system items, so a disabled one would also stop ⌘Z in text fields.
+    let (undo, redo) = (MenuItem::with_id(app, "undo", "Undo", true, Some("CmdOrCtrl+Z"))?, MenuItem::with_id(app, "redo", "Redo", true, Some("CmdOrCtrl+Shift+Z"))?);
     app.manage(EditItems { undo: undo.clone(), redo: redo.clone() });
     let edit = Submenu::with_items(
         app,

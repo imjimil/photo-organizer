@@ -162,6 +162,8 @@ fn live_photo_still_and_optionally_video() {
     // The next export's still is "IMG_0001 (2)", and its motion takes the same name.
     assert_eq!(names(&lib.export(&["IMG_0001.jpg"], &jpeg())), ["IMG_0001 (2).jpg", "IMG_0001 (2).MOV"]);
     assert_eq!(names(&lib.export(&["IMG_0001.jpg"], &ExportOptions { live_video: false, ..jpeg() })), ["IMG_0001 (3).jpg"]);
+    // The motion file carries the place too, and can't be stripped here: without location, it stays behind.
+    assert_eq!(names(&lib.export(&["IMG_0001.jpg"], &ExportOptions { location: false, ..jpeg() })), ["IMG_0001 (4).jpg"]);
 }
 
 #[test]
@@ -174,6 +176,11 @@ fn date_time_naming() {
     assert_eq!(names(&lib.export(&["x.jpg", "y.jpg"], &opts)), ["2023-07-14 15.04.05.jpg", "2023-07-14 15.04.05 (2).jpg"]);
     let titled = ExportOptions { naming: Naming::Title("Summer".into()), ..jpeg() };
     assert_eq!(names(&lib.export(&["x.jpg", "y.jpg"], &titled)), ["Summer 1.jpg", "Summer 2.jpg"]);
+    // A title is a name, never a path, and holds nothing Windows refuses.
+    let odd = ExportOptions { naming: Naming::Title("Trip: Lisbon/../x?".into()), ..jpeg() };
+    let out = lib.export(&["x.jpg"], &odd);
+    assert_eq!(names(&out), ["Trip- Lisbon-..-x- 1.jpg"]);
+    assert_eq!(out[0].parent(), Some(lib.dest().as_path()));
 }
 
 #[test]

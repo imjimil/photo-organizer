@@ -13,6 +13,7 @@
     "core:window:allow-close",
     "core:window:allow-set-theme",
     "core:window:allow-set-fullscreen",
+    "core:webview:allow-print",
     "dialog:default",
     "snap-layout:default"
   ]

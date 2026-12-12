@@ -45,19 +45,19 @@ pub struct Exported {
 
 /// Writes `asset`'s original into a new folder `dir`, downloading it from iCloud if it isn't on this Mac. The files
 /// get the photo's date in Photos as their modification time (a fallback for photos with none of their own).
-pub fn export(asset: &PHAsset, dir: &Path) -> Result<Exported, String> {
+pub fn export(asset: &PHAsset, dir: &Path, stop: &dyn Fn() -> bool) -> Result<Exported, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let resources = unsafe { PHAssetResource::assetResourcesForAsset(asset) };
     let kinds = |t: PHAssetResourceType| resources.iter().find(|r| unsafe { r.r#type() } == t);
     let main = kinds(PHAssetResourceType::Photo).or_else(|| kinds(PHAssetResourceType::Video)).ok_or("no original in Photos")?;
     let name = unsafe { main.originalFilename() }.to_string();
     let mut files = vec![dir.join(&name)];
-    write(&main, &files[0])?;
+    write(&main, &files[0], stop)?;
     // A Live Photo's motion: named like the still, so the library pairs them.
     if let Some(motion) = kinds(PHAssetResourceType::PairedVideo) {
         let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(name.clone());
         let path = dir.join(format!("{stem}.MOV"));
-        write(&motion, &path)?;
+        write(&motion, &path, stop)?;
         files.push(path);
     }
     if let Some(date) = unsafe { asset.creationDate() } {
@@ -66,10 +66,16 @@ pub fn export(asset: &PHAsset, dir: &Path) -> Result<Exported, String> {
             let _ = std::fs::File::options().write(true).open(f).and_then(|f| f.set_modified(t));
         }
     }
-    Ok(Exported { id: unsafe { asset.localIdentifier() }.to_string(), files, favorite: unsafe { asset.isFavorite() } })
+    Ok(Exported { id: id(asset), files, favorite: unsafe { asset.isFavorite() } })
 }
 
-fn write(resource: &PHAssetResource, to: &Path) -> Result<(), String> {
+/// Photos' own id for an item, the same across runs.
+pub fn id(asset: &PHAsset) -> String {
+    unsafe { asset.localIdentifier() }.to_string()
+}
+
+/// Waits for Photos to finish (an iCloud download can take long), giving up when `stop` says so.
+fn write(resource: &PHAssetResource, to: &Path, stop: &dyn Fn() -> bool) -> Result<(), String> {
     let options = unsafe { PHAssetResourceRequestOptions::new() };
     unsafe { options.setNetworkAccessAllowed(true) };
     let url = NSURL::fileURLWithPath(&NSString::from_str(&to.to_string_lossy()));
@@ -79,10 +85,14 @@ fn write(resource: &PHAssetResource, to: &Path) -> Result<(), String> {
         let _ = tx.send(why);
     });
     unsafe { PHAssetResourceManager::defaultManager().writeDataForAssetResource_toFile_options_completionHandler(resource, &url, Some(&options), &done) };
-    match rx.recv() {
-        Ok(None) => Ok(()),
-        Ok(Some(why)) => Err(why),
-        Err(_) => Err("Photos stopped sending it".into()),
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_millis(300)) {
+            Ok(None) => return Ok(()),
+            Ok(Some(why)) => return Err(why),
+            Err(mpsc::RecvTimeoutError::Timeout) if !stop() => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err("stopped".into()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("Photos stopped sending it".into()),
+        }
     }
 }
 

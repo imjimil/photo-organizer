@@ -251,6 +251,10 @@ exports the selection, or the photo open in the viewer.
   (0.15 at Medium 75, 0.32 at High 90, 1.0 at Maximum 100), typical of camera and phone photos. PNG is 2 bytes
   per pixel. It says "About", as it is one.
 - Nothing is ever replaced: a taken name gets " (2)". A Live Photo's motion takes its still's name.
+- A title is only a name: path separators and characters Windows refuses become "-".
+- Without location, Live Photo motion is left out (its switch turns off and says why: the motion holds the place
+  too, and is copied as it is); turning it back on turns location on. Videos are copied as they are, so the note
+  under the switches says their place comes along.
 - Details are EXIF (date taken, camera) and XMP (rating, tags, note) for JPEG; EXIF only for PNG. Location is
   GPS. The pixels are upright, so there's no orientation to get wrong.
 - The options and the folder are remembered. The first folder is Pictures.
@@ -290,7 +294,8 @@ It plays the selection, or everything showing, from the photo it was started on.
 - 3, 4 or 6 seconds a photo (remembered, 4 to start). A video plays through, muted, then moves on.
 - Shuffle keeps the photo showing and shuffles the rest. The order wraps at the end.
 - The controls and the count show on pointer movement and hide after 2 s, with the pointer.
-- Keys: Space pauses and plays, ← → step, Esc ends on the photo showing, opening it in the viewer.
+- Keys: Space pauses and plays (paused, the push and a playing video stand still), ← → step, Esc ends on the photo
+  showing, opening it in the viewer. The outgoing photo keeps its push under the crossfade, so nothing jumps.
 - The next photo is loaded ahead. Mac and Windows look the same: it's the photos' screen, not the app's.
 
 ## Compare
@@ -355,9 +360,10 @@ needed; favorites, albums, dates, places and Live Photos come along; keywords an
 API reads them); photos already in Opal are skipped.
 
 - macOS asks for Photos access the first time; refused, the toast says where to turn it on.
-- Originals come out through PhotoKit in batches of 100, staged in the cache and then imported like a camera card
-  (by day, skipping content already in the library), so re-running it only brings what's new. The import progress
-  bar counts photos.
+- Originals come out through PhotoKit in batches (100 items or 2 GB, whichever comes first), staged in the cache
+  and then imported like a camera card (by day, skipping content already in the library). Each item's Photos id is
+  remembered, so a re-run downloads only what's new; photos removed from Opal aren't brought back. The import
+  progress bar counts photos, and Stop also stops a download that hangs.
 - A Live Photo's motion is saved beside its still under the same name, so they pair. Each file gets its date in
   Photos as its modification time, for photos with no date of their own.
 - Favorites become favorites; albums become albums (joining one of the same name), by content.

@@ -29,6 +29,11 @@ export function Slideshow({ cards, start, onEnd }: { cards: Card[]; start: numbe
   const index = order[pos] ?? 0
   const card = cards[index]
   const [playing, setPlaying] = useState(true)
+  const root = useRef<HTMLDivElement>(null)
+  // Paused means still: the video showing stops too (the push stops in CSS).
+  useEffect(() => {
+    root.current?.querySelectorAll('video').forEach((v) => void (playing ? v.play().catch(() => {}) : v.pause()))
+  }, [playing])
   const [speed, setSpeed] = useState<number>(() => {
     const v = Number(localStorage.getItem(SPEED_KEY))
     return (SPEEDS as readonly number[]).includes(v) ? v : 4
@@ -131,7 +136,7 @@ export function Slideshow({ cards, start, onEnd }: { cards: Card[]; start: numbe
   }
 
   return (
-    <div className={controls ? 'slideshow' : 'slideshow idle'} role="dialog" aria-modal="true" aria-label="Slideshow" onPointerMove={wake} onClick={wake}>
+    <div ref={root} className={'slideshow' + (controls ? '' : ' idle') + (playing ? '' : ' paused')} role="dialog" aria-modal="true" aria-label="Slideshow" onPointerMove={wake} onClick={wake}>
       {shown.map(({ index: i, key }, k) => {
         const c = cards[i]
         const src = c && srcs[c.id]
@@ -139,9 +144,9 @@ export function Slideshow({ cards, start, onEnd }: { cards: Card[]; start: numbe
         const last = k === shown.length - 1
         const style = { '--slide-ms': `${slideMs(c, speed)}ms` } as React.CSSProperties
         return c.video ? (
-          <video key={key} className={last ? 'slide in' : 'slide'} style={style} src={src} autoPlay muted playsInline onEnded={() => last && playing && step(1)} onAnimationEnd={(e) => e.animationName === 'slide-fade' && setShown((s) => s.slice(-1))} />
+          <video key={key} className="slide in" style={style} src={src} autoPlay muted playsInline onEnded={() => last && playing && step(1)} onAnimationEnd={(e) => e.animationName === 'slide-fade' && setShown((s) => s.slice(-1))} />
         ) : (
-          <img key={key} className={last ? 'slide in' : 'slide'} style={style} src={src} alt="" onAnimationEnd={(e) => e.animationName === 'slide-fade' && setShown((s) => s.slice(-1))} />
+          <img key={key} className="slide in" style={style} src={src} alt="" onAnimationEnd={(e) => e.animationName === 'slide-fade' && setShown((s) => s.slice(-1))} />
         )
       })}
       <div className="slideshow-controls" aria-hidden={!controls}>
