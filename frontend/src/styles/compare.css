@@ -1,0 +1,145 @@
+/* Compare (DESIGN.md, Compare): 2–4 photos on the viewer's dark ground, one shared zoom. */
+.compare {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  background: #111113;
+  color: #fff;
+  animation: fade-in var(--t) var(--ease);
+}
+
+.compare-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 10px 0 16px;
+  font-weight: 600;
+}
+
+.mac .compare-bar {
+  padding-left: 84px; /* clear of the traffic lights */
+}
+
+.compare-hint {
+  flex: 1;
+  color: rgb(255 255 255 / 0.5);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.compare-bar .tb-btn {
+  color: #fff;
+}
+
+.compare-grid {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+  padding: 0 6px 6px;
+  min-height: 0;
+}
+
+.cmp-pane {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #000;
+  container-type: size;
+  outline: none;
+  touch-action: none;
+}
+
+.cmp-pane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: box-shadow var(--t) var(--ease);
+}
+
+.cmp-pane.focused::after {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.cmp-fit {
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+}
+
+.cmp-pic {
+  width: 100%;
+  height: 100%;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.cmp-pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+.cmp-label {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 16px);
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.55);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  font-size: 12px;
+}
+
+.cmp-label > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmp-label .marks {
+  position: static;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.cmp-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  opacity: 0;
+  transition: opacity var(--t) var(--ease);
+}
+
+.cmp-pane:hover .cmp-remove,
+.cmp-pane:focus-visible .cmp-remove,
+.cmp-remove:focus-visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compare {
+    animation: none;
+  }
+}

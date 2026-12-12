@@ -14,6 +14,7 @@ import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
 import { ExportSheet } from './components/ExportSheet'
 import { Slideshow } from './components/Slideshow'
+import { Compare } from './components/Compare'
 import { shareTip } from './lib/exporting'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
@@ -121,6 +122,8 @@ export default function App() {
   const [exporting, setExporting] = useState<[number, number] | null>(null)
   /** The slideshow running: its photos and where it started. */
   const [slideshow, setSlideshow] = useState<{ cards: Card[]; start: number } | null>(null)
+  /** Photos side by side in Compare (2 to 4). */
+  const [comparing, setComparing] = useState<number[] | null>(null)
   const undo = useMemo(() => createUndo(), [])
   /** Goes up after each undo or redo, so open views read what they show again. */
   const [rev, setRev] = useState(0)
@@ -1217,6 +1220,7 @@ export default function App() {
       act('Add Folder…', 'plus', 'add-folder'),
       act('Import from Camera or Folder…', 'download', 'import'),
       act('Rescan Folders', 'refresh', 'rescan'),
+      ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing([...selection]) }] : []),
       ...(shown.length ? [{ label: selection.size > 1 ? `Play Slideshow of ${selection.size.toLocaleString()} Items` : 'Play Slideshow', group: 'Library', icon: 'play' as const, run: () => playSlideshow() }] : []),
       ...(selection.size ? [act(selection.size === 1 ? 'Export Photo…' : `Export ${selection.size.toLocaleString()} Items…`, 'export', 'export')] : []),
       ...(models && !models.ready && !download.running ? [{ label: 'Download Search Models', group: 'Library', icon: 'download' as const, run: startDownload }] : []),
@@ -1233,7 +1237,7 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings || shortcuts || palette || exportFor || slideshow || attention !== false) return
+      if (viewer || menu || settings || shortcuts || palette || exportFor || slideshow || comparing || attention !== false) return
       const cmd = e.metaKey || e.ctrlKey
       const typing = e.target instanceof HTMLInputElement
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
@@ -1250,6 +1254,7 @@ export default function App() {
           markFor(e.key, targets.every((c) => c.rating === targets[0].rating) ? (targets[0].rating ?? 0) : -1)!,
         )
       }
+      else if (e.altKey && !cmd && e.code === 'KeyC' && !typing && selection.size >= 2 && selection.size <= 4) setComparing([...selection])
       else if (e.key === ' ' && !typing && selection.size > 1) playSlideshow()
       else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
         const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
@@ -1566,6 +1571,12 @@ export default function App() {
                 <Icon name="copy" />
                 <span className="lbl">Copy Text</span>
               </button>
+              {sel.length >= 2 && sel.length <= 4 && (
+                <button onClick={() => setComparing(sel)} title={isMac ? 'Compare (⌥C)' : 'Compare (Alt+C)'}>
+                  <Icon name="compare" />
+                  <span className="lbl">Compare</span>
+                </button>
+              )}
               <button onClick={(e) => void doShare(sel, e.currentTarget, isMac ? e.altKey : e.shiftKey)} title={shareTip(isMac)}>
                 <Icon name="share" />
                 <span className="lbl">Share</span>
@@ -1975,6 +1986,19 @@ export default function App() {
       {menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
 
       {!isMac && <WindowControls />}
+
+      {comparing && (
+        <Compare
+          cards={comparing.map((id) => shown.find((c) => c.id === id)).filter((c): c is Card => c !== undefined)}
+          onMark={(c, m) => void mark([c.id], m)}
+          onClose={() => setComparing(null)}
+          onOpen={(c) => {
+            setComparing(null)
+            const at = shown.findIndex((x) => x.id === c.id)
+            if (at >= 0) openAt(at)
+          }}
+        />
+      )}
 
       {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
 

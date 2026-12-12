@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Compare.** Put 2 to 4 photos side by side and zoom into all of them at once to pick the sharpest, then rate
+  or flag right there.
 - **Slideshow.** Play a slideshow of any album, search or selection: full screen, with soft crossfades, shuffle
   and three speeds. Press Esc to stop on the photo you like.
 - **Share.** Share photos from the selection bar or the viewer with AirDrop, Messages, Mail or Nearby Sharing.

@@ -43,6 +43,7 @@ const SF: Record<IconName, string> = {
   camera: 'camera',
   play: 'play',
   pause: 'pause',
+  compare: 'rectangle.split.2x1',
   shuffle: 'shuffle',
   person: 'person',
   pin: 'mappin.and.ellipse',

@@ -293,6 +293,26 @@ It plays the selection, or everything showing, from the photo it was started on.
 - Keys: Space pauses and plays, ← → step, Esc ends on the photo showing, opening it in the viewer.
 - The next photo is loaded ahead. Mac and Windows look the same: it's the photos' screen, not the app's.
 
+## Compare
+
+Select 2 to 4 photos, then Compare in the selection bar, ⌥C (Alt+C) or the palette. The best of a burst, side by side.
+
+```
+ Compare   Scroll to zoom all, drag to look around, 1–5 P X to mark          ✕
+ ┌───────────────┐┌───────────────┐┌───────────────┐
+ │╔═════════════╗││               ││               │   2: side by side
+ │║  (photo)  ✕ ║││   (photo)     ││   (photo)     │   3: in a row
+ │╚═════════════╝││               ││               │   4: 2 × 2
+ │ name ★★★      ││ name ⚑        ││ name          │
+ └───────────────┘└───────────────┘└───────────────┘
+```
+
+- On the viewer's dark ground, Mac and Windows alike. Each pane shows the photo as edited, its name, stars and flag.
+- One zoom for all: scrolling zooms every pane at the same place in its own photo, the point under the pointer
+  staying put (up to 8×); dragging pans them together; double-click zooms to 2× there or back to fit; 0 fits.
+- 1–5, P, X and U mark the pane under the pointer, or the focused one (accent ring); Tab moves focus.
+- ✕ on a pane (on hover or focus) takes it out; with one left, it opens in the viewer. Esc closes.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,
