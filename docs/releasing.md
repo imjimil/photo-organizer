@@ -40,6 +40,9 @@ The API key does the notarization here and the upload in the store workflow.
 Windows installers are not signed. To sign them, get a code-signing certificate (or Azure Trusted Signing) and
 follow [Tauri's Windows signing guide](https://tauri.app/distribute/sign/windows/).
 
+Linux (experimental) builds an AppImage and a .deb on Ubuntu 22.04, so they run on that and newer. Linux has no
+system OCR: those builds find photos by meaning and look only (`ocr::NoOcr`), and Settings ▸ Models says so.
+
 ## Mac App Store
 
 One-time setup at [developer.apple.com](https://developer.apple.com/account):
