@@ -32,6 +32,8 @@ tauri-plugin-snap-layout = "=1.0.9"
 libc = "0.2"
 objc2 = "0.6"
 block2 = "0.6"
+# Import from an iPhone or camera over USB (phone_mac.rs).
+objc2-image-capture-core = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "ICDevice", "ICDeviceBrowser", "ICCameraDevice", "ICCameraItem", "ICCameraFile", "ImageCaptureConstants"] }
 objc2-photos = { version = "0.3", features = ["PHAsset", "PHAssetResource", "PHAssetResourceManager", "PHCollection", "PHFetchOptions", "PHFetchResult", "PHObject", "PHPhotoLibrary", "PhotosTypes", "block2"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSArray", "NSGeometry", "NSString", "NSURL"] }
 # Already built by Tauri; used directly to draw SF Symbols (symbols.rs).

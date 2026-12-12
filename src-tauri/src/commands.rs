@@ -572,13 +572,13 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
 
 /// Phones and cameras connected over USB that Import can copy from.
 #[tauri::command]
-pub async fn phones() -> Res<Vec<crate::phone::Phone>> {
-    blocking(crate::phone::list).await
+pub async fn phones(app: AppHandle) -> Res<Vec<crate::phone::Phone>> {
+    blocking(move || crate::phone::list(&app)).await
 }
 
-/// Copies a connected phone's photos and videos into the library folder `source`: staged in the cache, then
-/// imported like a camera card (by day, skipping what's already in the library, Live Photos together). Emits
-/// `import-progress` while the phone copies, then while they're filed.
+/// Copies a connected phone's photos and videos into the library folder `source`: staged in the cache in
+/// batches, each imported like a camera card (by day, skipping what's already in the library, Live Photos
+/// together). Files an earlier phone import brought in are skipped before copying. Emits `import-progress`.
 #[tauri::command]
 pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: String) -> Res<ImportDto> {
     let e = engine.inner().clone();
@@ -605,20 +605,34 @@ pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: S
             let emit = |done: usize, total: usize| {
                 let _ = tauri::Emitter::emit(&app, "import-progress", (done, total));
             };
-            let copied = crate::phone::download(&id, &stage, &cancel, &emit);
-            // What did come across is filed even when the copy stopped or failed partway.
-            let r = opal_core::library::import(&e.store, &stage, &to, &opal_core::library::CancelToken::new(), &emit);
+            let known: std::collections::HashSet<String> = e.store.photos_imported().map_err(s)?.into_keys().filter(|k| k.starts_with("phone:")).collect();
+            let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false };
+            // Each batch: remember what each file is, file them all, forget the staging copies.
+            let mut file = |batch: Vec<crate::phone::Staged>| -> Res<()> {
+                let hashes: Vec<(String, ContentHash, std::path::PathBuf)> = batch.into_iter().filter_map(|x| Some((x.key?, ContentHash::from_file(&x.path).ok()?, x.path))).collect();
+                let r = opal_core::library::import(&e.store, &stage, &to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
+                let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
+                let done: Vec<_> = hashes.into_iter().filter(|(_, _, p)| !failed.contains(p)).map(|(k, h, _)| (k, h)).collect();
+                e.store.remember_photos_imported(&done).map_err(s)?;
+                dto.copied += r.copied;
+                dto.already += r.already;
+                dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
+                let _ = std::fs::remove_dir_all(&stage);
+                std::fs::create_dir_all(&stage).map_err(s)
+            };
+            let copied = crate::phone::download(&app, &id, &stage, &cancel, &emit, &known, &mut file);
+            // What came across before a stop or failure is still filed.
+            let leftover = file(Vec::new());
             let _ = std::fs::remove_dir_all(&stage);
-            let r = r.map_err(s)?;
-            let stopped = cancel.is_cancelled();
-            // A copy that failed outright is the error; one that failed partway is listed with what came in.
-            let copy_error = copied.err().filter(|_| !stopped);
-            if let Some(why) = copy_error.as_ref().filter(|_| r.copied == 0 && r.already == 0) {
-                return Err(why.clone());
+            leftover?;
+            dto.stopped = cancel.is_cancelled();
+            match copied {
+                Ok(skipped) => dto.already += skipped,
+                Err(_) if dto.stopped => {}
+                Err(why) if dto.copied == 0 && dto.already == 0 => return Err(why),
+                Err(why) => dto.failed.push(why),
             }
-            let mut failed: Vec<String> = r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())).collect();
-            failed.extend(copy_error);
-            Ok::<_, String>(ImportDto { copied: r.copied, already: r.already, failed, stopped })
+            Ok::<_, String>(dto)
         }
     })
     .await?;

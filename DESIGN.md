@@ -101,6 +101,17 @@ from a folder inside the destination is refused.
 One import runs at a time, shown in a bar with its progress and Stop; Stop ends it between files (whole files
 only) and reports what was copied. Ctrl+Shift+I on Windows (mapped in `KEY_COMMANDS`, as there is no menu bar).
 
+**Phones and cameras over USB.** With one connected, Import first shows a menu: "From <its name>" for each
+(phone icon), then "From a Folder or Card…". Its photos and videos copy into a staging folder in the cache and
+are filed exactly like a card (by day, skipping what's in the library, Live Photos together), then the staging
+copies are deleted.
+- **Mac:** ImageCaptureCore, in batches of 100 (or 2 GB) so staging never holds the whole phone. Each file is
+  remembered by name, size and date (`photos_imported`, keys `phone:…`), so the next import skips it without
+  copying. A locked iPhone, or one that hasn't trusted this Mac, says "Unlock the iPhone and tap Trust".
+- **Windows:** Windows.Media.Import copies everything, then it's filed in one pass; what the library has is
+  skipped by content.
+- Stop works as for any import; what came across is still filed.
+
 ## Cloud folders
 
 iCloud Drive, OneDrive, Dropbox and Google Drive keep some files only in the cloud, with a placeholder on disk.

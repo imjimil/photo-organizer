@@ -14,6 +14,9 @@
   <!-- File ▸ Import from Photos Library…: read originals out of Photos with PhotoKit. -->
   <key>com.apple.security.personal-information.photos-library</key>
   <true/>
+  <!-- Import from an iPhone or camera over USB (ImageCaptureCore). -->
+  <key>com.apple.security.device.usb</key>
+  <true/>
   <!-- The one-time model download. -->
   <key>com.apple.security.network.client</key>
   <true/>
