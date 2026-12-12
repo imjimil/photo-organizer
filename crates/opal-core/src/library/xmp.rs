@@ -247,6 +247,15 @@ pub fn render(existing: Option<&str>, p: &Props) -> Option<String> {
     if !well_formed(text) || !text.contains("<rdf:Description") {
         return None;
     }
+    // Edited with `\n` and written back the file's way, so a Windows file stays CRLF and every write is the same.
+    let crlf = text.contains("\r\n");
+    let lf;
+    let text = if crlf {
+        lf = text.replace("\r\n", "\n");
+        lf.as_str()
+    } else {
+        text
+    };
     let merged = merge(p, text);
     let mut text = text.to_string();
     // Faces another app tagged are kept unless Opal has its own to write, or wrote these itself.
@@ -281,6 +290,7 @@ pub fn render(existing: Option<&str>, p: &Props) -> Option<String> {
         let (lead, trail) = if own_line || body.is_empty() { ("", "") } else { ("\n", "  ") };
         format!("{}{decls}{}{lead}{body}{trail}{}", &text[..open_end], &text[open_end..at], &text[at..])
     };
+    let out = if crlf { out.replace('\n', "\r\n") } else { out };
     // A last guard: whatever went wrong above, a file that would come out broken is not written.
     well_formed(&out).then_some(out)
 }

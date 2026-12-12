@@ -208,3 +208,12 @@ fn regions_map_back_through_crop_and_turns() {
         assert!(back.iter().zip(original).all(|(a, b)| (a - b).abs() < 1e-5), "turns {turns}: {back:?}");
     }
 }
+
+#[test]
+fn windows_line_endings_stay_and_rendering_is_stable() {
+    let crlf = fixture("lightroom.xmp").replace('\n', "\r\n");
+    let once = render(Some(&crlf), &full()).unwrap();
+    let twice = render(Some(&once), &full()).unwrap();
+    assert_eq!(once, twice);
+    assert!(!once.replace("\r\n", "").contains('\n'), "every line ends the file's way:\n{once:?}");
+}

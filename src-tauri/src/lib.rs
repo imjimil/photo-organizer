@@ -1,5 +1,5 @@
-#[cfg(target_os = "macos")]
 mod backups;
+#[cfg(target_os = "macos")]
 mod bookmarks;
 mod symbols;
 mod commands;
