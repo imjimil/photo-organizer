@@ -3,43 +3,33 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
-## Unreleased
+## 0.3.0
 
+- **Faster indexing, much smaller download.** The Best search models are 1.5 GB instead of 6.4 GB and look at
+  photos about 1.5× faster, finding as much as before. Compact is 1.9 GB, for computers with 8 GB of memory.
+  Models you already downloaded keep working: nothing is downloaded or indexed again.
+- **See what you can search.** Newest photos are indexed first, and the sidebar says how many photos search
+  covers and about how long is left.
+- **Export.** File ▸ Export… saves copies as originals, JPEG or PNG, at full size or smaller, with or without
+  your edits, location and details. Nothing in the folder is ever replaced.
+- **Undo and redo.** Edit ▸ Undo takes back ratings, tags, albums, edits, notes, naming people and more.
+- **Share.** Send photos with AirDrop, Messages, Mail or Nearby Sharing, sized for sharing and with your edits.
+- **Slideshow, Compare and Print.** Play any album, search or selection full screen. Put 2 to 4 photos side by
+  side and zoom into all at once to pick the sharpest. Print one or two to a page, or a contact sheet.
 - **Pets.** Media Types lists your photos of dogs and cats, and "pets" works in search.
+- **A map you can explore.** Places zooms and pans, with photo clusters that split as you zoom in.
+- **Notes.** Write a note on any photo in its info panel; search finds it.
+- **Google Takeout.** Add your Google Photos export as a folder: dates, places, favorites, descriptions and
+  albums come with it.
 - **Search inside videos (Mac).** Opal looks through each video, not only its first frame, and reads words that
   appear in it. A video found this way shows the matching moment and starts playing there.
-- **Faster indexing, much smaller download.** The Best search models are now 1.5 GB instead of 6.4 GB and look
-  at photos about 1.5× faster, finding as much as before. Compact is 1.9 GB and lighter on memory. If you already
-  downloaded the models, nothing is downloaded or indexed again.
-- **Indexing shows what you can search.** Newest photos are indexed first, and the sidebar says how many
-  photos search covers and about how long is left.
 - **Import from Apple Photos (Mac).** File ▸ Import from Photos Library… copies your originals in, from iCloud
   if needed, with favorites, albums and Live Photos.
-- **Google Takeout.** Add your Google Photos export as a folder: dates, places, favorites and descriptions
-  come from Google's sidecar files, and your albums can become albums here in one click.
-- **A map you can explore.** Places now zooms and pans, with photo clusters that split as you zoom in, a finer
-  coastline and state lines up close.
-- **Print.** Print photos one or two to a page, or as a contact sheet of 20, with or without their names and
-  dates.
-- **Compare.** Put 2 to 4 photos side by side and zoom into all of them at once to pick the sharpest, then rate
-  or flag right there.
-- **Slideshow.** Play a slideshow of any album, search or selection: full screen, with soft crossfades, shuffle
-  and three speeds. Press Esc to stop on the photo you like.
-- **Share.** Share photos from the selection bar or the viewer with AirDrop, Messages, Mail or Nearby Sharing.
-  Opal sends copies sized for sharing, with your edits; hold ⌥ (Shift on Windows) to send the originals.
-- **Export.** File ▸ Export… (⇧⌘E, Ctrl+Shift+E) saves copies of your photos as originals, JPEG or PNG, at
-  full size or smaller, with or without your edits, location and details, named as they are, by date or with
-  a title. Nothing in the folder is ever replaced.
-- **Undo and redo.** Edit ▸ Undo (⌘Z, Ctrl+Z) takes back ratings, tags, albums, edits, notes, naming people and
-  more, and puts every photo back as it was. A change to many photos offers Undo right in its message.
-- **Notes.** Write a note on any photo in its info panel. Notes are saved as you type and found by search.
-- **Sidecar files.** Turn on Settings ▸ Library ▸ Save to sidecar files and Opal keeps your ratings, tags, notes
-  and named people in small `.xmp` files next to your photos, where Lightroom, darktable and digiKam can read
-  them. Your photos are never changed, and anything other apps wrote in those files is kept. If you reinstall
-  Opal, it reads them back.
-- **Backups.** Opal saves a copy of your library every day and keeps a week of daily copies and a month of
-  weekly ones. Restore one from Settings ▸ Library. If the library file is ever damaged, Opal opens your newest
-  backup on its own.
+- **Sidecar files.** Turn on Settings ▸ Library ▸ Save to sidecar files and Opal keeps ratings, tags, notes and
+  named people in `.xmp` files next to your photos, where Lightroom, darktable and digiKam read them. Your
+  photos are never changed.
+- **Backups.** Opal saves a copy of your library every day, keeping a week of daily and a month of weekly
+  copies. Restore one from Settings ▸ Library; if the library is ever damaged, Opal opens the newest on its own.
 
 ## 0.2.0
 

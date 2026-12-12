@@ -136,7 +136,10 @@ jobs:
           }) -join "`n" -replace '\*\*(.+?)\*\*', '$1'
           $notes = $notes.Trim()
           if (-not $notes) { Write-Error "CHANGELOG.md has no '## $version' entry"; exit 1 }
-          if ($notes.Length -gt 1500) { $notes = $notes.Substring(0, 1500) }
+          # Windows readers get no Mac-only items, and the Store's 1500-character limit falls between items.
+          $items = ($notes -split "`n(?=- )") | Where-Object { $_ -notmatch '^- [^.]*\(Mac\)' }
+          $notes = ''
+          foreach ($item in $items) { $next = "$notes`n$item".Trim(); if ($next.Length -gt 1500) { break }; $notes = $next }
 
           msstore reconfigure --tenantId $env:TENANT --sellerId $env:SELLER --clientId $env:CLIENT --clientSecret $env:SECRET
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
