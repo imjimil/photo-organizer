@@ -1640,7 +1640,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
         packs,
         custom_models: active.is_none().then(|| dir.display().to_string()),
         models_dir: dir.display().to_string(),
-        ocr: if cfg!(target_os = "macos") { "Apple Vision" } else { "Windows OCR" },
+        ocr: if cfg!(target_os = "macos") { "Apple Vision" } else if cfg!(windows) { "Windows OCR" } else { "" },
         accelerator: opal_core::runtime::accelerator(),
         cores: opal_core::runtime::cores(),
         memory_bytes: memory,

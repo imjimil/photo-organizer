@@ -539,10 +539,10 @@ function ModelsPage(p: Props) {
       <CustomModels {...p} custom={custom} suggested={suggested?.id ?? 'best'} />
       <Group note="Everything runs on this computer. Your photos and searches never leave it.">
         <div className="list models">
-          <Row title="Text recognition" detail="Reads the words in each image">
+          <Row title="Text recognition" detail={sys.ocr ? 'Reads the words in each image' : 'Not available on Linux yet: photos are found by what they show'}>
             <span className="model-meta">
-              <b>{sys.ocr}</b>
-              <span>Built in</span>
+              <b>{sys.ocr || 'None'}</b>
+              <span>{sys.ocr ? 'Built in' : 'Search by meaning and look'}</span>
             </span>
           </Row>
           {sys.models.map((m) => (

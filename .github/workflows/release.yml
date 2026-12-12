@@ -20,6 +20,9 @@ jobs:
             args: --bundles dmg
           - os: windows-latest
             args: --bundles nsis,msi --config src-tauri/tauri.directml.conf.json
+          # Experimental: no text reading (Linux has no system OCR).
+          - os: ubuntu-22.04
+            args: --bundles appimage,deb
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +31,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: npm ci && npm ci --prefix frontend
+      - name: Linux libraries for the web view
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       # Unsigned until the secrets exist; an empty variable would make the bundler try (and fail) to sign.
       - name: Signing and notarization (when the secrets are set)
@@ -81,5 +87,6 @@ jobs:
 
             **Mac** (Apple silicon, macOS 13.4 or later): download the `.dmg`, open it and drag Opal to Applications.
             **Windows** (10 or 11, 64-bit): download the `-setup.exe` (or the `.msi`) and run it. Until the installer is code-signed, Windows SmartScreen may say it is unrecognized: choose More info ▸ Run anyway.
+            **Linux** (experimental, x86-64): the `.AppImage` or the `.deb`. Photos are found by what they show; the words in them aren't read yet.
 
             On first launch Opal downloads its search models once (2.8 or 6.4 GB); after that it never goes online.
