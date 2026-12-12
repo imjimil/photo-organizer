@@ -84,13 +84,15 @@ impl Store {
         let folder: Option<String> = conn.query_row("SELECT folder FROM imports WHERE id = ?", [id], |r| r.get(0)).optional()?.flatten();
         let Some(folder) = folder.map(PathBuf::from) else { return Ok(Vec::new()) };
         let mut q = conn.prepare(
-            "SELECT i.id, s.path, i.rel_path FROM import_items x JOIN imports m ON m.id = x.import_id
+            "SELECT i.id, s.path, i.rel_path, i.content_hash FROM import_items x JOIN imports m ON m.id = x.import_id
              JOIN images i ON i.content_hash = x.content_hash AND i.source_id = m.source_id AND i.deleted_at IS NULL
              JOIN sources s ON s.id = i.source_id WHERE x.import_id = ? ORDER BY i.id",
         )?;
-        let rows = q.query_map([id], |r| Ok((ImageId(r.get(0)?), PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?))))?;
-        let rows: Vec<(ImageId, PathBuf)> = rows.collect::<rusqlite::Result<_>>()?;
-        Ok(rows.into_iter().filter(|(_, p)| p.starts_with(&folder)).collect())
+        let rows = q.query_map([id], |r| Ok((ImageId(r.get(0)?), PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?), r.get::<_, String>(3)?)))?;
+        let rows: Vec<(ImageId, PathBuf, String)> = rows.collect::<rusqlite::Result<_>>()?;
+        // The import's copy is the first one scanned in the folder; later copies of the same photo there are the user's.
+        let mut seen = std::collections::HashSet::new();
+        Ok(rows.into_iter().filter(|(_, p, _)| p.starts_with(&folder)).filter(|(_, _, h)| seen.insert(h.clone())).map(|(i, p, _)| (i, p)).collect())
     }
 
     /// Forgets a removed import: its history, what Photos and phone imports remembered of its photos (so importing

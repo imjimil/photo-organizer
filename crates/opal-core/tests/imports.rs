@@ -163,6 +163,20 @@ fn import_files_are_only_those_inside_the_folder_it_copied_into() {
 }
 
 #[test]
+fn a_later_copy_inside_the_import_folder_is_not_the_imports() {
+    // The user copies an imported photo into another folder inside the import folder: only the import's copy goes.
+    let dir = tempfile::tempdir().unwrap();
+    let (store, src) = library(dir.path(), &[("lib", &[1])]);
+    let a = store.begin_import("folder", "Card", &src[0], &dir.path().join("lib")).unwrap();
+    store.add_import_items(a, &[hash(dir.path(), "lib", 1)]).unwrap();
+    std::fs::create_dir_all(dir.path().join("lib/Best")).unwrap();
+    std::fs::copy(dir.path().join("lib").join(DAY).join("p1.png"), dir.path().join("lib/Best/p1.png")).unwrap();
+    let source = store.list_sources().unwrap().remove(0);
+    scan_source(&store, &source, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+    assert_eq!(store.import_files(a).unwrap().into_iter().map(|(_, p)| p).collect::<Vec<_>>(), [dir.path().join("lib").join(DAY).join("p1.png")]);
+}
+
+#[test]
 fn an_import_shows_before_its_photos_are_scanned() {
     let dir = tempfile::tempdir().unwrap();
     let (store, src) = library(dir.path(), &[("lib", &[1])]);
