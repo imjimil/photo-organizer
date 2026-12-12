@@ -167,6 +167,11 @@ export const mock: Api = {
   async retryFailed(ids) {
     failed = ids ? failed.filter((f) => !ids.includes(f.id)) : []
   },
+  // `?crashed` previews the notice after Opal quit unexpectedly.
+  async crashNotice() {
+    return location.search.includes('crashed') ? 'Opal 0.3.0 panicked: index out of bounds' : null
+  },
+  async forgetCrash() {},
   async diagnostics() {
     return 'Opal 0.1.0 (mock)'
   },

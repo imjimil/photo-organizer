@@ -248,6 +248,23 @@ export default function App() {
     setToastAction(action)
     window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
   }, [])
+  const copyDiagnostics = useCallback(
+    () =>
+      api
+        .diagnostics()
+        .then((t) => navigator.clipboard.writeText(t))
+        .then(() => toast('Diagnostics copied'), (e) => toast(String(e))),
+    [toast],
+  )
+  // After a crash: one quiet message with the report a click away, shown once. Nothing is sent anywhere.
+  useEffect(() => {
+    api.crashNotice().then((line) => {
+      if (!line) return
+      const forget = () => void api.forgetCrash().catch(() => {})
+      toast('Opal quit unexpectedly last time.', 12000, { label: 'Copy Report', run: () => void copyDiagnostics().finally(forget) })
+      window.setTimeout(forget, 13000)
+    }, () => {})
+  }, [toast, copyDiagnostics])
   const openAttention = useCallback(() => {
     setAttention(null)
     api.failures().then(setAttention, (e) => toast(String(e)))
@@ -2019,12 +2036,7 @@ export default function App() {
             setShortcuts(true)
           }}
           onAttention={openAttention}
-          onCopyDiagnostics={() =>
-            api
-              .diagnostics()
-              .then((t) => navigator.clipboard.writeText(t))
-              .then(() => toast('Diagnostics copied'), (e) => toast(String(e)))
-          }
+          onCopyDiagnostics={copyDiagnostics}
           onClose={() => setSettings(false)}
         />
       )}

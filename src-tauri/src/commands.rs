@@ -1382,7 +1382,7 @@ pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
         "Opal {version}\nOS: {os} {arch}\nMemory: {avail} free of {total}\nModels: {models} ({ready})\n\
          Compute: GPU {gpu}, speed {speed}, {cores} cores\n\
          Library: {images} images, {read} text read, {understood} understood, {seen} analyzed, {failed} need attention\n\
-         Index: {status:?}\n\n--- recent log ---\n{log}\n",
+         Index: {status:?}\n{crash}\n--- recent log ---\n{log}\n",
         version = app.package_info().version,
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
@@ -1400,6 +1400,7 @@ pub fn diagnostics(app: AppHandle, engine: Eng<'_>) -> Res<String> {
         failed = st.failed,
         status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         log = crate::logging::tail(&log_dir, 200),
+        crash = crate::logging::last_crash(&log_dir).map(|c| format!("\n--- last crash ---\n{c}\n")).unwrap_or_default(),
     );
     let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
     Ok(crate::logging::redact_home(&text, &home))
@@ -1733,4 +1734,17 @@ pub async fn share(app: AppHandle, window: tauri::WebviewWindow, engine: Eng<'_>
 pub fn log_client(message: String) {
     let message: String = message.chars().take(2000).collect(); // the web view is trusted, but a log line has a size
     tracing::warn!(target: "opal::web", "{message}");
+}
+
+/// The first line of the last crash, if Opal quit unexpectedly since the user last saw it.
+#[tauri::command]
+pub fn crash_notice(app: AppHandle) -> Res<Option<String>> {
+    let dir = app.path().app_log_dir().map_err(s)?;
+    Ok(crate::logging::last_crash(&dir).map(|c| c.lines().next().unwrap_or_default().to_string()))
+}
+
+#[tauri::command]
+pub fn forget_crash(app: AppHandle) -> Res<()> {
+    crate::logging::forget_crash(&app.path().app_log_dir().map_err(s)?);
+    Ok(())
 }

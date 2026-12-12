@@ -473,6 +473,16 @@ Text in the photo is selectable where it sits (invisible until selected, accent 
 ⌘C copies the selection, or all the text when nothing is selected. Videos play with system controls on black; if the web view cannot play one: "This video can't play here" and
 Open in Default App. RAW and (on Windows) HEIC/TIFF show a 4096px JPEG display copy.
 
+## When something goes wrong
+
+- **A window error** (a bug in the interface) shows "Something went wrong · Your photos and library are safe" with
+  Reload, never an empty window. The error and its component stack go into the log.
+- **Web view errors** (uncaught errors, failed promises, a video that won't load) are written to Opal's log
+  beside the engine's, so Copy Diagnostics carries both.
+- **A crash** (a Rust panic) is kept in `last-crash.txt` next to the logs, with home folders redacted. The next
+  launch shows one message, "Opal quit unexpectedly last time · Copy Report", for 12 seconds, once. The report is
+  Settings ▸ Copy Diagnostics plus the crash. Nothing is ever sent anywhere.
+
 ## Visual system
 
 - **Type**: system UI font only (SF Pro / Segoe UI Variable). Toolbar title 15/600; section headers 13/600;

@@ -17,12 +17,32 @@ pub fn init(dir: &Path) -> Option<WorkerGuard> {
     let filter = EnvFilter::try_from_env("OPAL_LOG").unwrap_or_else(|_| EnvFilter::new("info,ort=warn"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(writer).with_ansi(false).try_init().ok()?;
     let default = std::panic::take_hook();
+    let crash_dir = dir.to_path_buf();
     std::panic::set_hook(Box::new(move |info| {
-        tracing::error!("panic: {info}\n{}", std::backtrace::Backtrace::force_capture());
+        let text = format!("Opal {} panicked: {info}\n{}", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+        tracing::error!("{text}");
+        record_crash(&crash_dir, &text);
         default(info);
     }));
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Opal started");
     Some(guard)
+}
+
+const CRASH: &str = "last-crash.txt";
+
+/// Keeps a panic for the next launch, which offers to copy it into a report. Nothing is sent anywhere.
+pub fn record_crash(dir: &Path, text: &str) {
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let _ = std::fs::write(dir.join(CRASH), redact_home(text, &home));
+}
+
+/// The last crash, if Opal panicked since it was last forgotten.
+pub fn last_crash(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(CRASH)).ok().filter(|t| !t.is_empty())
+}
+
+pub fn forget_crash(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(CRASH));
 }
 
 /// Replaces the user's home folder with `~` so shared diagnostics do not carry their name.
@@ -56,6 +76,16 @@ mod tests {
         let text = "scan /Users/ann/Pictures/q.png failed\nmodels in /Users/ann/opal-models";
         assert_eq!(redact_home(text, "/Users/ann"), "scan ~/Pictures/q.png failed\nmodels in ~/opal-models");
         assert_eq!(redact_home("no home here", ""), "no home here");
+    }
+
+    #[test]
+    fn a_crash_is_kept_for_the_next_launch_then_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(last_crash(dir.path()), None);
+        record_crash(dir.path(), "index out of bounds at engine.rs:12");
+        assert!(last_crash(dir.path()).unwrap().contains("index out of bounds"));
+        forget_crash(dir.path());
+        assert_eq!(last_crash(dir.path()), None);
     }
 
     #[test]

@@ -75,6 +75,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::log_client,
+            commands::crash_notice,
+            commands::forget_crash,
             commands::page,
             commands::set_favorite,
             commands::albums,

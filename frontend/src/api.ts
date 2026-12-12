@@ -377,6 +377,9 @@ export interface Api {
   startupNotice(): Promise<StartupNotice | null>
   retryFailed(ids?: number[]): Promise<void>
   diagnostics(): Promise<string>
+  /** The first line of the last crash, if Opal quit unexpectedly since it was last shown. */
+  crashNotice(): Promise<string | null>
+  forgetCrash(): Promise<void>
   settings(): Promise<Settings>
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
   systemInfo(): Promise<SystemInfo>
@@ -492,6 +495,8 @@ const tauri: Api = {
   setAdjust: (id, adjust) => invoke('set_adjust', { id, adjust }),
   openDefault: (id) => invoke('open_default', { id }),
   logClient: (message) => invoke('log_client', { message }),
+  crashNotice: () => invoke('crash_notice'),
+  forgetCrash: () => invoke('forget_crash'),
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),
   failures: () => invoke('failures'),
