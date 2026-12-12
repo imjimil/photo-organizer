@@ -849,7 +849,8 @@ export default function App() {
       try {
         const r = device ? await api.importPhone(device.id, s.id) : from ? await api.importFolder(from, s.id) : await api.importPhotosLibrary(s.id)
         const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
-        toast(parts.filter(Boolean).join(' · '))
+        // An import can run for minutes: its result stays long enough to be seen, with a way to the new photos.
+        toast(parts.filter(Boolean).join(' · '), 10000, r.copied ? { label: 'Show', run: () => goTo({ kind: 'recent' }) } : null)
         if (r.failed.length) console.warn('Import failures', r.failed)
         takeoutChecked.current = false
         await refreshMeta()
