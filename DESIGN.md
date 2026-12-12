@@ -341,9 +341,21 @@ Offline: the GeoNames cities of 15,000+ people and country names are bundled (`c
 CC BY 4.0, credited under the map). A GPS position reads as the most populous city within 25 km (so the Eiffel
 Tower is Paris, not a suburb), else the nearest within 100 km, else nowhere (open sea). Search understands
 "in Japan", "from New York", "in the Netherlands" (countries, and cities of a million or more, so "in nice
-weather" stays words); any city by `place:Nice` or `place:"Paris, US"`. The Places view (⌘5) draws a dot per
-city on a Natural Earth outline framed to the photos, then lists cities by country with a cover each; opening
-one searches `place:"City, CC"` and titles the window with the city.
+weather" stays words); any city by `place:Nice` or `place:"Paris, US"`. The Places view (⌘5) is a map framed to the
+photos, then the cities by country with a cover each; opening one searches `place:"City, CC"` and titles the
+window with the city.
+
+The map:
+
+- Zoom from 1× (every place) to 12× by scroll, trackpad pinch, double-click (2× there), the ＋/− buttons at the
+  bottom right, or a cluster; drag pans, and the view stays on the world (84°N to 60°S).
+- Places show as round thumbnails (the biggest place's cover) with a count badge; places closer than a marker's
+  width are one cluster, named after its biggest place. Built bottom-up, so zooming in only ever splits a cluster.
+  Clicking a cluster zooms until its places stand apart; clicking a single place opens its photos.
+- Motion: buttons, double-click and clusters zoom in 300 ms with the house ease; scroll, pinch and drag follow the
+  hand. New markers grow in over 200 ms. Reduced motion: jumps, no growing.
+- Past 2×, the coast is Natural Earth 1:50m and state and province lines (1:50m admin-1, dashed) appear; both load
+  from `public/map` on first zoom, so the view opens at the bundled 1:110m outline.
 
 ## Memories
 

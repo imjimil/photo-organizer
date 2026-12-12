@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **A map you can explore.** Places now zooms and pans, with photo clusters that split as you zoom in, a finer
+  coastline and state lines up close.
 - **Print.** Print photos one or two to a page, or as a contact sheet of 20, with or without their names and
   dates.
 - **Compare.** Put 2 to 4 photos side by side and zoom into all of them at once to pick the sharpest, then rate
