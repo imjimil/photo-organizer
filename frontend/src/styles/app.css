@@ -3412,3 +3412,48 @@ button.stat {
   height: 13px;
   color: var(--accent);
 }
+
+/* Import: what's there, then where it goes. */
+.import-what {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 4px 2px 12px;
+}
+
+.import-what > svg,
+.import-what > .icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--label-2);
+}
+
+.import-what p {
+  margin: 0;
+  white-space: pre-line;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.import-what .spinner {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 8px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid var(--fill-2);
+  border-top-color: var(--label-2);
+  animation: spin 700ms linear infinite;
+}
+
+.import-what .btn {
+  margin-top: 8px;
+}
+
+.import-error {
+  margin: 0 0 8px;
+  color: var(--label);
+  font-weight: 500;
+}

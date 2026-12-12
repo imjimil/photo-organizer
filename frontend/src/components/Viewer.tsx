@@ -14,6 +14,7 @@ import { highlight } from '../lib/text'
 import { pop } from '../lib/pop'
 import { pictureRect } from '../lib/layout'
 import { Icon } from './Icon'
+import { IMPORT_ICON, importWhen } from '../lib/importCopy'
 import type { MenuEntry } from './Menu'
 import { cssMs } from '../lib/motion'
 
@@ -771,6 +772,15 @@ export function Viewer(p: Props) {
                 <small>{revealLabel}</small>
               </button>
             </li>
+            {detail?.imported && (
+              <li>
+                <Icon name={IMPORT_ICON[detail.imported.kind] ?? 'download'} />
+                <div>
+                  <span className="clip">Imported from {detail.imported.name}</span>
+                  <small>{importWhen(detail.imported.at)}</small>
+                </div>
+              </li>
+            )}
             {albumNames.length > 0 && (
               <li>
                 <Icon name="album" />

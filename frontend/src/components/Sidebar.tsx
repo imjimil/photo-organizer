@@ -1,7 +1,8 @@
 import { indexState } from '../lib/indexState'
 import { useState, type MouseEvent } from 'react'
-import { isMac, type Album, type DownloadEvent, type IndexStatus, type MediaType, type Overview, type SmartAlbum, type Source, type View } from '../api'
+import { isMac, type Album, type DownloadEvent, type ImportBatch, type IndexStatus, type MediaType, type Overview, type SmartAlbum, type Source, type View } from '../api'
 import { MEDIA } from '../lib/media'
+import { IMPORT_ICON, importedOn } from '../lib/importCopy'
 import { Icon, type IconName } from './Icon'
 
 interface Props {
@@ -21,6 +22,12 @@ interface Props {
   /** Shows the name field for a new album or for renaming one. */
   onStartRename: (id: number | 'new') => void
   onAlbumMenu: (a: Album, e: MouseEvent) => void
+  /** File ▸ Import's history, newest first. */
+  imports: ImportBatch[]
+  renamingImport: number | null
+  onRenameImport: (id: number | null, name?: string) => void
+  onStartRenameImport: (id: number) => void
+  onImportMenu: (b: ImportBatch, e: MouseEvent) => void
   smartAlbums: SmartAlbum[]
   /** The smart album whose search is showing. */
   openSmart: number | null
@@ -175,6 +182,29 @@ export function Sidebar(p: Props) {
           {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
           {open('albums') && !p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
         </div>
+
+        {p.imports.length > 0 && (
+          <div className="side-section">
+            {title('imports', 'Imports')}
+            {(open('imports') || p.renamingImport !== null) && p.imports.map((b) =>
+              p.renamingImport === b.id ? (
+                <NameRow key={b.id} initial={b.name} onDone={(name) => p.onRenameImport(b.id, name)} />
+              ) : (
+                <div
+                  key={b.id}
+                  title={importedOn(b.at)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    p.onImportMenu(b, e)
+                  }}
+                  onDoubleClick={() => p.onStartRenameImport(b.id)}
+                >
+                  {row({ kind: 'import', id: b.id }, IMPORT_ICON[b.kind], b.name, b.count)}
+                </div>
+              ),
+            )}
+          </div>
+        )}
 
         {p.smartAlbums.length > 0 && (
           <div className="side-section">

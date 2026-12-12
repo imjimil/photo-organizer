@@ -13,6 +13,10 @@ their version.
   your originals, and sidecar files reach both.
 - **Choose models knowing the trade-off.** Settings ▸ Models shows how much each pack finds, how long your
   library would take and how much memory it needs.
+- **Every import, in one place.** Imports go to Pictures ▸ Opal (or a folder you choose), and Opal shows what
+  it will copy, how big it is and what you already have before anything copies. Each import is listed under
+  Imports in the sidebar: open it to see exactly those photos, rename it, or remove it to move its copies to the
+  Trash. A photo's info says where it came from.
 - **Import from your iPhone or camera.** Plug it in and choose File ▸ Import: it's listed first. Photos are
   filed by day, Live Photos stay together, and what you've imported before is skipped.
 - **Cloud folders are safe to add.** Photos in iCloud Drive, OneDrive or Dropbox that are only online are never

@@ -99,10 +99,10 @@ impl Store {
         Ok(())
     }
 
-    /// The import that brought this content in: its name and when.
-    pub fn import_of(&self, h: &ContentHash) -> Result<Option<(String, i64)>> {
+    /// The import that brought this content in: its name, when, and its kind.
+    pub fn import_of(&self, h: &ContentHash) -> Result<Option<(String, i64, String)>> {
         let conn = self.conn();
-        Ok(conn.query_row("SELECT m.name, m.at FROM import_items x JOIN imports m ON m.id = x.import_id WHERE x.content_hash = ?", [&h.0], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+        Ok(conn.query_row("SELECT m.name, m.at, m.kind FROM import_items x JOIN imports m ON m.id = x.import_id WHERE x.content_hash = ?", [&h.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
     }
 
     /// Marks an album as having come with an import (an album that already has an import keeps it).

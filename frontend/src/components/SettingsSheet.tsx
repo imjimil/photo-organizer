@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, isMac, revealLabel, type Backup, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
+import { api, isMac, revealLabel, type Backup, type ImportTarget, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
 import { cloudProvider } from '../lib/cloud'
 import { whenLabel } from '../lib/dates'
 import { useFocusTrap } from '../lib/focusTrap'
@@ -240,10 +240,41 @@ function LibraryPage(p: Props) {
         </div>
       </Group>
 
+      <ImportsGroup />
       <BurstsGroup {...p} />
       <SidecarGroup {...p} />
       <BackupsGroup />
     </>
+  )
+}
+
+/** Where File ▸ Import copies to. */
+function ImportsGroup() {
+  const [target, setTarget] = useState<ImportTarget | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    api.importTarget().then((t) => live && setTarget(t), (e) => live && setError(String(e)))
+    return () => {
+      live = false
+    }
+  }, [])
+  const change = async () => {
+    const picked = await api.pickFolder('Choose where imports go')
+    if (!picked) return
+    setError(null)
+    api.setImportTarget(picked).then(setTarget, (e) => setError(String(e)))
+  }
+  return (
+    <Group title="Imports" note={error ?? 'Photos from your iPhone, Photos and cards are copied here, filed by day. Each import is listed under Imports in the sidebar.'}>
+      <div className="list">
+        <Row title="Copy to" detail={target && <span title={target.path}>{target.online ? target.label : `${target.label} isn’t connected`}</span>}>
+          <button className="btn" onClick={() => void change()}>
+            Change…
+          </button>
+        </Row>
+      </div>
+    </Group>
   )
 }
 

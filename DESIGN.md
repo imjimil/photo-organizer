@@ -91,8 +91,8 @@ files back (yet).
 
 ## Import
 
-File ▸ Import… (⇧⌘I, also in the command palette) copies from a camera card, phone or any folder into a
-library folder (asked which when there are several), filed by capture day: `2023/2023-07-14/IMG_0001.JPG`, the
+File ▸ Import… (⇧⌘I, also in the command palette) copies from a camera card, phone or any folder into the
+import folder, filed by capture day: `2023/2023-07-14/IMG_0001.JPG`, the
 file's date when it has none. The source is only read. Content the library already holds, or that an earlier
 import already copied, is skipped; a taken name gets " (2)"; nothing is overwritten. Each file is copied
 under a `.opal-part` name and renamed when whole, keeping its modified date. A Live Photo's motion goes beside
@@ -100,6 +100,30 @@ its still under the same final name. Progress shows as toasts; indexing starts w
 from a folder inside the destination is refused.
 One import runs at a time, shown in a bar with its progress and Stop; Stop ends it between files (whole files
 only) and reports what was copied. Ctrl+Shift+I on Windows (mapped in `KEY_COMMANDS`, as there is no menu bar).
+
+**The import folder.** Every import copies into one folder: Pictures ▸ Opal unless the user picks another
+(Import sheet or Settings ▸ Library ▸ Imports ▸ Change…). The first import creates it and adds it as a library
+folder, unless a library folder already holds it. Folders the user adds themselves are only read, never imported
+into. Missing or unplugged: the sheet says "… isn't connected" and Import is off.
+
+**The Import sheet.** Nothing copies until the user says so. The sheet (title "Import from <source>") looks at
+the source first ("Looking at …", a phone adds "If it asks, unlock it and tap Trust"), then says how many photos
+and videos, about how big, and how many are already in the library (Mac phones and Photos; Windows phones and
+folders can't tell before copying). "Copy to" names the import folder with Change…. When the new part won't fit
+on the disk it says so and Import is off; when everything is already there the button reads Nothing New. A
+failure to look shows in the sheet with Try Again.
+
+**Imports in the sidebar.** Each import is a row under Imports (newest first, shown once there is one): its icon
+(phone, Photos, camera for a card, folder), its name (the phone's name, "Photos Library", the card's volume or the
+folder) and how many of its photos are still in the library; the tooltip says when ("Imported today"). Clicking
+it shows exactly what that import brought in, titled by its name with "Imported <when> · N items". Double-click
+or Rename renames it; Show in Finder / Show in File Explorer reveals one of its photos; Remove Import… asks, then
+moves its copies to the Trash: only copies inside the folder it imported into, never the phone, Photos or card,
+never a copy the user moved elsewhere. Albums that came with it (from Photos) go too once empty, and importing
+again brings the photos back. A photo belongs to the import that first copied it; an import that copied nothing
+leaves no row; a stopped one keeps what it copied. The result toast's Show opens the import. The info panel says
+"Imported from <name>" with the day. Imports made before this history (Photos, iPhone) are listed from what they
+remembered.
 
 **Phones and cameras over USB.** With one connected, Import first shows a menu: "From <its name>" for each
 (phone icon), then "From a Folder or Card…". Its photos and videos copy into a staging folder in the cache and

@@ -2,7 +2,7 @@ import type { Flag } from '../lib/marks'
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
 // Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
-import type { Album, Api, Backup, Card, DownloadEvent, IndexStatus, Settings, SmartAlbum } from '../api'
+import type { Album, Api, Backup, Card, DownloadEvent, ImportBatch, ImportReport, ImportTarget, IndexStatus, Settings, SmartAlbum } from '../api'
 import { isMac } from '../lib/platform'
 
 type Row = Omit<Card, 'matched'> & { text: string }
@@ -26,6 +26,12 @@ let albums: (Album & { ids: number[] })[] = [
   { id: 2, name: 'Courage', count: 0, cover: null, ids: rows.slice(40, 48).map((r) => r.id) },
   { id: 3, name: 'Love letters', count: 0, cover: null, ids: rows.slice(60, 75).map((r) => r.id) },
 ]
+// Imports: one from the phone, one from Photos, each with some of the demo photos.
+let importBatches: (ImportBatch & { ids: number[] })[] = [
+  { id: 2, kind: 'phone', name: 'Jamie’s iPhone', at: NOW - 3600, count: 24, path: '/Users/me/Pictures/Opal/2026/2026-12-12/IMG_0001.HEIC', ids: rows.slice(0, 24).map((r) => r.id) },
+  { id: 1, kind: 'photos', name: 'Photos Library', at: NOW - 86400 * 9, count: 40, path: '/Users/me/Pictures/Opal/2025/2025-07-14/IMG_2231.JPG', ids: rows.slice(24, 64).map((r) => r.id) },
+]
+let importTo: ImportTarget = { path: '/Users/me/Pictures/Opal', label: 'Pictures ▸ Opal', chosen: !location.search.includes('firstimport'), online: true }
 const turns = new Map<number, number>()
 const crops = new Map<number, [number, number, number, number] | null>()
 const adjusts = new Map<number, [number, number, number, number]>()
@@ -120,6 +126,21 @@ let backups: Backup[] = [0, 1, 2, 3, 4, 5, 6, 13, 20].map((d, i) => ({
 }))
 /** Sidecars waiting to be written; drains while the mock "writes". */
 let sidecarsPending = 0
+
+async function fakeImport(name: string, kind: ImportBatch['kind']): Promise<ImportReport> {
+  importStop = false
+  const add = (copied: number) => {
+    const id = Math.max(0, ...importBatches.map((b) => b.id)) + 1
+    importBatches = [{ id, kind, name, at: Math.floor(Date.now() / 1000), count: copied, path: null, ids: rows.slice(64, 64 + copied).map((r) => r.id) }, ...importBatches]
+    return id
+  }
+  for (let done = 0; done <= 40; done++) {
+    if (importStop) return { copied: done, already: 0, failed: [], stopped: true, import: done ? add(done) : null }
+    importListeners.forEach((f) => f(done, 40))
+    await wait(50)
+  }
+  return { copied: 37, already: 3, failed: [], stopped: false, import: add(37) }
+}
 
 export const mock: Api = {
   onMenu() {
@@ -283,6 +304,7 @@ export const mock: Api = {
     if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
     if (view.kind === 'favorites') list = rows.filter((r) => favs.has(r.id))
     if (view.kind === 'album') list = rows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
+    if (view.kind === 'import') list = rows.filter((r) => importBatches.find((b) => b.id === view.id)?.ids.includes(r.id))
     if (view.kind === 'recent') list = rows.slice(0, 60)
     return list.slice(offset, offset + limit).map((r) => card(r))
   },
@@ -334,7 +356,7 @@ export const mock: Api = {
   },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
-    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], people: peopleIn(id), note: notes.get(id) ?? '' }
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], people: peopleIn(id), note: notes.get(id) ?? '', imported: importBatches.find((b) => b.ids.includes(id)) ?? null }
   },
   async textLines(id) {
     // Mock lines stacked down the middle, enough to preview selecting text.
@@ -443,23 +465,41 @@ export const mock: Api = {
   async mediaTypes() {
     return [['video', 3], ['screenshot', 41], ['pet', 12]]
   },
-  async importFolder() {
-    importStop = false
-    for (let done = 0; done <= 40; done++) {
-      if (importStop) return { copied: done, already: 0, failed: [], stopped: true }
-      importListeners.forEach((f) => f(done, 40))
-      await wait(50)
-    }
-    return { copied: 37, already: 3, failed: [], stopped: false }
+  async importFolder(from) {
+    return fakeImport(from.split('/').pop() || 'Card', 'card')
   },
-  async importPhotosLibrary(source) {
-    return this.importFolder('', source)
+  async importPhotosLibrary() {
+    return fakeImport('Photos Library', 'photos')
+  },
+  async importTarget() {
+    return importTo
+  },
+  async setImportTarget(path) {
+    importTo = { path, label: path.replace(/^\/Users\/me\//, '').split('/').join(' ▸ '), chosen: true, online: true }
+    return importTo
+  },
+  async surveyImport(from) {
+    await wait(700)
+    if (from.kind === 'photos') return { count: 12_480, bytes: null, already: 12_100, free: 210e9 }
+    if (from.kind === 'phone') return { count: 214, bytes: 1.2e9, already: 12, free: 210e9 }
+    return { count: 86, bytes: 640e6, already: null, free: 210e9 }
+  },
+  async imports() {
+    return importBatches.map(({ ids, ...b }) => ({ ...b, count: ids.length }))
+  },
+  async renameImport(id, name) {
+    importBatches = importBatches.map((b) => (b.id === id ? { ...b, name } : b))
+  },
+  async removeImport(id) {
+    const n = importBatches.find((b) => b.id === id)?.ids.length ?? 0
+    importBatches = importBatches.filter((b) => b.id !== id)
+    return n
   },
   async phones() {
     return [{ id: 'iphone', name: 'Jamie’s iPhone' }]
   },
-  async importPhone(_id, source) {
-    return this.importFolder('', source)
+  async importPhone(_id, name) {
+    return fakeImport(name, 'phone')
   },
   async cancelImport() {
     importStop = true

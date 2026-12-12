@@ -1093,6 +1093,7 @@ pub struct Detail {
 pub struct Imported {
     name: String,
     at: i64,
+    kind: String,
 }
 
 #[tauri::command]
@@ -1108,7 +1109,7 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
         let facts = e.store.facts(&row.file.content_hash).map_err(s)?;
         let tags = e.store.tags_for(&row.file.content_hash).map_err(s)?;
         let note = e.store.note(&row.file.content_hash).map_err(s)?.unwrap_or_default();
-        let imported = e.store.import_of(&row.file.content_hash).map_err(s)?.map(|(name, at)| Imported { name, at });
+        let imported = e.store.import_of(&row.file.content_hash).map_err(s)?.map(|(name, at, kind)| Imported { name, at, kind });
         let mut people: Vec<PersonRef> = Vec::new();
         for f in e.store.faces_in(&row.file.content_hash).map_err(s)?.into_iter().filter(|f| !f.hidden) {
             if let Some(id) = f.person.filter(|p| !people.iter().any(|q| q.id == *p)) {

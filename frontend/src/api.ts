@@ -88,6 +88,7 @@ export type View =
   | { kind: 'recent' }
   | { kind: 'album'; id: number }
   | { kind: 'folder'; id: string }
+  | { kind: 'import'; id: number }
   | { kind: 'duplicates' }
   | { kind: 'places' }
   | { kind: 'memories' }
@@ -95,6 +96,40 @@ export type View =
   | { kind: 'people' }
 
 export type MediaType = 'video' | 'screenshot' | 'raw' | 'pet'
+
+/** Where imports copy to. */
+export interface ImportTarget {
+  path: string
+  /** "Pictures ▸ Opal". */
+  label: string
+  /** False until a folder is chosen: `path` is then the suggestion. */
+  chosen: boolean
+  online: boolean
+}
+
+export type ImportFrom = { kind: 'folder'; path: string } | { kind: 'phone'; id: string } | { kind: 'photos' }
+
+/** What an import would copy, told before it copies. */
+export interface Survey {
+  count: number
+  bytes: number | null
+  /** Brought in by an earlier import, when that can be told before copying. */
+  already: number | null
+  /** Free space where the import goes. */
+  free: number | null
+}
+
+/** One import in the sidebar's Imports. */
+export interface ImportBatch {
+  id: number
+  kind: 'phone' | 'photos' | 'card' | 'folder'
+  name: string
+  /** Unix seconds. */
+  at: number
+  count: number
+  /** One of its photos, for Show in Finder. */
+  path: string | null
+}
 
 export interface Phone {
   id: string
@@ -109,6 +144,8 @@ export interface ImportReport {
   failed: string[]
   /** Stopped by the user; what was copied stays. */
   stopped: boolean
+  /** Its entry in Imports, when it brought anything in. */
+  import: number | null
 }
 
 /** Geotagged photos in one city. */
@@ -198,6 +235,8 @@ export interface Detail {
   people: { id: number; name: string | null }[]
   /** The user's note; "" when none. */
   note: string
+  /** The import that brought it in. */
+  imported: { name: string; at: number; kind: ImportBatch['kind'] } | null
 }
 
 /** A copy of the library (albums, ratings, tags, notes, people), made once a day. */
@@ -499,13 +538,21 @@ export interface Api {
   onExportProgress(cb: (done: number, total: number) => void): () => void
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
-  importFolder(from: string, source: string): Promise<ImportReport>
+  importFolder(from: string): Promise<ImportReport>
   /** Mac: copies the Apple Photos library (originals, from iCloud as needed) into the library folder `source`. */
-  importPhotosLibrary(source: string): Promise<ImportReport>
+  importPhotosLibrary(): Promise<ImportReport>
   /** Phones and cameras connected over USB. */
   phones(): Promise<Phone[]>
   /** Copies a connected phone's photos and videos into the library folder `source`, by day. */
-  importPhone(id: string, source: string): Promise<ImportReport>
+  importPhone(id: string, name: string): Promise<ImportReport>
+  importTarget(): Promise<ImportTarget>
+  /** Makes this folder the import folder (adding it to the library when no library folder holds it). */
+  setImportTarget(path: string): Promise<ImportTarget>
+  surveyImport(from: ImportFrom): Promise<Survey>
+  imports(): Promise<ImportBatch[]>
+  renameImport(id: number, name: string): Promise<void>
+  /** Moves an import's copies to the Trash; returns how many files. */
+  removeImport(id: number): Promise<number>
   /** Stops the running import after the file it is copying. */
   cancelImport(): Promise<void>
   onImportProgress(cb: (done: number, total: number) => void): () => void
@@ -633,10 +680,16 @@ const tauri: Api = {
     const off = listen<[number, number]>('export-progress', (e) => cb(...e.payload))
     return () => void off.then((f) => f())
   },
-  importFolder: (from, source) => invoke('import_folder', { from, source }),
-  importPhotosLibrary: (source) => invoke('import_photos_library', { source }),
+  importFolder: (from) => invoke('import_folder', { from }),
+  importPhotosLibrary: () => invoke('import_photos_library'),
   phones: () => invoke('phones'),
-  importPhone: (id, source) => invoke('import_phone', { id, source }),
+  importPhone: (id, name) => invoke('import_phone', { id, name }),
+  importTarget: () => invoke('import_target'),
+  setImportTarget: (path) => invoke('set_import_target', { path }),
+  surveyImport: (from) => invoke('survey_import', { from }),
+  imports: () => invoke('imports'),
+  renameImport: (id, name) => invoke('rename_import', { id, name }),
+  removeImport: (id) => invoke('remove_import', { id }),
   cancelImport: () => invoke('cancel_import'),
   onImportProgress(cb) {
     const off = listen<[number, number]>('import-progress', (e) => cb(...e.payload))

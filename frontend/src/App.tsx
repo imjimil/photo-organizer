@@ -1,6 +1,6 @@
 import { expandBurst, type OpenBurst } from './lib/bursts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type SuggestedFolder, type Phone, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type SuggestedFolder, type Phone, type ImportBatch, type ImportFrom, type ImportReport, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { timeLeft } from './lib/eta'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
@@ -15,6 +15,8 @@ import { WindowControls } from './components/WindowControls'
 import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
 import { ExportSheet } from './components/ExportSheet'
+import { ImportSheet } from './components/ImportSheet'
+import { importedOn } from './lib/importCopy'
 import { Slideshow } from './components/Slideshow'
 import { Compare } from './components/Compare'
 import { PrintSheet } from './components/PrintSheet'
@@ -119,6 +121,7 @@ export default function App() {
   /** The selection bar's tag field is open. */
   const [tagging, setTagging] = useState(false)
   const [renamingSmart, setRenamingSmart] = useState<number | null>(null)
+  const [renamingImport, setRenamingImport] = useState<number | null>(null)
   const [settings, setSettings] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('library')
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
@@ -140,6 +143,9 @@ export default function App() {
   const [rev, setRev] = useState(0)
   /** The import running now: `[done, total]` (total 0 while the source is being listed). */
   const [importing, setImporting] = useState<[number, number] | null>(null)
+  /** The Import sheet: what's about to be imported. */
+  const [importAsk, setImportAsk] = useState<{ from: ImportFrom; name: string; icon: IconName; run: () => Promise<ImportReport> } | null>(null)
+  const [importBatches, setImportBatches] = useState<ImportBatch[]>([])
   const [scrolled, setScrolled] = useState(false)
   const [side, setSide] = useState(() => ({ open: stored('opal.sidebar.open', true), width: clampSide(stored('opal.sidebar.width', SIDEBAR_DEFAULT)) }))
   const [resizing, setResizing] = useState(false)
@@ -818,8 +824,6 @@ export default function App() {
    * library folder gets it. With a phone or camera connected, a menu offers it before the folder picker.
    */
   const importFrom = async (photos = false, phone?: Phone | 'folder') => {
-    const into = (sources ?? []).filter((s) => s.online)
-    if (!into.length) return toast('Add a library folder first: imports are copied into one.')
     if (importing) return toast('An import is already running')
     if (!photos && !phone) {
       const phones = await api.phones().catch(() => [] as Phone[])
@@ -833,36 +837,37 @@ export default function App() {
           ],
         })
     }
-    const device = typeof phone === 'object' ? phone : null
-    const from = photos || device ? null : await api.pickFolder('Import from a camera card, phone or folder')
-    if (!photos && !device && !from) return
-    if (
-      photos &&
-      !window.confirm(
-        'Copy your Photos library into Opal?\n\nOriginals are copied into your library folder, downloading from iCloud where needed. Favorites, albums, dates, places and Live Photos come along; keywords and people’s names stay in Photos. Photos already in Opal are skipped.',
-      )
-    )
-      return
-    const run = async (s: Source) => {
-      setImporting([0, 0])
-      const off = api.onImportProgress((done, total) => setImporting([done, total]))
-      try {
-        const r = device ? await api.importPhone(device.id, s.id) : from ? await api.importFolder(from, s.id) : await api.importPhotosLibrary(s.id)
-        const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
-        // An import can run for minutes: its result stays long enough to be seen, with a way to the new photos.
-        toast(parts.filter(Boolean).join(' · '), 10000, r.copied ? { label: 'Show', run: () => goTo({ kind: 'recent' }) } : null)
-        if (r.failed.length) console.warn('Import failures', r.failed)
-        takeoutChecked.current = false
-        await refreshMeta()
-      } catch (e) {
-        toast(String(e))
-      } finally {
-        off()
-        setImporting(null)
-      }
+    if (photos) return setImportAsk({ from: { kind: 'photos' }, name: 'Photos', icon: 'photos', run: () => api.importPhotosLibrary() })
+    if (typeof phone === 'object') return setImportAsk({ from: { kind: 'phone', id: phone.id }, name: phone.name, icon: 'phone', run: () => api.importPhone(phone.id, phone.name) })
+    const from = await api.pickFolder('Import from a camera card or folder')
+    if (!from) return
+    const name = from.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || from
+    setImportAsk({ from: { kind: 'folder', path: from }, name, icon: /dcim|volumes/i.test(from) ? 'camera' : 'folder', run: () => api.importFolder(from) })
+  }
+
+  const refreshImports = useCallback(() => api.imports().then(setImportBatches, () => {}), [])
+  useEffect(() => void refreshImports(), [refreshImports])
+
+  /** Runs the import the sheet asked about, with progress in the sidebar and the result in a toast. */
+  const runImport = async (run: () => Promise<ImportReport>) => {
+    setImportAsk(null)
+    setImporting([0, 0])
+    const off = api.onImportProgress((done, total) => setImporting([done, total]))
+    try {
+      const r = await run()
+      const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
+      // An import can run for minutes: its result stays long enough to be seen, with a way to the new photos.
+      const at = r.import
+      toast(parts.filter(Boolean).join(' · '), 10000, at !== null ? { label: 'Show', run: () => goTo({ kind: 'import', id: at }) } : null)
+      if (r.failed.length) console.warn('Import failures', r.failed)
+      takeoutChecked.current = false
+      await Promise.all([refreshMeta(), refreshImports()])
+    } catch (e) {
+      toast(String(e), 6000)
+    } finally {
+      off()
+      setImporting(null)
     }
-    if (into.length === 1) return run(into[0])
-    setMenu({ x: window.innerWidth / 2 - 110, y: 80, entries: into.map((s) => ({ label: `Into ${s.name}`, icon: 'folder' as const, run: () => void run(s) })) })
   }
 
   /** Export ▸ the sheet, for the selection or the photo open in the viewer. */
@@ -1120,6 +1125,28 @@ export default function App() {
     await api.deleteSmartAlbum(a.id)
     setSmartAlbums(await api.smartAlbums())
     toast(`${a.name} deleted`)
+  }
+
+  const renameImport = async (id: number | null, name?: string) => {
+    setRenamingImport(null)
+    if (id === null || !name?.trim()) return
+    await api.renameImport(id, name).catch((e) => toast(String(e)))
+    await refreshImports()
+  }
+
+  /** Moves an import's copies to the Trash, after asking; where they came from keeps the originals. */
+  const removeImport = async (b: ImportBatch) => {
+    const what = b.count === 1 ? 'the photo' : `the ${b.count.toLocaleString()} photos`
+    const origin = b.kind === 'photos' ? 'in Photos' : b.kind === 'phone' ? `on ${b.name}` : `in ${b.name}`
+    if (!window.confirm(`Move ${what} from “${b.name}” to the ${isMac ? 'Trash' : 'Recycle Bin'}?\n\nThe originals ${origin} aren’t touched. Albums that came with this import go too once they’re empty.`)) return
+    try {
+      const n = await api.removeImport(b.id)
+      if (view.kind === 'import' && view.id === b.id) goTo({ kind: 'all' })
+      toast(`Moved ${count(n)} to the ${isMac ? 'Trash' : 'Recycle Bin'}`)
+      await Promise.all([refreshImports(), refreshMeta(), api.albums().then(setAlbums)])
+    } catch (e) {
+      toast(String(e), 6000)
+    }
   }
 
   const deleteAlbum = async (a: Album) => {
@@ -1399,6 +1426,7 @@ export default function App() {
   // ---------- derived ----------
 
   const terms = useMemo(() => termsOf(query, result?.exact ?? []), [query, result])
+  const openImport = view.kind === 'import' ? (importBatches.find((b) => b.id === view.id) ?? null) : null
   const viewName =
     view.kind === 'all'
       ? 'Library'
@@ -1418,7 +1446,9 @@ export default function App() {
             ? 'People'
             : view.kind === 'album'
               ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
-              : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
+              : view.kind === 'import'
+                ? (openImport?.name ?? 'Import')
+                : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
   /** The city whose photos are showing (opened from Places). */
   const openCity = searching && Array.isArray(places) ? (places.find((c) => placeQuery(c) === query.trim()) ?? null) : null
   /** The named person whose photos are showing (opened from People). */
@@ -1459,6 +1489,10 @@ export default function App() {
       ? Array.isArray(places)
         ? `${places.length.toLocaleString()} ${places.length === 1 ? 'place' : 'places'}`
         : ''
+      : view.kind === 'import'
+      ? openImport
+        ? `${importedOn(openImport.at)} · ${count(cards.length, more)}`
+        : count(cards.length, more)
       : shownRange
         ? dayRange.formatRange(shownRange[0] < shownRange[1] ? shownRange[0] : shownRange[1], shownRange[0] < shownRange[1] ? shownRange[1] : shownRange[0])
         : view.kind === 'all' && overview
@@ -1520,6 +1554,22 @@ export default function App() {
             entries: [
               { label: 'Rename', icon: 'pencil', run: () => setRenamingSmart(a.id) },
               { label: 'Delete Smart Album…', icon: 'trash', danger: true, run: () => void deleteSmartAlbum(a) },
+            ],
+          })
+        }
+        imports={importBatches}
+        renamingImport={renamingImport}
+        onRenameImport={(id, name) => void renameImport(id, name)}
+        onStartRenameImport={setRenamingImport}
+        onImportMenu={(b, e) =>
+          setMenu({
+            x: e.clientX,
+            y: e.clientY,
+            entries: [
+              { label: 'Rename', icon: 'pencil', run: () => setRenamingImport(b.id) },
+              ...(b.path ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(b.path!).catch((err) => toast(String(err))) }] : []),
+              'separator',
+              { label: 'Remove Import…', icon: 'trash', danger: true, run: () => void removeImport(b) },
             ],
           })
         }
@@ -1905,13 +1955,15 @@ export default function App() {
             </div>
           ) : !searching && !similarTo && cards.length === 0 && !more ? (
             <div className="nothing">
-              <h2>{view.kind === 'favorites' ? 'No favorites yet' : view.kind === 'album' ? 'This album is empty' : 'Nothing here yet'}</h2>
+              <h2>{view.kind === 'favorites' ? 'No favorites yet' : view.kind === 'album' ? 'This album is empty' : view.kind === 'import' ? 'Nothing left from this import' : 'Nothing here yet'}</h2>
               <p>
                 {view.kind === 'favorites'
                   ? 'Press F on any photo, or choose Favorite from its menu.'
                   : view.kind === 'album'
                     ? 'Select photos and choose Add to Album.'
-                    : status.running
+                    : view.kind === 'import'
+                      ? 'Its photos were moved or removed.'
+                      : status.running
                       ? 'Photos appear here as they are found.'
                       : 'Add a photo folder to get started.'}
               </p>
@@ -2145,6 +2197,7 @@ export default function App() {
       {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
 
       {printFor && <PrintSheet cards={printFor} onClose={() => setPrintFor(null)} />}
+      {importAsk && <ImportSheet from={importAsk.from} name={importAsk.name} icon={importAsk.icon} onClose={() => setImportAsk(null)} onImport={() => void runImport(importAsk.run)} />}
       {exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}
 
       {exporting && (
