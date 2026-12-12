@@ -13,6 +13,8 @@ their version.
   your originals, and sidecar files reach both.
 - **Choose models knowing the trade-off.** Settings ▸ Models shows how much each pack finds, how long your
   library would take and how much memory it needs.
+- **Import from your iPhone or camera.** Plug it in and choose File ▸ Import: it's listed first. Photos are
+  filed by day, Live Photos stay together, and what you've imported before is skipped.
 - **Cloud folders are safe to add.** Photos in iCloud Drive, OneDrive or Dropbox that are only online are never
   downloaded or lost; Settings says how to include them. First run suggests your Pictures and cloud folders.
 - **Clearer indexing problems.** If the search models can't be opened, indexing stops with a Try Again button
