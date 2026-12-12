@@ -6,7 +6,7 @@ import { Sheet } from './Sheet'
 const OPTIONS_KEY = 'opal.export'
 const DIR_KEY = 'opal.exportDir'
 
-function Segmented<T>({ label, value, choices, onChange }: { label: string; value: T; choices: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
+export function Segmented<T>({ label, value, choices, onChange }: { label: string; value: T; choices: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
   return (
     <div className="segmented" role="group" aria-label={label}>
       {choices.map(([v, text]) => (
@@ -18,7 +18,7 @@ function Segmented<T>({ label, value, choices, onChange }: { label: string; valu
   )
 }
 
-function Row({ title, detail, children }: { title: string; detail?: ReactNode; children: ReactNode }) {
+export function Row({ title, detail, children }: { title: string; detail?: ReactNode; children: ReactNode }) {
   return (
     <div className="list-row">
       <div className="main">
@@ -30,7 +30,7 @@ function Row({ title, detail, children }: { title: string; detail?: ReactNode; c
   )
 }
 
-function Switch({ label, detail, checked, onChange }: { label: string; detail?: string; checked: boolean; onChange: (on: boolean) => void }) {
+export function Switch({ label, detail, checked, onChange }: { label: string; detail?: string; checked: boolean; onChange: (on: boolean) => void }) {
   return (
     <Row title={label} detail={detail}>
       <input type="checkbox" role="switch" className="switch" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />

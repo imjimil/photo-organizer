@@ -15,6 +15,7 @@ import { Viewer } from './components/Viewer'
 import { ExportSheet } from './components/ExportSheet'
 import { Slideshow } from './components/Slideshow'
 import { Compare } from './components/Compare'
+import { PrintSheet } from './components/PrintSheet'
 import { shareTip } from './lib/exporting'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
@@ -124,6 +125,8 @@ export default function App() {
   const [slideshow, setSlideshow] = useState<{ cards: Card[]; start: number } | null>(null)
   /** Photos side by side in Compare (2 to 4). */
   const [comparing, setComparing] = useState<number[] | null>(null)
+  /** Photos in the print sheet. */
+  const [printFor, setPrintFor] = useState<Card[] | null>(null)
   const undo = useMemo(() => createUndo(), [])
   /** Goes up after each undo or redo, so open views read what they show again. */
   const [rev, setRev] = useState(0)
@@ -754,6 +757,12 @@ export default function App() {
   }
 
   /** Export ▸ the sheet, for the selection or the photo open in the viewer. */
+  const openPrint = () => {
+    const ids = selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : []
+    if (!ids.some((c) => !c.video && !c.unreadable)) return toast('Select the photos to print')
+    setPrintFor(ids)
+  }
+
   const openExport = () => {
     const ids = selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : []
     if (!ids.length) return toast('Select the photos to export')
@@ -1065,6 +1074,7 @@ export default function App() {
         ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
         { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
         { label: 'Export…', icon: 'export', run: () => setExportFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: 'Print…', icon: 'print', run: () => setPrintFor(shown.filter((x) => ids.includes(x.id))) },
         { label: 'Play Slideshow', icon: 'play', run: () => playSlideshow(c) },
         ...(ids.length === 1 ? [{ label: 'Show Similar', icon: 'photos' as const, run: () => void showSimilar(c) }] : []),
         ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
@@ -1169,6 +1179,9 @@ export default function App() {
       case 'export':
         openExport()
         break
+      case 'print':
+        openPrint()
+        break
       case 'undo':
       case 'redo':
         void step(id)
@@ -1220,6 +1233,7 @@ export default function App() {
       act('Add Folder…', 'plus', 'add-folder'),
       act('Import from Camera or Folder…', 'download', 'import'),
       act('Rescan Folders', 'refresh', 'rescan'),
+      ...(selection.size ? [act(selection.size === 1 ? 'Print…' : `Print ${selection.size.toLocaleString()} Photos…`, 'print', 'print')] : []),
       ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing([...selection]) }] : []),
       ...(shown.length ? [{ label: selection.size > 1 ? `Play Slideshow of ${selection.size.toLocaleString()} Items` : 'Play Slideshow', group: 'Library', icon: 'play' as const, run: () => playSlideshow() }] : []),
       ...(selection.size ? [act(selection.size === 1 ? 'Export Photo…' : `Export ${selection.size.toLocaleString()} Items…`, 'export', 'export')] : []),
@@ -1237,7 +1251,7 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings || shortcuts || palette || exportFor || slideshow || comparing || attention !== false) return
+      if (viewer || menu || settings || shortcuts || palette || exportFor || printFor || slideshow || comparing || attention !== false) return
       const cmd = e.metaKey || e.ctrlKey
       const typing = e.target instanceof HTMLInputElement
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
@@ -1863,6 +1877,7 @@ export default function App() {
           onExport={(c) => setExportFor([c])}
           onShare={(c, el, originals) => void doShare([c.id], el, originals)}
           onSlideshow={(c) => playSlideshow(c)}
+          onPrint={(c) => setPrintFor([c])}
           rev={rev}
         />
       )}
@@ -2002,6 +2017,7 @@ export default function App() {
 
       {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
 
+      {printFor && <PrintSheet cards={printFor} onClose={() => setPrintFor(null)} />}
       {exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}
 
       {exporting && (

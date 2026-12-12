@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Print.** Print photos one or two to a page, or as a contact sheet of 20, with or without their names and
+  dates.
 - **Compare.** Put 2 to 4 photos side by side and zoom into all of them at once to pick the sharpest, then rate
   or flag right there.
 - **Slideshow.** Play a slideshow of any album, search or selection: full screen, with soft crossfades, shuffle

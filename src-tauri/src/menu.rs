@@ -43,6 +43,7 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
             &item(app, "add-folder", "Add Folder…", Some("CmdOrCtrl+O"))?,
             &item(app, "import", "Import…", Some("CmdOrCtrl+Shift+I"))?,
             &item(app, "export", "Export…", Some("CmdOrCtrl+Shift+E"))?,
+            &item(app, "print", "Print…", Some("CmdOrCtrl+P"))?,
             &item(app, "rescan", "Rescan Folders", Some("CmdOrCtrl+R"))?,
             &sep()?,
             &PredefinedMenuItem::close_window(app, None)?,

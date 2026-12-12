@@ -313,6 +313,28 @@ Select 2 to 4 photos, then Compare in the selection bar, ⌥C (Alt+C) or the pal
 - 1–5, P, X and U mark the pane under the pointer, or the focused one (accent ring); Tab moves focus.
 - ✕ on a pane (on hover or focus) takes it out; with one left, it opens in the viewer. Esc closes.
 
+## Print
+
+⌘P (Ctrl+P), File ▸ Print…, a tile's or the viewer's menu, or the palette. Prints the selection, or the photo open.
+
+```
+ Print 24 photos                                     ✕
+ [ One per Page | Two per Page | Contact Sheet ]
+ ┌ Show titles and dates ─────────────────── (○) ┐
+ ┌────┐ ┌────┐ ┌────┐ ┌──      (pages as they print, scrolling sideways; the first six)
+ │ ▢  │ │ ▢  │ │ ▢  │ │
+ └────┘ └────┘ └────┘ └──
+ 2 pages                         [Cancel] [Print…]
+```
+
+- Layouts: one photo a page, two (stacked), or a contact sheet of 20 (4 × 5). More than four photos start on the
+  contact sheet; the layout and the titles switch are remembered after that.
+- Titles and dates: the file name and the day taken, small and centred right under each picture.
+- The preview is the same markup as the paper, at a smaller font size; the system print dialog picks the paper,
+  printer and copies. Pages have 12 mm margins and fit both A4 and Letter.
+- One or two a page print the display copies (sharp, edits applied); the contact sheet prints thumbnails.
+  Print… waits until every picture has loaded. Videos aren't printed (the sheet says so).
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,
