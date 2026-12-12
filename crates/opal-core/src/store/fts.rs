@@ -22,9 +22,21 @@ fn quote(term: &str) -> String {
 }
 
 impl Store {
-    /// Full-text matches, best first, scored `-bm25` (higher is better).
-    /// Terms under 3 characters cannot use the trigram index and fall back to `LIKE` (unranked).
+    /// Full-text matches in the words of photos and in their notes, best first, scored `-bm25` (higher is
+    /// better), each content once. Terms under 3 characters cannot use the trigram index and fall back to
+    /// `LIKE` (unranked).
     pub fn fts(&self, q: &FtsQuery, k: usize) -> Result<Vec<(ContentHash, f64)>> {
+        let mut best: std::collections::HashMap<ContentHash, f64> = std::collections::HashMap::new();
+        for (h, score) in self.fts_in("fts_text", q, k)?.into_iter().chain(self.fts_in("fts_notes", q, k)?) {
+            best.entry(h).and_modify(|s| *s = s.max(score)).or_insert(score);
+        }
+        let mut hits: Vec<(ContentHash, f64)> = best.into_iter().collect();
+        hits.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0 .0.cmp(&b.0 .0)));
+        hits.truncate(k);
+        Ok(hits)
+    }
+
+    fn fts_in(&self, table: &str, q: &FtsQuery, k: usize) -> Result<Vec<(ContentHash, f64)>> {
         let q = &FtsQuery { phrases: q.phrases.iter().map(|p| squash(p)).collect(), ..q.clone() };
         let terms: Vec<&String> = q.phrases.iter().chain(&q.words).filter(|t| !t.trim().is_empty()).collect();
         if terms.is_empty() {
@@ -39,7 +51,7 @@ impl Store {
                 parts.push(format!("({})", words.join(if q.any_word { " OR " } else { " AND " })));
             }
             let mut stmt = conn.prepare(
-                "SELECT content_hash, -bm25(fts_text) FROM fts_text WHERE fts_text MATCH ? ORDER BY bm25(fts_text) LIMIT ?",
+                &format!("SELECT content_hash, -bm25({table}) FROM {table} WHERE {table} MATCH ? ORDER BY bm25({table}) LIMIT ?"),
             )?;
             let rows = stmt.query_map(rusqlite::params![parts.join(" AND "), k as i64], |r| {
                 Ok((ContentHash(r.get(0)?), r.get(1)?))
@@ -52,7 +64,7 @@ impl Store {
         if !q.words.is_empty() {
             clauses.push(format!("({})", vec![cond; q.words.len()].join(if q.any_word { " OR " } else { " AND " })));
         }
-        let sql = format!("SELECT content_hash, 0.0 FROM fts_text WHERE {} LIMIT {}", clauses.join(" AND "), k);
+        let sql = format!("SELECT content_hash, 0.0 FROM {table} WHERE {} LIMIT {}", clauses.join(" AND "), k);
         let args: Vec<String> = q.phrases.iter().chain(&q.words).map(like).collect();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(args), |r| Ok((ContentHash(r.get(0)?), r.get(1)?)))?;

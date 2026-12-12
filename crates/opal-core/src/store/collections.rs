@@ -6,6 +6,51 @@ use crate::error::Result;
 use crate::types::ContentHash;
 
 impl Store {
+    /// The note on this content, trimmed; an empty note removes it.
+    pub fn set_note(&self, h: &ContentHash, note: &str) -> Result<()> {
+        let note = note.trim();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM fts_notes WHERE content_hash = ?", [&h.0])?;
+        if note.is_empty() {
+            tx.execute("DELETE FROM notes WHERE content_hash = ?", [&h.0])?;
+        } else {
+            tx.execute(
+                "INSERT INTO notes (content_hash, note, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (content_hash) DO UPDATE SET note = ?2, updated_at = ?3 WHERE note <> ?2",
+                params![h.0, note, now()],
+            )?;
+            tx.execute("INSERT INTO fts_notes (content_hash, text) VALUES (?, ?)", params![h.0, super::fts::squash(note)])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn note(&self, h: &ContentHash) -> Result<Option<String>> {
+        Ok(self.conn().query_row("SELECT note FROM notes WHERE content_hash = ?", [&h.0], |r| r.get(0)).optional()?)
+    }
+
+    /// How many contents have sidecars out of date.
+    pub fn xmp_dirty_count(&self) -> Result<usize> {
+        Ok(self.conn().query_row("SELECT COUNT(*) FROM xmp_dirty", [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
+    /// Up to `limit` contents whose sidecars are out of date, taken off the list.
+    pub fn take_xmp_dirty(&self, limit: usize) -> Result<Vec<ContentHash>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let hashes: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT content_hash FROM xmp_dirty LIMIT ?")?;
+            let rows = stmt.query_map([limit as i64], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for h in &hashes {
+            tx.execute("DELETE FROM xmp_dirty WHERE content_hash = ?", [h])?;
+        }
+        tx.commit()?;
+        Ok(hashes.into_iter().map(ContentHash).collect())
+    }
+
     pub fn set_favorite(&self, hashes: &[ContentHash], on: bool) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;

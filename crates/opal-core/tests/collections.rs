@@ -104,3 +104,14 @@ fn shuffle_works_for_large_seeds() {
         assert_ne!(got, by_id, "seed {seed} must still shuffle");
     }
 }
+
+#[test]
+fn notes_round_trip() {
+    let (s, src) = store_with_source(Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    assert_eq!(s.note(&a).unwrap(), None);
+    s.set_note(&a, "  Grandma's 80th  ").unwrap();
+    assert_eq!(s.note(&a).unwrap().as_deref(), Some("Grandma's 80th"));
+    s.set_note(&a, "  ").unwrap();
+    assert_eq!(s.note(&a).unwrap(), None);
+}

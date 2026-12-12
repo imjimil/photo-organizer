@@ -392,3 +392,46 @@ fn a_vector_table_no_photo_is_done_with_is_dropped() {
     assert_eq!(s.vector(VecKind::Image, "old", &h).unwrap(), None);
     assert!(s.vector(VecKind::Image, "new", &h).unwrap().is_some());
 }
+
+#[test]
+fn changes_mark_xmp_dirty() {
+    use opal_core::store::NewFace;
+    let s = Store::open_in_memory().unwrap();
+    let src = s.add_source("lib", std::path::Path::new("/lib")).unwrap();
+    let hs: Vec<_> = (0..4).map(|i| common::seed(&s, &src, &format!("{i}.png"), format!("x{i}").as_bytes())).collect();
+    assert_eq!(s.xmp_dirty_count().unwrap(), 0);
+    s.set_rating(&hs[..1], 3).unwrap();
+    assert_eq!(s.xmp_dirty_count().unwrap(), 1);
+    s.add_tags(&hs[1..2], &["beach"]).unwrap();
+    s.set_note(&hs[2], "hello").unwrap();
+    assert_eq!(s.xmp_dirty_count().unwrap(), 3);
+    let take = |s: &Store| s.take_xmp_dirty(100).unwrap().len();
+    assert_eq!(take(&s), 3);
+    assert_eq!(take(&s), 0);
+    let v = [1.0f32, 0.0, 0.0, 0.0];
+    for h in &hs[..3] {
+        s.put_faces(h, &[NewFace { rect: [0.1, 0.1, 0.2, 0.2], score: 0.9, vector: &v }]).unwrap();
+    }
+    s.regroup_faces().unwrap();
+    take(&s);
+    let p = s.people().unwrap()[0].id;
+    s.name_person(p, Some("Maya")).unwrap();
+    assert_eq!(take(&s), 3, "naming someone dirties every photo they are in");
+}
+
+#[test]
+fn notes_are_searchable() {
+    let (s, src) = store_with_source(std::path::Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    let b = seed(&s, &src, "b.png", b"b");
+    s.put_ocr(&a, "fake", "sunset over grandma's house").unwrap();
+    s.put_ocr(&b, "fake", "nothing here").unwrap();
+    s.set_note(&a, "grandma birthday").unwrap();
+    let q = |w: &str| s.fts(&FtsQuery { words: vec![w.into()], ..Default::default() }, 10).unwrap().into_iter().map(|(h, _)| h).collect::<Vec<_>>();
+    assert_eq!(q("birthday"), vec![a.clone()], "a note alone matches");
+    assert_eq!(q("grandma"), vec![a.clone()], "matching words and note returns the photo once");
+    s.set_note(&a, "").unwrap();
+    assert!(q("birthday").is_empty(), "a removed note no longer matches");
+    s.set_note(&b, "hi").unwrap();
+    assert_eq!(q("hi"), vec![b], "short words match notes too");
+}
