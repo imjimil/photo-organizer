@@ -451,6 +451,8 @@ export interface Api {
   exportEstimate(ids: number[], options: ExportOptions): Promise<number>
   exportPhotos(ids: number[], options: ExportOptions, dest: string): Promise<Exported>
   cancelExport(): Promise<void>
+  /** The system share picker for these photos (copies, or the files themselves), pointing at `anchor`. */
+  share(ids: number[], originals: boolean, anchor: { x: number; y: number; w: number; h: number }): Promise<void>
   onExportProgress(cb: (done: number, total: number) => void): () => void
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
@@ -568,6 +570,7 @@ const tauri: Api = {
   exportEstimate: (ids, options) => invoke('export_estimate', { ids, options }),
   exportPhotos: (ids, options, dest) => invoke('export_photos', { ids, options, dest }),
   cancelExport: () => invoke('cancel_export'),
+  share: (ids, originals, anchor) => invoke('share', { ids, originals, anchor }),
   onExportProgress(cb) {
     const off = listen<[number, number]>('export-progress', (e) => cb(...e.payload))
     return () => void off.then((f) => f())

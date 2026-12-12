@@ -4,6 +4,7 @@ mod bookmarks;
 mod symbols;
 mod commands;
 mod engine;
+mod share;
 mod logging;
 mod look;
 #[cfg(target_os = "macos")]
@@ -64,6 +65,8 @@ pub fn run() {
             engine.start_idle_ticker();
             engine.start_sidecar_writer();
             backups::start_daily(&engine, data_dir);
+            let cache = app.path().app_cache_dir()?;
+            std::thread::spawn(move || share::sweep(&cache, share::now()));
             engine.rewatch(app.handle().clone());
             app.manage(engine);
             Ok(())
@@ -134,6 +137,7 @@ pub fn run() {
             commands::export_estimate,
             commands::export_photos,
             commands::cancel_export,
+            commands::share,
             commands::create_smart_album,
             commands::rename_smart_album,
             commands::delete_smart_album,

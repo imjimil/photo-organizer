@@ -50,3 +50,6 @@ export function exportLabel(items: number, videos: number): string {
   const what = videos === 0 ? ['Photo', 'Photos'] : videos === items ? ['Video', 'Videos'] : ['Item', 'Items']
   return items === 1 ? `Export ${what[0]}` : `Export ${items.toLocaleString()} ${what[1]}`
 }
+
+/** The share button's tooltip: it says how to share the files themselves. */
+export const shareTip = (mac: boolean) => `Share (hold ${mac ? '⌥' : 'Shift'} to share the original files)`

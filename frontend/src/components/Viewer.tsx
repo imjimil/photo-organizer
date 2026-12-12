@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { markFor, type Mark } from '../lib/marks'
 import { Note } from './Note'
+import { shareTip as tip } from '../lib/exporting'
 import type { UndoEntry } from '../lib/undo'
 import { Tags } from './Tags'
 import { CropEditor } from './CropEditor'
@@ -58,6 +59,8 @@ interface Props {
   /** Goes up after an undo or redo: what's shown is read again. */
   rev: number
   onExport: (card: Card) => void
+  /** Share this photo from `button`; `originals` when ⌥ (Shift on Windows) was held. */
+  onShare: (card: Card, button: HTMLElement, originals: boolean) => void
 }
 
 const BAR = 56
@@ -449,6 +452,9 @@ export function Viewer(p: Props) {
             }}
             aria-pressed={card.favorite} title={card.favorite ? 'Remove from Favorites (F)' : 'Add to Favorites (F)'} aria-label="Favorite">
             <Icon name="heart" filled={card.favorite} className={card.favorite ? 'heart on' : 'heart'} />
+          </button>
+          <button onClick={(e) => p.onShare(card, e.currentTarget, isMac ? e.altKey : e.shiftKey)} title={tip(isMac)} aria-label="Share">
+            <Icon name="share" />
           </button>
           <button onClick={() => p.onCopyText([card.id])} disabled={detail ? !detail.text.trim() : false} title={`Copy text (${mod}C)`} aria-label="Copy text">
             <Icon name="copy" />

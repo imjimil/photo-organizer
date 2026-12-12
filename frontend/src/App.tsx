@@ -13,6 +13,7 @@ import { WindowControls } from './components/WindowControls'
 import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
 import { ExportSheet } from './components/ExportSheet'
+import { shareTip } from './lib/exporting'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
@@ -754,6 +755,16 @@ export default function App() {
     setExportFor(ids)
   }
 
+  /** The system share picker, pointing at the button that asked; ⌥ (Shift on Windows) shares the files themselves. */
+  const doShare = async (ids: number[], button: HTMLElement, originals: boolean) => {
+    const r = button.getBoundingClientRect()
+    try {
+      await api.share(ids, originals, { x: r.x, y: r.y, w: r.width, h: r.height })
+    } catch (e) {
+      toast(String(e), 4000)
+    }
+  }
+
   const runExport = async (items: Card[], options: ExportOptions, dest: string) => {
     setExportFor(null)
     setExporting([0, items.length])
@@ -1473,35 +1484,35 @@ export default function App() {
           onSettings={() => setSettings(true)}
           selectionActions={
             <div className="glass group labeled">
-              <button onClick={() => void setFavorite(sel, !allSelFav)}>
+              <button title={allSelFav ? 'Unfavorite' : 'Favorite'} onClick={() => void setFavorite(sel, !allSelFav)}>
                 <Icon name="heart" filled={allSelFav} />
-                {allSelFav ? 'Unfavorite' : 'Favorite'}
+                <span className="lbl">{allSelFav ? 'Unfavorite' : 'Favorite'}</span>
               </button>
-              <button
+              <button title="Add to Album"
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect()
                   setMenu({ x: r.left, y: r.bottom + 6, entries: albumEntries(sel) })
                 }}
               >
                 <Icon name="album" />
-                Add to Album
+                <span className="lbl">Add to Album</span>
               </button>
               {view.kind === 'album' && !searching && (
-                <button onClick={() => void removeFromAlbum(sel)}>
+                <button title="Remove" onClick={() => void removeFromAlbum(sel)}>
                   <Icon name="minus" />
-                  Remove
+                  <span className="lbl">Remove</span>
                 </button>
               )}
               {openPersonId !== null && (
-                <button onClick={() => void removeFromPerson(sel)}>
+                <button title="Not This Person" onClick={() => void removeFromPerson(sel)}>
                   <Icon name="minus" />
-                  Not This Person
+                  <span className="lbl">Not This Person</span>
                 </button>
               )}
               {similarTo?.theme && (
-                <button onClick={() => void removeFromTheme(sel)}>
+                <button title="Remove from Theme" onClick={() => void removeFromTheme(sel)}>
                   <Icon name="minus" />
-                  Remove from Theme
+                  <span className="lbl">Remove from Theme</span>
                 </button>
               )}
               {tagging ? (
@@ -1519,9 +1530,9 @@ export default function App() {
                   onBlur={(e) => void tagSelection(sel, e.currentTarget.value)}
                 />
               ) : (
-                <button onClick={() => setTagging(true)}>
+                <button title="Tag" onClick={() => setTagging(true)}>
                   <Icon name="tag" />
-                  Tag
+                  <span className="lbl">Tag</span>
                 </button>
               )}
               <datalist id="all-tags">
@@ -1529,13 +1540,17 @@ export default function App() {
                   <option key={t} value={t} />
                 ))}
               </datalist>
-              <button onClick={() => void doCopyText(sel)}>
+              <button title="Copy Text" onClick={() => void doCopyText(sel)}>
                 <Icon name="copy" />
-                Copy Text
+                <span className="lbl">Copy Text</span>
               </button>
-              <button onClick={openExport}>
+              <button onClick={(e) => void doShare(sel, e.currentTarget, isMac ? e.altKey : e.shiftKey)} title={shareTip(isMac)}>
+                <Icon name="share" />
+                <span className="lbl">Share</span>
+              </button>
+              <button title="Export" onClick={openExport}>
                 <Icon name="export" />
-                Export
+                <span className="lbl">Export</span>
               </button>
             </div>
           }
@@ -1813,6 +1828,7 @@ export default function App() {
           toast={toast}
           record={(e) => undo.push(e)}
           onExport={(c) => setExportFor([c])}
+          onShare={(c, el, originals) => void doShare([c.id], el, originals)}
           rev={rev}
         />
       )}

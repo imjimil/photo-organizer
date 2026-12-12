@@ -448,6 +448,9 @@ export const mock: Api = {
   async cancelExport() {
     exportStop = true
   },
+  async share(ids, originals) {
+    console.info('share', ids, originals ? 'originals' : 'copies')
+  },
   onExportProgress(f) {
     exportListeners.add(f)
     return () => exportListeners.delete(f)

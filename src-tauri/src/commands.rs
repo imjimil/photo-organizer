@@ -1523,3 +1523,25 @@ pub fn cancel_export(engine: Eng<'_>) {
         c.cancel();
     }
 }
+
+/// The system share picker for these photos: copies (2048 pixels, with edits) or, with `originals`, the files
+/// themselves. Copies are staged in the cache and swept a day later (`share::sweep`).
+#[tauri::command]
+pub async fn share(app: AppHandle, window: tauri::WebviewWindow, engine: Eng<'_>, ids: Vec<i64>, originals: bool, anchor: crate::share::Anchor) -> Res<()> {
+    use opal_core::jobs::{ExportOptions, Format, Naming};
+    let e = engine.inner().clone();
+    let ids: Vec<ImageId> = ids.into_iter().map(ImageId).collect();
+    let files = if originals {
+        ids.iter().filter_map(|id| e.store.image(id.clone()).transpose()).map(|r| r.map(|r| r.abs_path).map_err(s)).collect::<Res<Vec<_>>>()?
+    } else {
+        let dir = crate::share::stage_dir(&app.path().app_cache_dir().map_err(s)?, crate::share::now());
+        std::fs::create_dir_all(&dir).map_err(s)?;
+        let opts = ExportOptions { format: Format::Jpeg { quality: 90 }, long_edge: Some(2048), edits: true, location: true, metadata: true, naming: Naming::Original, live_video: false };
+        let report = blocking(move || opal_core::jobs::export(&e.store, &ids, &opts, &dir, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)).await?;
+        if report.written.is_empty() {
+            return Err(report.failed.first().map_or_else(|| "Nothing to share".to_string(), |(_, why)| why.clone()));
+        }
+        report.written
+    };
+    crate::share::show(&window, files, anchor)
+}

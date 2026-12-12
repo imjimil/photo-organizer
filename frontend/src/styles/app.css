@@ -3098,3 +3098,18 @@ button.stat {
     animation-name: fade-in;
   }
 }
+
+/* The selection bar sheds its labels before it runs out of room; each button keeps its name (and a tooltip). */
+@media (max-width: 1240px) {
+  .glass.group.labeled > button .lbl {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .glass.group.labeled > button {
+    padding: 0 10px;
+  }
+}

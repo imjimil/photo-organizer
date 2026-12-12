@@ -260,6 +260,16 @@ exports the selection, or the photo open in the viewer.
 - Keyboard: Tab through the controls, ↩ exports, Esc closes. Motion: the house sheet spring; none with reduced
   motion. Mac and Windows: the same sheet with each platform's controls (Windows corners and focus ring).
 
+## Share
+
+- Share sits in the selection bar and the viewer's toolbar (square with an arrow up). It opens the system's
+  own picker: AirDrop, Messages, Mail and the rest on the Mac, pointing at the button; the Windows share sheet
+  (Nearby Sharing, Mail, apps) where Windows puts it.
+- It shares copies at 2048 pixels with edits, location and details, the size messaging apps want. Holding ⌥
+  (Shift on Windows) shares the original files instead; the tooltip says so.
+- Copies are staged in Opal's cache and removed a day later, at launch.
+- An error (a photo gone, a full disk) is a toast. Nothing else to show: the picker is the system's.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,

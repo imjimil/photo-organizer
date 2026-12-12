@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Share.** Share photos from the selection bar or the viewer with AirDrop, Messages, Mail or Nearby Sharing.
+  Opal sends copies sized for sharing, with your edits; hold ⌥ (Shift on Windows) to send the originals.
 - **Export.** File ▸ Export… (⇧⌘E, Ctrl+Shift+E) saves copies of your photos as originals, JPEG or PNG, at
   full size or smaller, with or without your edits, location and details, named as they are, by date or with
   a title. Nothing in the folder is ever replaced.
