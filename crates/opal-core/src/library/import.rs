@@ -107,3 +107,36 @@ fn copy_in(store: &Store, e: &Entry, to: &Path, seen: &mut HashSet<ContentHash>,
     }
     Ok(Some(h))
 }
+
+/// What to call an import from `from`, and whether it's a camera card: a card is a volume (`/Volumes/EOS_DIGITAL`)
+/// or a folder holding the camera's `DCIM`, named for the volume or that folder; any other folder by its name.
+pub fn import_label(from: &Path) -> (&'static str, String) {
+    let dcim = from.file_name().is_some_and(|n| n.eq_ignore_ascii_case("dcim"));
+    let at = if dcim { from.parent().unwrap_or(from) } else { from };
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    // A Mac volume: /Volumes/<name>/…
+    let mut parts = from.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
+    if let (Some(root), Some(vol), Some(volume)) = (parts.next(), parts.next(), parts.next()) {
+        if root == "/" && vol == "Volumes" {
+            return ("card", volume);
+        }
+    }
+    match name(at) {
+        Some(n) => (if dcim { "card" } else { "folder" }, n),
+        // A drive's root (E:\DCIM on Windows).
+        None => ("card", format!("Card ({})", at.display().to_string().trim_end_matches(['\\', '/']))),
+    }
+}
+
+/// What importing `from` would look at: how many photos and videos, and their size.
+pub fn survey(from: &Path) -> (usize, u64) {
+    let entries = list(from).0;
+    (entries.len(), entries.iter().map(|e| e.size).sum())
+}
+
+/// Free space on the disk `path` is on, when it can be told.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let path = path.canonicalize().ok()?;
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks.iter().filter(|d| path.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().as_os_str().len()).map(|d| d.available_space())
+}

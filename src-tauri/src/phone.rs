@@ -36,6 +36,23 @@ pub fn list(app: &AppHandle) -> Result<Vec<Phone>, String> {
     }
 }
 
+/// What Import would copy from the device: how many photos and videos, their size, and how many an earlier
+/// import already brought in (None where the platform can't tell).
+pub fn survey(app: &AppHandle, id: &str, known: &HashSet<String>, cancel: &CancelToken) -> Result<(usize, Option<u64>, Option<usize>), String> {
+    #[cfg(windows)]
+    return {
+        let _ = (app, known, cancel);
+        win::survey(id).map(|(n, bytes)| (n, Some(bytes), None))
+    };
+    #[cfg(target_os = "macos")]
+    return crate::phone_mac::survey(app, id, known, cancel).map(|(n, bytes, already)| (n, Some(bytes), Some(already)));
+    #[allow(unreachable_code)]
+    {
+        let _ = (app, id, known, cancel);
+        Err("Importing from a phone isn't available here. Copy its photos to a folder and import that.".into())
+    }
+}
+
 /// Copies the device's photos and videos into `dir`, handing each batch to `batch` (which files and clears it).
 /// Files whose key is in `known` are skipped without copying; returns how many were.
 pub fn download(
@@ -87,6 +104,13 @@ mod win {
         }
         let sources = PhotoImportManager::FindAllSourcesAsync().and_then(|op| op.get()).map_err(e)?;
         Ok(sources.into_iter().filter_map(|s| Some(Phone { id: s.Id().ok()?.to_string(), name: s.DisplayName().ok()?.to_string() })).collect())
+    }
+
+    pub fn survey(id: &str) -> Result<(usize, u64), String> {
+        let gone = |_| "The phone was disconnected. Connect it, unlock it, and try again.".to_string();
+        let source = PhotoImportSource::FromIdAsync(&HSTRING::from(id)).and_then(|op| op.get()).map_err(gone)?;
+        let found = source.CreateImportSession().map_err(e)?.FindItemsAsync(PhotoImportContentTypeFilter::ImagesAndVideos, PhotoImportItemSelectionMode::SelectAll).and_then(|op| op.get()).map_err(e)?;
+        Ok((found.SelectedTotalCount().map_err(e)? as usize, found.SelectedTotalSizeInBytes().map_err(e)?))
     }
 
     pub fn download(id: &str, dir: &Path, cancel: &CancelToken, progress: &(dyn Fn(usize, usize) + Sync)) -> Result<(), String> {

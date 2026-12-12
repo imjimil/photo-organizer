@@ -15,7 +15,7 @@ mod watch;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-pub use import::{import, ImportReport};
+pub use import::{free_space, import, import_label, survey, ImportReport};
 pub use scan::{cloud_only, scan_source, ScanReport, IMAGE_EXTENSIONS};
 pub use thumbs::{cropped, ensure_display, ensure_edited, forget_copies, thumbnail_path, trim_borders, turned};
 /// Longest edge of grid thumbnails.

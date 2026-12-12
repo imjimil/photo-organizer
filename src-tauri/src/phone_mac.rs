@@ -149,15 +149,9 @@ fn key(f: &ICCameraFile) -> String {
     }
 }
 
-pub fn download(
-    app: &AppHandle,
-    id: &str,
-    dir: &Path,
-    cancel: &CancelToken,
-    progress: &(dyn Fn(usize, usize) + Sync),
-    known: &HashSet<String>,
-    batch: &mut dyn FnMut(Vec<Staged>) -> Result<(), String>,
-) -> Result<usize, String> {
+/// Opens a session on the camera and waits until it has listed its photos (a locked iPhone, or one that hasn't
+/// trusted this Mac, keeps them hidden until it's unlocked).
+fn open(app: &AppHandle, id: &str, cancel: &CancelToken) -> Result<(), String> {
     let gone = || "The phone was disconnected. Connect it, unlock it, and try again.".to_string();
     // Open a session; the answer comes to the completion block.
     let (tx, rx) = mpsc::channel::<Option<String>>();
@@ -203,6 +197,35 @@ pub fn download(
             _ => std::thread::sleep(Duration::from_millis(300)),
         }
     }
+    Ok(())
+}
+
+/// How many photos and videos the phone holds, their size, and how many an earlier import already brought in.
+pub fn survey(app: &AppHandle, id: &str, known: &HashSet<String>, cancel: &CancelToken) -> Result<(usize, u64, usize), String> {
+    open(app, id, cancel)?;
+    let (known, id_) = (known.clone(), id.to_string());
+    on_main(app, move |m| {
+        let files: Vec<Retained<ICCameraFile>> = camera(m, &id_)
+            .and_then(|c| unsafe { c.mediaFiles() })
+            .map(|a| a.to_vec().into_iter().filter_map(|i| i.downcast::<ICCameraFile>().ok()).collect())
+            .unwrap_or_default();
+        // SAFETY: property reads on the main thread.
+        let bytes = files.iter().map(|f| unsafe { f.fileSize() }.max(0) as u64).sum();
+        (files.len(), bytes, files.iter().filter(|f| known.contains(&key(f))).count())
+    })
+}
+
+pub fn download(
+    app: &AppHandle,
+    id: &str,
+    dir: &Path,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(usize, usize) + Sync),
+    known: &HashSet<String>,
+    batch: &mut dyn FnMut(Vec<Staged>) -> Result<(), String>,
+) -> Result<usize, String> {
+    open(app, id, cancel)?;
+    let gone = || "The phone was disconnected. Connect it, unlock it, and try again.".to_string();
     // Its photos and videos, minus those an earlier import already brought in.
     let known = known.clone();
     let id_ = id.to_string();

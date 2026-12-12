@@ -39,7 +39,7 @@ pub struct ScanReport {
 pub(super) struct Entry {
     pub(super) rel: String,
     pub(super) abs: PathBuf,
-    size: u64,
+    pub(super) size: u64,
     pub(super) mtime: i64,
     /// Only a placeholder on disk: reading it would download it from the cloud.
     cloud: bool,

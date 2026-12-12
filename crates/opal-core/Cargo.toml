@@ -18,7 +18,7 @@ ort = "=2.0.0-rc.15"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 toml = "1.2.3"
 serde_yaml = "0.9.34"
-sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+sysinfo = { version = "0.38.4", default-features = false, features = ["system", "disk"] }
 sha2 = "0.11.2"
 ureq = { version = "3.5.2", default-features = false, features = ["native-tls"] }
 notify = "9.0.0"

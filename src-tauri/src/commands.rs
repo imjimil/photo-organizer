@@ -132,6 +132,7 @@ pub enum ViewArg {
     Recent,
     Album { id: i64 },
     Folder { id: String },
+    Import { id: i64 },
 }
 
 impl From<ViewArg> for View {
@@ -142,6 +143,7 @@ impl From<ViewArg> for View {
             ViewArg::Recent => View::Recent,
             ViewArg::Album { id } => View::Album(id),
             ViewArg::Folder { id } => View::Folder(SourceId(id)),
+            ViewArg::Import { id } => View::Import(id),
         }
     }
 }
@@ -506,6 +508,201 @@ pub struct ImportDto {
     failed: Vec<String>,
     /// The user stopped it; what was copied stays.
     stopped: bool,
+    /// The import in the sidebar's Imports, when it brought anything in.
+    import: Option<i64>,
+}
+
+/// Where imports copy to: a folder path, saved by `set_import_target`.
+const SETTING_IMPORT_TO: &str = "import_to";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportTarget {
+    path: String,
+    /// "Pictures ▸ Opal": the path from the home folder.
+    label: String,
+    /// False until the user has imported once or chosen a folder: `path` is then the suggestion.
+    chosen: bool,
+    online: bool,
+}
+
+fn target_label(app: &AppHandle, p: &Path) -> String {
+    let rel = app.path().home_dir().ok().and_then(|h| p.strip_prefix(h).ok().map(Path::to_path_buf));
+    match rel {
+        Some(r) if !r.as_os_str().is_empty() => r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ▸ "),
+        _ => p.display().to_string(),
+    }
+}
+
+/// Where imports go: the chosen folder, else the suggestion, Pictures ▸ Opal.
+#[tauri::command(async)]
+pub fn import_target(app: AppHandle, engine: Eng<'_>) -> Res<ImportTarget> {
+    let chosen = engine.store.setting(SETTING_IMPORT_TO).map_err(s)?.map(std::path::PathBuf::from);
+    let path = match &chosen {
+        Some(p) => p.clone(),
+        None => app.path().picture_dir().map_err(s)?.join("Opal"),
+    };
+    Ok(ImportTarget { label: target_label(&app, &path), online: chosen.is_none() || path.is_dir(), chosen: chosen.is_some(), path: path.to_string_lossy().into_owned() })
+}
+
+/// Makes `path` the import folder: creates it, and adds it to the library unless a library folder holds it.
+#[tauri::command(async)]
+pub fn set_import_target(app: AppHandle, engine: Eng<'_>, path: String) -> Res<ImportTarget> {
+    let p = std::path::PathBuf::from(&path);
+    std::fs::create_dir_all(&p).map_err(|e| format!("Couldn't make {}: {e}", p.display()))?;
+    if import_source(&engine, &p)?.is_none() {
+        add_source(app.clone(), engine.clone(), path.clone())?;
+    }
+    #[cfg(target_os = "macos")]
+    crate::bookmarks::remember(&app.path().app_data_dir().map_err(s)?, &p);
+    engine.store.set_setting(SETTING_IMPORT_TO, &path).map_err(s)?;
+    import_target(app, engine)
+}
+
+/// The library folder that holds `p` (it, or one it's inside).
+fn import_source(e: &Engine, p: &Path) -> Res<Option<SourceId>> {
+    let canonical = |x: &Path| x.canonicalize().unwrap_or_else(|_| x.to_path_buf());
+    let p = canonical(p);
+    Ok(e.store.list_sources().map_err(s)?.into_iter().find(|x| p.starts_with(canonical(&x.path))).map(|x| x.id))
+}
+
+/// The import folder and the library folder it's in, ready to copy into.
+fn import_dest(e: &Engine) -> Res<(SourceId, std::path::PathBuf)> {
+    let to = std::path::PathBuf::from(e.store.setting(SETTING_IMPORT_TO).map_err(s)?.ok_or("Choose where imports go first")?);
+    if !to.is_dir() {
+        return Err(format!("{} is not available. Connect it, or choose another folder for imports.", to.display()));
+    }
+    let source = import_source(e, &to)?.ok_or_else(|| format!("{} is no longer in Opal. Choose a folder for imports.", to.display()))?;
+    Ok((source, to))
+}
+
+/// Takes the one import slot, or says an import is running.
+fn claim_import(e: &Arc<Engine>) -> Res<(opal_core::library::CancelToken, ImportSlot)> {
+    let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
+    if slot.is_some() {
+        return Err("An import is already running".into());
+    }
+    let c = opal_core::library::CancelToken::new();
+    *slot = Some(c.clone());
+    Ok((c, ImportSlot(e.clone())))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ImportFrom {
+    Folder { path: String },
+    Phone { id: String },
+    Photos,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Survey {
+    count: usize,
+    bytes: Option<u64>,
+    /// How many an earlier import already brought in, when that can be told before copying.
+    already: Option<usize>,
+    /// Free space where the import goes.
+    free: Option<u64>,
+}
+
+/// What an import would copy, before it copies: for the Import sheet.
+#[tauri::command]
+pub async fn survey_import(app: AppHandle, engine: Eng<'_>, from: ImportFrom) -> Res<Survey> {
+    let e = engine.inner().clone();
+    let target = import_target(app.clone(), engine)?;
+    blocking(move || {
+        // The suggested folder doesn't exist yet: its disk is its parent's.
+        let to = std::path::PathBuf::from(&target.path);
+        let free = opal_core::library::free_space(to.ancestors().find(|a| a.is_dir()).unwrap_or(&to));
+        let (count, bytes, already) = match from {
+            ImportFrom::Folder { path } => {
+                let (n, b) = opal_core::library::survey(Path::new(&path));
+                (n, Some(b), None)
+            }
+            ImportFrom::Phone { id } => {
+                let known: std::collections::HashSet<String> = e.store.photos_imported().map_err(s)?.into_keys().filter(|k| k.starts_with("phone:")).collect();
+                crate::phone::survey(&app, &id, &known, &opal_core::library::CancelToken::new())?
+            }
+            ImportFrom::Photos => photos_survey(&e)?,
+        };
+        Ok(Survey { count, bytes, already, free })
+    })
+    .await
+}
+
+#[cfg(target_os = "macos")]
+fn photos_survey(e: &Engine) -> Res<(usize, Option<u64>, Option<usize>)> {
+    crate::photokit::authorize()?;
+    let total = unsafe { crate::photokit::assets().count() };
+    let known = e.store.photos_imported().map_err(s)?.keys().filter(|k| !k.starts_with("phone:")).count();
+    Ok((total, None, Some(known.min(total))))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn photos_survey(_: &Engine) -> Res<(usize, Option<u64>, Option<usize>)> {
+    Err("Importing from Photos is for the Mac".into())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportBatch {
+    id: i64,
+    kind: String,
+    name: String,
+    at: i64,
+    count: usize,
+    /// One of its photos, for Show in Finder.
+    path: Option<String>,
+}
+
+/// The import history, newest first.
+#[tauri::command(async)]
+pub fn imports(engine: Eng<'_>) -> Res<Vec<ImportBatch>> {
+    let rows = engine.store.imports().map_err(s)?;
+    rows.into_iter()
+        .map(|r| {
+            let path = engine.store.import_files(r.id).map_err(s)?.into_iter().next().map(|(_, p)| p.to_string_lossy().into_owned());
+            Ok(ImportBatch { id: r.id, kind: r.kind, name: r.name, at: r.at, count: r.count, path })
+        })
+        .collect()
+}
+
+#[tauri::command(async)]
+pub fn rename_import(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
+    if name.trim().is_empty() {
+        return Err("Give the import a name".into());
+    }
+    engine.store.rename_import(id, &name).map_err(s)
+}
+
+/// Moves the copies an import made to the Trash (the phone, Photos or card keeps its originals), and forgets
+/// the import, so importing again brings those photos back. Returns how many files went.
+#[tauri::command]
+pub async fn remove_import(app: AppHandle, engine: Eng<'_>, id: i64) -> Res<usize> {
+    let e = engine.inner().clone();
+    let moved = blocking(move || {
+        let files = e.store.import_files(id).map_err(s)?;
+        let paths: Vec<_> = files.iter().map(|(_, p)| p.clone()).filter(|p| p.exists()).collect();
+        move_to_trash(&paths)?;
+        e.store.mark_gone(&files.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>()).map_err(s)?;
+        e.store.forget_import(id).map_err(s)?;
+        tracing::info!(files = paths.len(), "removed an import");
+        Ok(paths.len())
+    })
+    .await?;
+    engine.start_index(app);
+    Ok(moved)
+}
+
+/// Moves files to the system Trash (Recycle Bin on Windows).
+fn move_to_trash(paths: &[std::path::PathBuf]) -> Res<()> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // only macOS changes the delete method
+    let mut trash = trash::TrashContext::default();
+    // Finder automation (the crate's default) needs an Apple Events permission prompt and entitlement.
+    #[cfg(target_os = "macos")]
+    trash::macos::TrashContextExtMacos::set_delete_method(&mut trash, trash::macos::DeleteMethod::NsFileManager);
+    trash.delete_all(paths).map_err(s)
 }
 
 /// Clears the running import when the import ends, however it ends.
@@ -525,29 +722,19 @@ pub fn cancel_import(engine: Eng<'_>) {
     }
 }
 
-/// Copies new photos and videos from `from` (a camera card, phone, any folder) into the library folder
-/// `source`, by day; emits `import-progress` (`[done, total]`) along the way, then indexes what came in.
+/// Copies new photos and videos from `from` (a camera card, any folder) into the import folder, by day; emits
+/// `import-progress` (`[done, total]`) along the way, then indexes what came in. Recorded in Imports.
 #[tauri::command]
-pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source: String) -> Res<ImportDto> {
+pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String) -> Res<ImportDto> {
     let e = engine.inner().clone();
-    let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
+    let (source, to) = import_dest(&e)?;
     let from = std::path::PathBuf::from(from);
-    if !to.is_dir() {
-        return Err(format!("{} is not available", to.display()));
+    if from.starts_with(&to) || to.starts_with(&from) {
+        return Err("That folder is where imports go. Choose a card or another folder.".into());
     }
-    if from.starts_with(&to) {
-        return Err("That folder is already in the library".into());
-    }
-    let cancel = {
-        let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
-        if slot.is_some() {
-            return Err("An import is already running".into());
-        }
-        let c = opal_core::library::CancelToken::new();
-        *slot = Some(c.clone());
-        c
-    };
-    let _slot = ImportSlot(e.clone());
+    let (cancel, _slot) = claim_import(&e)?;
+    let (kind, name) = opal_core::library::import_label(&from);
+    let batch = e.store.begin_import(kind, &name, &source).map_err(s)?;
     let report = blocking({
         let (e, app) = (e.clone(), app.clone());
         move || {
@@ -559,15 +746,21 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
                     let _ = tauri::Emitter::emit(&app, "import-progress", (done, total));
                 }
             };
-            opal_core::library::import(&e.store, &from, &to, &cancel, &progress).map_err(s)
+            let r = opal_core::library::import(&e.store, &from, &to, &cancel, &progress).map_err(s);
+            if let Ok(r) = &r {
+                e.store.add_import_items(batch, &r.hashes).map_err(s)?;
+            }
+            r
         }
     })
-    .await?;
+    .await;
+    let import = e.store.finish_import(batch).map_err(s)?.then_some(batch);
+    let report = report?;
     if report.copied > 0 {
         e.nudge(app);
     }
     let failed = report.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.display())).collect();
-    Ok(ImportDto { copied: report.copied, already: report.already, failed, stopped: report.stopped })
+    Ok(ImportDto { copied: report.copied, already: report.already, failed, stopped: report.stopped, import })
 }
 
 /// Phones and cameras connected over USB that Import can copy from.
@@ -580,22 +773,11 @@ pub async fn phones(app: AppHandle) -> Res<Vec<crate::phone::Phone>> {
 /// batches, each imported like a camera card (by day, skipping what's already in the library, Live Photos
 /// together). Files an earlier phone import brought in are skipped before copying. Emits `import-progress`.
 #[tauri::command]
-pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: String) -> Res<ImportDto> {
+pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, name: String) -> Res<ImportDto> {
     let e = engine.inner().clone();
-    let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
-    if !to.is_dir() {
-        return Err(format!("{} is not available", to.display()));
-    }
-    let cancel = {
-        let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
-        if slot.is_some() {
-            return Err("An import is already running".into());
-        }
-        let c = opal_core::library::CancelToken::new();
-        *slot = Some(c.clone());
-        c
-    };
-    let _slot = ImportSlot(e.clone());
+    let (source, to) = import_dest(&e)?;
+    let (cancel, _slot) = claim_import(&e)?;
+    let batch_id = e.store.begin_import("phone", &name, &source).map_err(s)?;
     let report = blocking({
         let (e, app) = (e.clone(), app.clone());
         move || {
@@ -606,7 +788,7 @@ pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: S
                 let _ = tauri::Emitter::emit(&app, "import-progress", (done, total));
             };
             let known: std::collections::HashSet<String> = e.store.photos_imported().map_err(s)?.into_keys().filter(|k| k.starts_with("phone:")).collect();
-            let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false };
+            let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false, import: None };
             // Each batch: remember what each file is, file them all, forget the staging copies.
             let mut file = |batch: Vec<crate::phone::Staged>| -> Res<()> {
                 let hashes: Vec<(String, ContentHash, std::path::PathBuf)> = batch.into_iter().filter_map(|x| Some((x.key?, ContentHash::from_file(&x.path).ok()?, x.path))).collect();
@@ -614,6 +796,7 @@ pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: S
                 let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
                 let done: Vec<_> = hashes.into_iter().filter(|(_, _, p)| !failed.contains(p)).map(|(k, h, _)| (k, h)).collect();
                 e.store.remember_photos_imported(&done).map_err(s)?;
+                e.store.add_import_items(batch_id, &r.hashes).map_err(s)?;
                 dto.copied += r.copied;
                 dto.already += r.already;
                 dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
@@ -635,7 +818,10 @@ pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: S
             Ok::<_, String>(dto)
         }
     })
-    .await?;
+    .await;
+    let kept = e.store.finish_import(batch_id).map_err(s)?;
+    let mut report = report?;
+    report.import = kept.then_some(batch_id);
     if report.copied > 0 {
         e.nudge(app);
     }
@@ -646,30 +832,19 @@ pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: S
 /// from iCloud as needed, in batches of 100 staged in the cache and imported like a camera card (so what's already
 /// in the library is skipped); then its favorites and albums. Emits `import-progress` over the photos.
 #[tauri::command]
-pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: String) -> Res<ImportDto> {
+pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>) -> Res<ImportDto> {
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, engine, source);
+        let _ = (app, engine);
         Err("Importing from Photos is for the Mac".into())
     }
     #[cfg(target_os = "macos")]
     {
         use std::collections::HashMap;
         let e = engine.inner().clone();
-        let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
-        if !to.is_dir() {
-            return Err(format!("{} is not available", to.display()));
-        }
-        let cancel = {
-            let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
-            if slot.is_some() {
-                return Err("An import is already running".into());
-            }
-            let c = opal_core::library::CancelToken::new();
-            *slot = Some(c.clone());
-            c
-        };
-        let _slot = ImportSlot(e.clone());
+        let (source, to) = import_dest(&e)?;
+        let (cancel, _slot) = claim_import(&e)?;
+        let batch_id = e.store.begin_import("photos", "Photos Library", &source).map_err(s)?;
         let report = blocking({
             let (e, app) = (e.clone(), app.clone());
             move || {
@@ -678,7 +853,7 @@ pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: Stri
                 let _ = std::fs::remove_dir_all(&stage);
                 let all = crate::photokit::assets();
                 let total = unsafe { all.count() };
-                let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false };
+                let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false, import: None };
                 // What earlier runs brought in is skipped before downloading anything.
                 let mut by_id = e.store.photos_imported().map_err(s)?;
                 let mut favorites = Vec::new();
@@ -695,6 +870,7 @@ pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: Stri
                     let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
                     let done: Vec<_> = batch.drain(..).filter(|(_, _, p)| !failed.contains(p)).map(|(id, h, _)| (id, h)).collect();
                     e.store.remember_photos_imported(&done).map_err(s)?;
+                    e.store.add_import_items(batch_id, &r.hashes).map_err(s)?;
                     dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
                     let _ = std::fs::remove_dir_all(&stage);
                     Ok(())
@@ -742,7 +918,12 @@ pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: Stri
                     }
                     let id = match have.get(&title.to_lowercase()) {
                         Some(&id) => id,
-                        None => e.store.create_album(&title).map_err(s)?,
+                        None => {
+                            let id = e.store.create_album(&title).map_err(s)?;
+                            // It came with this import: removing the import takes it along.
+                            e.store.tag_album_import(id, batch_id).map_err(s)?;
+                            id
+                        }
                     };
                     have.insert(title.to_lowercase(), id);
                     e.store.add_to_album(id, &hs).map_err(s)?;
@@ -750,7 +931,10 @@ pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: Stri
                 Ok::<_, String>(dto)
             }
         })
-        .await?;
+        .await;
+        let kept = e.store.finish_import(batch_id).map_err(s)?;
+        let mut report = report?;
+        report.import = kept.then_some(batch_id);
         if report.copied > 0 {
             e.nudge(app);
         }
@@ -901,6 +1085,14 @@ pub struct Detail {
     facts: Option<opal_core::library::meta::Facts>,
     /// The user's note, "" when none.
     note: String,
+    /// The import that brought it in.
+    imported: Option<Imported>,
+}
+
+#[derive(Serialize)]
+pub struct Imported {
+    name: String,
+    at: i64,
 }
 
 #[tauri::command]
@@ -916,6 +1108,7 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
         let facts = e.store.facts(&row.file.content_hash).map_err(s)?;
         let tags = e.store.tags_for(&row.file.content_hash).map_err(s)?;
         let note = e.store.note(&row.file.content_hash).map_err(s)?.unwrap_or_default();
+        let imported = e.store.import_of(&row.file.content_hash).map_err(s)?.map(|(name, at)| Imported { name, at });
         let mut people: Vec<PersonRef> = Vec::new();
         for f in e.store.faces_in(&row.file.content_hash).map_err(s)?.into_iter().filter(|f| !f.hidden) {
             if let Some(id) = f.person.filter(|p| !people.iter().any(|q| q.id == *p)) {
@@ -923,6 +1116,7 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
             }
         }
         Ok(Detail {
+            imported,
             note,
             tags,
             people,
@@ -1391,12 +1585,7 @@ pub async fn trash_duplicates(app: AppHandle, engine: Eng<'_>, groups: Vec<Vec<i
     let moved = blocking(move || {
         let current = duplicate_groups(&e.store, &e.config().image_model_id(), NEAR_DUP).map_err(s)?;
         let paths = files_to_trash(&current, &groups)?;
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] // only macOS changes the delete method
-        let mut trash = trash::TrashContext::default();
-        // Finder automation (the crate's default) needs an Apple Events permission prompt and entitlement.
-        #[cfg(target_os = "macos")]
-        trash::macos::TrashContextExtMacos::set_delete_method(&mut trash, trash::macos::DeleteMethod::NsFileManager);
-        trash.delete_all(&paths).map_err(s)?;
+        move_to_trash(&paths)?;
         // Gone from the library at once, so the next look at duplicates (and every grid) no longer shows them.
         e.store.mark_gone(&groups.iter().flatten().map(|&id| ImageId(id)).collect::<Vec<_>>()).map_err(s)?;
         tracing::info!(files = paths.len(), "moved duplicates to the Trash");

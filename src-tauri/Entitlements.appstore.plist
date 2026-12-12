@@ -17,6 +17,9 @@
   <!-- Import from an iPhone or camera over USB (ImageCaptureCore). -->
   <key>com.apple.security.device.usb</key>
   <true/>
+  <!-- Imports go to Pictures ▸ Opal unless the user picks another folder. -->
+  <key>com.apple.security.assets.pictures.read-write</key>
+  <true/>
   <!-- The one-time model download. -->
   <key>com.apple.security.network.client</key>
   <true/>

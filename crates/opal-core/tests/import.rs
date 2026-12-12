@@ -110,3 +110,28 @@ fn import_reports_the_content_it_copied() {
     want.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(got, want);
 }
+
+#[test]
+fn an_import_is_named_for_the_card_or_folder_it_came_from() {
+    use opal_core::library::import_label;
+    assert_eq!(import_label(Path::new("/Volumes/EOS_DIGITAL/DCIM")), ("card", "EOS_DIGITAL".to_string()));
+    assert_eq!(import_label(Path::new("/Volumes/Untitled")), ("card", "Untitled".to_string()));
+    assert_eq!(import_label(Path::new("/Users/a/Desktop/Trip/DCIM")), ("card", "Trip".to_string()));
+    assert_eq!(import_label(Path::new("/Users/a/Desktop/Trip")), ("folder", "Trip".to_string()));
+}
+
+#[test]
+fn free_space_reads_the_disk_a_folder_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(opal_core::library::free_space(dir.path()).is_some_and(|n| n > 0));
+}
+
+#[test]
+fn a_folder_is_surveyed_before_it_is_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    write_png(&dir.path().join("a.png"), 8, 8, 1);
+    write_png(&dir.path().join("sub/b.png"), 8, 8, 2);
+    std::fs::write(dir.path().join("notes.txt"), "not a photo").unwrap();
+    let bytes = std::fs::metadata(dir.path().join("a.png")).unwrap().len() + std::fs::metadata(dir.path().join("sub/b.png")).unwrap().len();
+    assert_eq!(opal_core::library::survey(dir.path()), (2, bytes));
+}
