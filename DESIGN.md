@@ -335,6 +335,20 @@ Select 2 to 4 photos, then Compare in the selection bar, ⌥C (Alt+C) or the pal
 - One or two a page print the display copies (sharp, edits applied); the contact sheet prints thumbnails.
   Print… waits until every picture has loaded. Videos aren't printed (the sheet says so).
 
+## Import from other apps
+
+**Google Takeout.** Add the unzipped Takeout folder (or import it) like any other. No step of its own:
+
+- Each photo's JSON sidecar (Google strips dates and places from many files it exports) is found under every name
+  Google uses: `a.jpg.json`, `a.jpg.supplemental-metadata.json` and its cut-short forms (`a.jpg.suppl.json`),
+  `image.jpg(1).json` for `image(1).jpg`, the original's for an `-edited` copy, names cut at 51 characters.
+- It fills only what the file doesn't say: the camera's date wins over Google's, Google's over a date in the name;
+  a place only where there's no GPS (0,0 means none); its favorite and description only while the photo has no
+  marks or note in Opal. Read once (the scan's metadata version), so unfavoriting here sticks.
+- Album folders (a `metadata.json` naming them; the year folders have none) are offered once, when indexing ends:
+  a toast "Make 14 albums from your Google Photos albums?" with Make Albums. Titles that already are albums here,
+  or were offered before, aren't offered again.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,

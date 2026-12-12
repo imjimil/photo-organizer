@@ -79,6 +79,9 @@ const store = (key: string, v: unknown) => {
   }
 }
 
+/** Google Photos album titles already offered as albums (asked once each). */
+const TAKEOUT_ASKED = 'opal.takeout.asked'
+
 export default function App() {
   const [view, setView] = useState<View>({ kind: 'all' })
   const [cards, setCards] = useState<Card[]>([])
@@ -281,6 +284,26 @@ export default function App() {
     api.themes().then(setThemes, (e) => setThemes(String(e)))
   }, [])
 
+  /** After a scan finds Google Photos albums in a Takeout folder, offers once to make them albums here. */
+  const offerTakeoutAlbums = useCallback(async () => {
+    const asked = new Set<string>(JSON.parse(localStorage.getItem(TAKEOUT_ASKED) ?? '[]'))
+    const found = (await api.takeoutAlbums().catch(() => [])).filter((a) => !asked.has(a.title))
+    if (!found.length) return
+    localStorage.setItem(TAKEOUT_ASKED, JSON.stringify([...asked, ...found.map((a) => a.title)]))
+    const titles = found.map((a) => a.title)
+    toast(found.length === 1 ? `Make an album “${titles[0]}” from your Google Photos album?` : `Make ${found.length} albums from your Google Photos albums?`, 12000, {
+      label: found.length === 1 ? 'Make Album' : 'Make Albums',
+      run: async () => {
+        const made = await api.makeTakeoutAlbums(titles).catch((e) => (toast(String(e)), 0))
+        if (made) {
+          await refreshMeta()
+          toast(made === 1 ? 'Made 1 album' : `Made ${made} albums`)
+        }
+      },
+    })
+  }, [toast, refreshMeta])
+
+
   const viewRef = useRef(view)
   useEffect(() => {
     viewRef.current = view
@@ -376,13 +399,16 @@ export default function App() {
     })
     const offStatus = api.onIndexStatus((s) => {
       setStatus(s)
-      if (!s.running) refreshMeta()
+      if (!s.running) {
+        refreshMeta()
+        void offerTakeoutAlbums()
+      }
     })
     return () => {
       offDownload()
       offStatus()
     }
-  }, [refreshMeta])
+  }, [refreshMeta, offerTakeoutAlbums])
 
   const startDownload = useCallback(() => {
     setDownload((d) => ({ ...d, running: true, error: null }))

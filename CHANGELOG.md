@@ -5,6 +5,8 @@ their version.
 
 ## Unreleased
 
+- **Google Takeout.** Add your Google Photos export as a folder: dates, places, favorites and descriptions
+  come from Google's sidecar files, and your albums can become albums here in one click.
 - **A map you can explore.** Places now zooms and pans, with photo clusters that split as you zoom in, a finer
   coastline and state lines up close.
 - **Print.** Print photos one or two to a page, or as a contact sheet of 20, with or without their names and

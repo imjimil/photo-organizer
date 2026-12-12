@@ -5,6 +5,7 @@ pub mod decode;
 pub mod dupes;
 mod import;
 pub mod meta;
+pub mod takeout;
 pub mod xmp;
 mod scan;
 mod thumbs;

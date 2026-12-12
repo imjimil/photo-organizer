@@ -388,6 +388,10 @@ export interface Api {
   createAlbum(name: string): Promise<number>
   renameAlbum(id: number, name: string): Promise<void>
   deleteAlbum(id: number): Promise<void>
+  /** Google Photos albums found in Takeout folders that aren't albums here yet, with their photos in the library. */
+  takeoutAlbums(): Promise<{ title: string; count: number }[]>
+  /** Makes those albums (by title); returns how many were made. */
+  makeTakeoutAlbums(titles: string[]): Promise<number>
   smartAlbums(): Promise<SmartAlbum[]>
   /** Returns, per tag, the photos that didn't have it yet (what Undo takes back). */
   addTags(ids: number[], tags: string[]): Promise<{ tag: string; ids: number[] }[]>
@@ -519,6 +523,8 @@ const tauri: Api = {
   createAlbum: (name) => invoke('create_album', { name }),
   renameAlbum: (id, name) => invoke('rename_album', { id, name }),
   deleteAlbum: (id) => invoke('delete_album', { id }),
+  takeoutAlbums: () => invoke('takeout_albums'),
+  makeTakeoutAlbums: (titles) => invoke('make_takeout_albums', { titles }),
   smartAlbums: () => invoke('smart_albums'),
   addTags: (ids, tags) => invoke('add_tags', { ids, tags }),
   removeTag: (ids, tag) => invoke('remove_tag', { ids, tag }),

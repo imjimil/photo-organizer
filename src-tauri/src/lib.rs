@@ -76,6 +76,8 @@ pub fn run() {
             commands::set_favorite,
             commands::albums,
             commands::create_album,
+            commands::takeout_albums,
+            commands::make_takeout_albums,
             commands::rename_album,
             commands::delete_album,
             commands::add_to_album,

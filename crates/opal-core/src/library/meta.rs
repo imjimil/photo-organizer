@@ -13,6 +13,8 @@ use exif::{Exif, In, Tag, Value};
 pub enum TakenFrom {
     Exif,
     Name,
+    /// A Google Takeout sidecar.
+    Takeout,
 }
 
 impl TakenFrom {
@@ -20,6 +22,7 @@ impl TakenFrom {
         match self {
             TakenFrom::Exif => "exif",
             TakenFrom::Name => "name",
+            TakenFrom::Takeout => "takeout",
         }
     }
 }
@@ -70,7 +73,30 @@ pub struct Meta {
 pub fn read(path: &Path) -> Meta {
     let xmp = super::xmp::parse(&String::from_utf8_lossy(&xmp_packet(path).unwrap_or_default()));
     let opal = (xmp.opal != super::xmp::OpalProps::default()).then_some(xmp.opal);
-    Meta { xmp_rating: xmp.rating, xmp_keywords: xmp.tags, xmp_note: xmp.note, xmp_opal: opal, ..read_own(path) }
+    let mut m = Meta { xmp_rating: xmp.rating, xmp_keywords: xmp.tags, xmp_note: xmp.note, xmp_opal: opal, ..read_own(path) };
+    if let Some(t) = super::takeout::for_photo(path) {
+        with_takeout(&mut m, t);
+    }
+    m
+}
+
+/// Google's values fill only what the file doesn't say: its camera date beats Google's, a date in the name doesn't.
+fn with_takeout(m: &mut Meta, t: super::takeout::TakeoutMeta) {
+    if m.taken_from != Some(TakenFrom::Exif) && t.taken_at.is_some() {
+        m.taken_at = t.taken_at;
+        m.taken_from = Some(TakenFrom::Takeout);
+    }
+    if let (None, Some((la, lo))) = (m.facts.lat, t.geo) {
+        m.facts.lat = Some(la);
+        m.facts.lon = Some(lo);
+    }
+    // Marks and notes go through the XMP route, which applies them only while Opal has none for the photo.
+    if t.favorited && m.xmp_opal.is_none() {
+        m.xmp_opal = Some(super::xmp::OpalProps { favorite: true, ..Default::default() });
+    }
+    if m.xmp_note.is_none() {
+        m.xmp_note = t.description;
+    }
 }
 
 /// The XMP of `<photo>.xmp` (Lightroom), `<photo>.<ext>.xmp` (darktable), else the packet near the start of the

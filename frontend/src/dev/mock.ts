@@ -39,7 +39,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
-let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }
+let status: IndexStatus = { running: true, phase: 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }
 const listeners = new Set<(s: IndexStatus) => void>()
 setInterval(() => {
   status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 3 }
@@ -358,6 +358,13 @@ export const mock: Api = {
   },
   async renameAlbum(id, name) {
     albums = albums.map((a) => (a.id === id ? { ...a, name } : a))
+  },
+  async takeoutAlbums() {
+    // ?takeout: a scan found Google Photos albums (for the prompt that offers to make them).
+    return location.search.includes('takeout') ? [{ title: 'Paris trip', count: 31 }, { title: 'Grandma’s 90th', count: 58 }] : []
+  },
+  async makeTakeoutAlbums(titles) {
+    return titles.length
   },
   async deleteAlbum(id) {
     albums = albums.filter((a) => a.id !== id)

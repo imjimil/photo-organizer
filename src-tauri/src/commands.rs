@@ -382,6 +382,58 @@ pub fn create_album(engine: Eng<'_>, name: String) -> Res<i64> {
     engine.store.create_album(name).map_err(s)
 }
 
+/// A Google Photos album found in a Takeout folder, not yet an album here.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakeoutAlbum {
+    title: String,
+    count: usize,
+}
+
+/// Google Photos albums under the library's folders (Takeout marks them with a `metadata.json`), with the photos of
+/// each that are in the library, as content hashes; those named like an album here already are left out.
+fn takeout_albums_of(engine: &Engine) -> opal_core::error::Result<Vec<(String, Vec<ContentHash>)>> {
+    let have: std::collections::HashSet<String> = engine.store.albums()?.into_iter().map(|a| a.name.to_lowercase()).collect();
+    let mut out = Vec::new();
+    for src in engine.store.list_sources()?.into_iter().filter(|s| s.enabled && s.online) {
+        for (title, files) in opal_core::library::takeout::albums(&src.path) {
+            if have.contains(&title.to_lowercase()) {
+                continue;
+            }
+            let mut hs = Vec::new();
+            for f in files {
+                let Ok(rel) = f.strip_prefix(&src.path) else { continue };
+                // As the scan names them: components joined with '/', on Windows too.
+                let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                if let Some((_, _, h, _)) = engine.store.known_file(&src.id, &rel)? {
+                    hs.push(h);
+                }
+            }
+            if !hs.is_empty() {
+                out.push((title, hs));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command(async)]
+pub fn takeout_albums(engine: Eng<'_>) -> Res<Vec<TakeoutAlbum>> {
+    Ok(takeout_albums_of(&engine).map_err(s)?.into_iter().map(|(title, hs)| TakeoutAlbum { title, count: hs.len() }).collect())
+}
+
+/// Makes the Takeout albums named `titles`; returns how many were made.
+#[tauri::command(async)]
+pub fn make_takeout_albums(engine: Eng<'_>, titles: Vec<String>) -> Res<usize> {
+    let mut made = 0;
+    for (title, hs) in takeout_albums_of(&engine).map_err(s)?.into_iter().filter(|(t, _)| titles.contains(t)) {
+        let id = engine.store.create_album(&title).map_err(s)?;
+        engine.store.add_to_album(id, &hs).map_err(s)?;
+        made += 1;
+    }
+    Ok(made)
+}
+
 #[tauri::command(async)]
 pub fn rename_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
     if name.trim().is_empty() {
