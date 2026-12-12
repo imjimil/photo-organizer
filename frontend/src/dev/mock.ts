@@ -98,6 +98,8 @@ const themeList = () =>
     .filter((t) => t.ids.length > 0)
 let importStop = false
 const importListeners = new Set<(done: number, total: number) => void>()
+let exportStop = false
+const exportListeners = new Set<(done: number, total: number) => void>()
 const personIn = (p: (typeof people)[number], i: number) => i % p.every === 0 && !notIn.has(`${p.id} ${rows[i]?.id}`)
 const peopleIn = (id: number) => {
   const i = rows.findIndex((r) => r.id === id)
@@ -426,6 +428,29 @@ export const mock: Api = {
   },
   async cancelImport() {
     importStop = true
+  },
+  async defaultExportDir() {
+    return '/Users/me/Pictures'
+  },
+  async exportEstimate(ids, o) {
+    const each = o.format === 'original' ? 3_400_000 : o.format === 'png' ? 24_000_000 : [0.15, 0.32, 1][[75, 90, 100].indexOf(o.quality)] * 12_000_000
+    return Math.round(ids.length * each * (o.longEdge ? Math.min(1, (o.longEdge / 4032) ** 2) : 1))
+  },
+  async exportPhotos(ids) {
+    exportStop = false
+    for (let done = 0; done <= ids.length; done++) {
+      if (exportStop) return { written: done, first: '/Users/me/Pictures/IMG_0001.jpg', failed: [], stopped: true }
+      exportListeners.forEach((f) => f(done, ids.length))
+      await wait(120)
+    }
+    return { written: ids.length, first: '/Users/me/Pictures/IMG_0001.jpg', failed: [], stopped: false }
+  },
+  async cancelExport() {
+    exportStop = true
+  },
+  onExportProgress(f) {
+    exportListeners.add(f)
+    return () => exportListeners.delete(f)
   },
   onImportProgress(f) {
     importListeners.add(f)

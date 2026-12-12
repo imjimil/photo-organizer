@@ -5,6 +5,9 @@ their version.
 
 ## Unreleased
 
+- **Export.** File ▸ Export… (⇧⌘E, Ctrl+Shift+E) saves copies of your photos as originals, JPEG or PNG, at
+  full size or smaller, with or without your edits, location and details, named as they are, by date or with
+  a title. Nothing in the folder is ever replaced.
 - **Undo and redo.** Edit ▸ Undo (⌘Z, Ctrl+Z) takes back ratings, tags, albums, edits, notes, naming people and
   more, and puts every photo back as it was. A change to many photos offers Undo right in its message.
 - **Notes.** Write a note on any photo in its info panel. Notes are saved as you type and found by search.

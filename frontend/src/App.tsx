@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -12,6 +12,7 @@ import { TitleBar } from './components/TitleBar'
 import { WindowControls } from './components/WindowControls'
 import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
+import { ExportSheet } from './components/ExportSheet'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
@@ -111,8 +112,11 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
-  /** The toast's Undo button, shown after an action on several items. */
-  const [toastUndo, setToastUndo] = useState(false)
+  /** The toast's button (Undo after a change to several items; Show after an export). */
+  const [toastAction, setToastAction] = useState<{ label: string; run: () => void } | null>(null)
+  /** The photos the Export sheet is open for. */
+  const [exportFor, setExportFor] = useState<Card[] | null>(null)
+  const [exporting, setExporting] = useState<[number, number] | null>(null)
   const undo = useMemo(() => createUndo(), [])
   /** Goes up after each undo or redo, so open views read what they show again. */
   const [rev, setRev] = useState(0)
@@ -222,9 +226,9 @@ export default function App() {
     return () => ro.disconnect()
   }, [])
 
-  const toast = useCallback((msg: string, ms = 2000, withUndo = false) => {
+  const toast = useCallback((msg: string, ms = 2000, action: { label: string; run: () => void } | null = null) => {
     setToastMsg(msg)
-    setToastUndo(withUndo)
+    setToastAction(action)
     window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
   }, [])
 
@@ -539,7 +543,7 @@ export default function App() {
   /** Pushes something to undo and says what was done: after a change to several items the toast offers Undo. */
   const record = (e: UndoEntry, msg?: string, items = 1) => {
     undo.push(e)
-    if (msg) toast(msg, items > 1 ? 5000 : 2000, items > 1)
+    if (msg) toast(msg, items > 1 ? 5000 : 2000, items > 1 ? { label: 'Undo', run: () => void step('undo') } : null)
   }
 
   /** The value each photo had before a change, grouped: undo sets each group back. */
@@ -740,6 +744,33 @@ export default function App() {
     if (importing) return toast('An import is already running')
     if (into.length === 1) return run(into[0])
     setMenu({ x: window.innerWidth / 2 - 110, y: 80, entries: into.map((s) => ({ label: `Into ${s.name}`, icon: 'folder' as const, run: () => void run(s) })) })
+  }
+
+  /** Export ▸ the sheet, for the selection or the photo open in the viewer. */
+  const openExport = () => {
+    const ids = selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : []
+    if (!ids.length) return toast('Select the photos to export')
+    if (exporting) return toast('An export is already running')
+    setExportFor(ids)
+  }
+
+  const runExport = async (items: Card[], options: ExportOptions, dest: string) => {
+    setExportFor(null)
+    setExporting([0, items.length])
+    const off = api.onExportProgress((done, total) => setExporting([done, total]))
+    try {
+      const r = await api.exportPhotos(items.map((c) => c.id), options, dest)
+      const what = (n: number) => `${n.toLocaleString()} ${items.some((c) => !c.video) ? (n === 1 ? 'photo' : 'photos') : n === 1 ? 'video' : 'videos'}`
+      const msg = r.stopped ? `Stopped. Exported ${what(r.written)}.` : r.failed.length ? `Exported ${what(r.written)}. ${r.failed.length.toLocaleString()} couldn’t be exported.` : `Exported ${what(r.written)}`
+      if (r.failed.length) console.warn('Export failures', r.failed)
+      const first = r.first
+      toast(msg, 6000, first ? { label: 'Show', run: () => void api.reveal(first).catch((e) => toast(String(e))) } : null)
+    } catch (e) {
+      toast(String(e), 5000)
+    } finally {
+      off()
+      setExporting(null)
+    }
   }
 
   const removeFolder = async (s: Source) => {
@@ -1000,6 +1031,7 @@ export default function App() {
       entries: [
         ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
         { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
+        { label: 'Export…', icon: 'export', run: () => setExportFor(shown.filter((x) => ids.includes(x.id))) },
         ...(ids.length === 1 ? [{ label: 'Show Similar', icon: 'photos' as const, run: () => void showSimilar(c) }] : []),
         ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
         'separator',
@@ -1100,6 +1132,9 @@ export default function App() {
         setViewer(null)
         setPalette(true)
         break
+      case 'export':
+        openExport()
+        break
       case 'undo':
       case 'redo':
         void step(id)
@@ -1151,6 +1186,7 @@ export default function App() {
       act('Add Folder…', 'plus', 'add-folder'),
       act('Import from Camera or Folder…', 'download', 'import'),
       act('Rescan Folders', 'refresh', 'rescan'),
+      ...(selection.size ? [act(selection.size === 1 ? 'Export Photo…' : `Export ${selection.size.toLocaleString()} Items…`, 'export', 'export')] : []),
       ...(models && !models.ready && !download.running ? [{ label: 'Download Search Models', group: 'Library', icon: 'download' as const, run: startDownload }] : []),
       { ...act('Settings', 'gear', 'settings'), group: 'Opal' },
       { ...act('Keyboard Shortcuts', 'keyboard', 'shortcuts'), group: 'Opal' },
@@ -1165,7 +1201,7 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings || shortcuts || palette || attention !== false) return
+      if (viewer || menu || settings || shortcuts || palette || exportFor || attention !== false) return
       const cmd = e.metaKey || e.ctrlKey
       const typing = e.target instanceof HTMLInputElement
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
@@ -1497,6 +1533,10 @@ export default function App() {
                 <Icon name="copy" />
                 Copy Text
               </button>
+              <button onClick={openExport}>
+                <Icon name="export" />
+                Export
+              </button>
             </div>
           }
         />
@@ -1772,6 +1812,7 @@ export default function App() {
           onOpenSimilar={(c, cards, index) => void showSimilar(c, { cards, index })}
           toast={toast}
           record={(e) => undo.push(e)}
+          onExport={(c) => setExportFor([c])}
           rev={rev}
         />
       )}
@@ -1896,6 +1937,16 @@ export default function App() {
 
       {!isMac && <WindowControls />}
 
+      {exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}
+
+      {exporting && (
+        <div className="import-bar" role="status">
+          <span>{`Exporting ${Math.min(exporting[0] + 1, exporting[1]).toLocaleString()} of ${exporting[1].toLocaleString()}`}</span>
+          <progress max={Math.max(exporting[1], 1)} value={exporting[0]} aria-label="Export progress" />
+          <button onClick={() => void api.cancelExport()}>Stop</button>
+        </div>
+      )}
+
       {importing && (
         <div className="import-bar" role="status">
           <span>{importing[1] ? `Importing ${importing[0].toLocaleString()} of ${importing[1].toLocaleString()}` : 'Getting ready to import…'}</span>
@@ -1906,15 +1957,15 @@ export default function App() {
 
       <div className={toastMsg ? 'toast show' : 'toast'} role="status">
         {toastMsg}
-        {toastMsg && toastUndo && (
+        {toastMsg && toastAction && (
           <button
             className="toast-undo"
             onClick={() => {
               setToastMsg(null)
-              void step('undo')
+              toastAction.run()
             }}
           >
-            Undo
+            {toastAction.label}
           </button>
         )}
       </div>

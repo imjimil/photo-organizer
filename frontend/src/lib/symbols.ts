@@ -35,6 +35,7 @@ const SF: Record<IconName, string> = {
   themes: 'rectangle.3.group',
   text: 'textformat',
   download: 'arrow.down.circle',
+  export: 'square.and.arrow.up',
   keyboard: 'keyboard',
   sidebar: 'sidebar.left',
   menu: 'line.3.horizontal',

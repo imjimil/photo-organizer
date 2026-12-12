@@ -221,6 +221,45 @@ opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window w
   once it loses focus.
 - Removing a folder or moving duplicates to the Trash empties the history: those can't be taken back.
 
+## Export
+
+File ▸ Export… (⇧⌘E, Ctrl+Shift+E), the selection bar's Export, the viewer's ⋯ menu and the palette. It
+exports the selection, or the photo open in the viewer.
+
+```
+ Export 24 photos                                     ✕
+ ┌───────────────────────────────────────────────────┐
+ │ Format                [ Original | JPEG | PNG ]   │
+ │ Quality               [ Medium | High | Maximum ] │  JPEG only
+ │ Size          [ Full | Large | Medium | Small ]   │  2048 px long edge…
+ │ File names     [ Original | Date taken | Title ]  │  + a title field
+ └───────────────────────────────────────────────────┘
+ ┌───────────────────────────────────────────────────┐
+ │ Include edits       crop, turns, light and color ◉│
+ │ Include location                                 ◉│
+ │ Include details  date, camera, rating, tags, note ◉│
+ │ Include Live Photo motion                        ◉│  only when some are Live
+ └───────────────────────────────────────────────────┘
+ Save to   ~/Pictures                        [Choose…]
+ About 84 MB                      [Cancel] [Export 24 Photos]
+```
+
+- Format Original copies the files byte for byte, so the switches give way to one line: "Files are copied
+  exactly as they are." Videos are always copied as they are; the sheet says so when the selection has any.
+- Sizes are the long edge: Large 3840, Medium 2048, Small 1024 pixels. Never larger than the photo.
+- The size estimate updates as options change. Originals are their bytes. JPEG is pixels × bytes per pixel
+  (0.15 at Medium 75, 0.32 at High 90, 1.0 at Maximum 100), typical of camera and phone photos. PNG is 2 bytes
+  per pixel. It says "About", as it is one.
+- Nothing is ever replaced: a taken name gets " (2)". A Live Photo's motion takes its still's name.
+- Details are EXIF (date taken, camera) and XMP (rating, tags, note) for JPEG; EXIF only for PNG. Location is
+  GPS. The pixels are upright, so there's no orientation to get wrong.
+- The options and the folder are remembered. The first folder is Pictures.
+- Running: the bar at the bottom says "Exporting 3 of 24", with Stop. Afterwards the toast says "Exported 24
+  photos" with Show, which opens the folder with the first file selected. Failures: "Exported 22 photos.
+  2 couldn't be exported."
+- Keyboard: Tab through the controls, ↩ exports, Esc closes. Motion: the house sheet spring; none with reduced
+  motion. Mac and Windows: the same sheet with each platform's controls (Windows corners and focus ring).
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,

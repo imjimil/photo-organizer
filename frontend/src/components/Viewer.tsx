@@ -57,6 +57,7 @@ interface Props {
   record: (e: UndoEntry) => void
   /** Goes up after an undo or redo: what's shown is read again. */
   rev: number
+  onExport: (card: Card) => void
 }
 
 const BAR = 56
@@ -393,6 +394,7 @@ export function Viewer(p: Props) {
       { label: 'Copy Image', icon: 'image', run: () => p.onCopyImage(card) },
       { label: 'Show Similar', icon: 'photos', run: () => p.onShowSimilar(card) },
       { label: 'Add to Album', icon: 'album', submenu: p.albumEntries([card.id]) },
+      { label: 'Export…', icon: 'export', run: () => p.onExport(card) },
       ...(card.video || card.unreadable
         ? []
         : [

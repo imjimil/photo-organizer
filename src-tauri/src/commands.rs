@@ -1422,3 +1422,104 @@ pub fn set_edit_labels(app: AppHandle, undo: Option<String>, redo: Option<String
     let _ = (app, undo, redo);
     Ok(())
 }
+
+/// Export settings as the sheet sends them.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportDto {
+    /// "original", "jpeg" or "png".
+    format: String,
+    quality: u8,
+    long_edge: Option<u32>,
+    edits: bool,
+    location: bool,
+    metadata: bool,
+    /// "original", "date" or "title".
+    naming: String,
+    title: String,
+    live_video: bool,
+}
+
+impl ExportDto {
+    fn options(self) -> opal_core::jobs::ExportOptions {
+        use opal_core::jobs::{ExportOptions, Format, Naming};
+        let format = match self.format.as_str() {
+            "jpeg" => Format::Jpeg { quality: self.quality },
+            "png" => Format::Png,
+            _ => Format::Original,
+        };
+        let naming = match self.naming.as_str() {
+            "date" => Naming::DateTime,
+            "title" if !self.title.trim().is_empty() => Naming::Title(self.title),
+            _ => Naming::Original,
+        };
+        ExportOptions { format, long_edge: self.long_edge, edits: self.edits, location: self.location, metadata: self.metadata, naming, live_video: self.live_video }
+    }
+}
+
+/// About how many bytes an export would write.
+#[tauri::command(async)]
+pub fn export_estimate(engine: Eng<'_>, ids: Vec<i64>, options: ExportDto) -> Res<u64> {
+    let ids: Vec<ImageId> = ids.into_iter().map(ImageId).collect();
+    opal_core::jobs::estimate(&engine.store, &ids, &options.options()).map_err(s)
+}
+
+#[derive(Serialize)]
+pub struct ExportedDto {
+    written: usize,
+    /// The first file written, to show in Finder or Explorer.
+    first: Option<String>,
+    failed: Vec<String>,
+    stopped: bool,
+}
+
+struct ExportSlot(Arc<Engine>);
+
+impl Drop for ExportSlot {
+    fn drop(&mut self) {
+        *self.0.export.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+/// Writes copies of these photos into `dest`; emits `export-progress` (`[done, total]`) along the way.
+#[tauri::command]
+pub async fn export_photos(app: AppHandle, engine: Eng<'_>, ids: Vec<i64>, options: ExportDto, dest: String) -> Res<ExportedDto> {
+    let e = engine.inner().clone();
+    let dest = std::path::PathBuf::from(dest);
+    if !dest.is_dir() {
+        return Err(format!("{} is not available", dest.display()));
+    }
+    let cancel = {
+        let mut slot = e.export.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_some() {
+            return Err("An export is already running".into());
+        }
+        let c = opal_core::library::CancelToken::new();
+        *slot = Some(c.clone());
+        c
+    };
+    let _slot = ExportSlot(e.clone());
+    let opts = options.options();
+    let ids: Vec<ImageId> = ids.into_iter().map(ImageId).collect();
+    let report = blocking(move || {
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        let progress = |done: usize, total: usize| {
+            let at = done * 100 / total.max(1);
+            if done == total || at > step.swap(at, std::sync::atomic::Ordering::Relaxed) {
+                let _ = tauri::Emitter::emit(&app, "export-progress", (done, total));
+            }
+        };
+        opal_core::jobs::export(&e.store, &ids, &opts, &dest, &cancel, &progress).map_err(s)
+    })
+    .await?;
+    let failed = report.failed.into_iter().map(|(id, why)| format!("{}: {why}", id.0)).collect();
+    Ok(ExportedDto { written: report.written.len(), first: report.written.first().map(|p| p.to_string_lossy().into_owned()), failed, stopped: report.stopped })
+}
+
+/// Stops the running export after the file it is writing.
+#[tauri::command]
+pub fn cancel_export(engine: Eng<'_>) {
+    if let Some(c) = engine.export.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        c.cancel();
+    }
+}

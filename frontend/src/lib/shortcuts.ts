@@ -23,6 +23,7 @@ export type MenuId =
   | 'sidebar'
   | 'palette'
   | 'undo'
+  | 'export'
   | 'redo'
 
 export interface Shortcut {
@@ -43,6 +44,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+F', label: 'Search', menu: 'find' },
   { context: 'Library', keys: 'Mod+O', label: 'Add Folder…', menu: 'add-folder' },
   { context: 'Library', keys: 'Mod+Shift+I', label: 'Import…', menu: 'import' },
+  { context: 'Library', keys: 'Mod+Shift+E', label: 'Export…', menu: 'export' },
   { context: 'Library', keys: 'Mod+R', label: 'Rescan Folders', menu: 'rescan' },
   { context: 'Library', keys: 'Mod+1', label: 'Library', menu: 'view-all' },
   { context: 'Library', keys: 'Mod+2', label: 'Favorites', menu: 'view-favorites' },
@@ -100,6 +102,7 @@ export const KEY_COMMANDS: Record<string, MenuId> = {
   '7': 'view-people',
   '8': 'view-themes',
   I: 'import', // Mod+Shift+I: Shift makes the key a capital
+  E: 'export',
   '/': 'shortcuts',
   '[': 'rotate-left',
   ']': 'rotate-right',

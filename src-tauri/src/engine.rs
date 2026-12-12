@@ -185,6 +185,8 @@ pub struct Engine {
     download: Mutex<Option<CancelToken>>,
     /// The import running now, if any (one at a time).
     pub import: Mutex<Option<CancelToken>>,
+    /// The export running now, if any (one at a time).
+    pub export: Mutex<Option<CancelToken>>,
     /// The watcher and the roots it was armed with (rebuilt only when they change).
     watcher: Mutex<Option<(Watcher, Vec<PathBuf>)>>,
     /// A change arrived while indexing ran: index once more when it finishes.
@@ -233,6 +235,7 @@ impl Engine {
             job: Mutex::new(None),
             download: Mutex::new(None),
             import: Mutex::new(None),
+            export: Mutex::new(None),
             watcher: Mutex::new(None),
             rerun: AtomicBool::new(false),
             paused: AtomicBool::new(false),

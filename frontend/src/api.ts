@@ -5,6 +5,28 @@ import { isMac } from './lib/platform'
 
 export type Matched = 'words' | 'meaning' | 'look'
 
+/** How photos are exported (see DESIGN.md, Export). */
+export interface ExportOptions {
+  format: 'original' | 'jpeg' | 'png'
+  quality: number
+  /** Longest edge in pixels; null is full size. */
+  longEdge: number | null
+  edits: boolean
+  location: boolean
+  metadata: boolean
+  naming: 'original' | 'date' | 'title'
+  title: string
+  liveVideo: boolean
+}
+
+export interface Exported {
+  written: number
+  /** The first file written, to show in Finder or Explorer. */
+  first: string | null
+  failed: string[]
+  stopped: boolean
+}
+
 export interface Card {
   id: number
   thumb: string
@@ -424,6 +446,12 @@ export interface Api {
   cancelDownload(): Promise<void>
   onModelDownload(cb: (e: DownloadEvent) => void): () => void
   pickFolder(title?: string): Promise<string | null>
+  /** The folder exports go to when none was chosen yet (Pictures). */
+  defaultExportDir(): Promise<string>
+  exportEstimate(ids: number[], options: ExportOptions): Promise<number>
+  exportPhotos(ids: number[], options: ExportOptions, dest: string): Promise<Exported>
+  cancelExport(): Promise<void>
+  onExportProgress(cb: (done: number, total: number) => void): () => void
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
   importFolder(from: string, source: string): Promise<ImportReport>
@@ -532,6 +560,17 @@ const tauri: Api = {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const picked = await open({ directory: true, title })
     return typeof picked === 'string' ? picked : null
+  },
+  async defaultExportDir() {
+    const { pictureDir } = await import('@tauri-apps/api/path')
+    return pictureDir()
+  },
+  exportEstimate: (ids, options) => invoke('export_estimate', { ids, options }),
+  exportPhotos: (ids, options, dest) => invoke('export_photos', { ids, options, dest }),
+  cancelExport: () => invoke('cancel_export'),
+  onExportProgress(cb) {
+    const off = listen<[number, number]>('export-progress', (e) => cb(...e.payload))
+    return () => void off.then((f) => f())
   },
   importFolder: (from, source) => invoke('import_folder', { from, source }),
   cancelImport: () => invoke('cancel_import'),

@@ -1677,6 +1677,36 @@ button.stat {
   outline-offset: 2px;
 }
 
+/* Export: the house list rows, a little roomier, with the estimate at the footer's start. */
+.export-sheet section + section {
+  padding-top: 0;
+}
+
+.export-sheet .list-row {
+  min-height: 44px;
+}
+
+.export-sheet .list-row .detail {
+  font-size: 12px;
+  color: var(--label-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-note {
+  margin: 0;
+  padding: 4px 2px;
+  font-size: 12px;
+}
+
+.export-estimate {
+  margin-right: auto;
+  align-self: center;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
 .attention-intro {
   margin: 0 0 10px;
   font-size: 12px;
