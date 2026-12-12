@@ -89,3 +89,24 @@ fn a_stopped_import_keeps_what_it_copied_and_says_it_stopped() {
     assert_eq!(report.copied, 2);
     assert_eq!(files(&lib).len(), 2, "whole files only: {:?}", files(&lib));
 }
+
+#[test]
+fn import_reports_the_content_it_copied() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, card) = (dir.path().join("lib"), dir.path().join("card"));
+    write_png(&lib.join("old.png"), 8, 8, 1);
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", &lib).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+    std::fs::create_dir_all(&card).unwrap();
+    std::fs::copy(lib.join("old.png"), card.join("again.png")).unwrap();
+    write_png(&card.join("a.png"), 8, 8, 2);
+    write_png(&card.join("b.png"), 8, 8, 3);
+    let report = import(&store, &card, &lib, &CancelToken::new(), &|_, _| {}).unwrap();
+    let mut got = report.hashes.clone();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want = vec![opal_core::types::ContentHash::from_file(&card.join("a.png")).unwrap(), opal_core::types::ContentHash::from_file(&card.join("b.png")).unwrap()];
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got, want);
+}

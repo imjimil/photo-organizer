@@ -21,6 +21,8 @@ pub struct ImportReport {
     pub failed: Vec<(PathBuf, String)>,
     /// Stopped before the end; what was copied stays (whole files only).
     pub stopped: bool,
+    /// The content of each file this run copied in (not what was already there).
+    pub hashes: Vec<ContentHash>,
 }
 
 /// Copies every photo and video under `from` that the library does not hold into `to`, by capture day (the
@@ -42,8 +44,11 @@ pub fn import(store: &Store, from: &Path, to: &Path, cancel: &CancelToken, progr
             return Ok(report);
         }
         match copy_in(store, e, to, &mut seen, &mut stills) {
-            Ok(true) => report.copied += 1,
-            Ok(false) => report.already += 1,
+            Ok(Some(h)) => {
+                report.copied += 1;
+                report.hashes.push(h);
+            }
+            Ok(None) => report.already += 1,
             Err(err) => report.failed.push((e.abs.clone(), err.to_string())),
         }
     }
@@ -55,11 +60,11 @@ fn stem_key(rel: &str) -> String {
     rel.rsplit_once('.').map_or(rel, |(s, _)| s).to_lowercase()
 }
 
-/// Copies one file; false when the library or the destination already has it.
-fn copy_in(store: &Store, e: &Entry, to: &Path, seen: &mut HashSet<ContentHash>, stills: &mut HashMap<String, PathBuf>) -> Result<bool> {
+/// Copies one file and returns its content; None when the library or the destination already has it.
+fn copy_in(store: &Store, e: &Entry, to: &Path, seen: &mut HashSet<ContentHash>, stills: &mut HashMap<String, PathBuf>) -> Result<Option<ContentHash>> {
     let h = ContentHash::from_file(&e.abs)?;
     if store.hash_known(&h)? || !seen.insert(h.clone()) {
-        return Ok(false);
+        return Ok(None);
     }
     let name = e.abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), ""), |(s, x)| (s, x));
@@ -81,7 +86,7 @@ fn copy_in(store: &Store, e: &Entry, to: &Path, seen: &mut HashSet<ContentHash>,
         }
         if ContentHash::from_file(&candidate)? == h {
             stills.insert(stem_key(&e.rel), candidate_base);
-            return Ok(false); // copied by an earlier import the library has not scanned yet
+            return Ok(None); // copied by an earlier import the library has not scanned yet
         }
         n += 1;
     };
@@ -100,5 +105,5 @@ fn copy_in(store: &Store, e: &Entry, to: &Path, seen: &mut HashSet<ContentHash>,
     if !is_video(&e.abs) {
         stills.insert(stem_key(&e.rel), dest_base);
     }
-    Ok(true)
+    Ok(Some(h))
 }

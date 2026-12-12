@@ -4,6 +4,7 @@ pub mod backup;
 mod collections;
 mod faces;
 mod fts;
+mod imports;
 mod themes;
 mod vectors;
 
@@ -16,6 +17,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 pub use faces::{FaceRow, NewFace, Person};
 pub use fts::FtsQuery;
+pub use imports::ImportRow;
 pub use themes::{StoredTheme, ThemeRow};
 
 use crate::error::{Error, Result};
@@ -26,7 +28,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords. 3: notes and Opal's own values from sidecars.
 pub const META_VERSION: i64 = 4; // 4: Google Takeout sidecars
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql"), include_str!("migrate_21.sql"), include_str!("migrate_22.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql"), include_str!("migrate_21.sql"), include_str!("migrate_22.sql"), include_str!("migrate_23.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -229,6 +231,8 @@ pub enum View {
     Recent,
     Album(i64),
     Folder(SourceId),
+    /// What one import brought in.
+    Import(i64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -721,6 +725,7 @@ impl Store {
             View::Favorites => (format!("{} AND f.content_hash IS NOT NULL", first("")), "f.added_at"),
             View::Album(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?2)", first("")), album_added),
             View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), WHEN),
+            View::Import(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM import_items WHERE import_id = ?2)", first("")), "i.added_at"),
         };
         let order = match sort {
             Sort::Newest => format!("{key} DESC, i.id DESC"),
@@ -739,7 +744,7 @@ impl Store {
             _ => String::new(),
         };
         let album = match view {
-            View::Album(id) => *id,
+            View::Album(id) | View::Import(id) => *id,
             _ => 0,
         };
         self.image_rows(&format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &lim, &off])
