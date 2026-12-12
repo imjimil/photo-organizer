@@ -123,6 +123,9 @@ export function Viewer(p: Props) {
   const [loaded, setDetail] = useState<Detail | null>(null)
   const [textLines, setTextLines] = useState<{ id: number; lines: TextLine[] } | null>(null)
   const [fullId, setFullId] = useState<number | null>(null)
+  /** The photo whose RAW is showing instead of its JPEG, and that RAW's viewable copy once made. */
+  const [rawFor, setRawFor] = useState<number | null>(null)
+  const [rawCopy, setRawCopy] = useState<{ id: number; path: string } | null>(null)
   // The full-size file to load behind the thumbnail: the original, or a JPEG copy for RAW and friends.
   const [full, setFull] = useState<{ id: number; path: string } | null>(null)
   const [videoFailed, setVideoFailed] = useState<number | null>(null)
@@ -228,6 +231,23 @@ export function Viewer(p: Props) {
   const similarCards = similar?.id === card.id ? similar.cards : null
 
   const { onClosed } = p
+  // R shows the RAW behind a JPEG, as it came out of the camera; R again (or the next photo) goes back.
+  const toggleRaw = useCallback(
+    (c: Card) => {
+      if (rawFor === c.id) return setRawFor(null)
+      setRawFor(c.id)
+      if (rawCopy?.id === c.id) return
+      api.displayImage(c.id, false, true).then(
+        (path) => setRawCopy({ id: c.id, path }),
+        (err) => {
+          setRawFor(null)
+          p.toast(`Can't show the RAW: ${String(err)}`)
+        },
+      )
+    },
+    [rawFor, rawCopy, p],
+  )
+
   const close = useCallback(() => {
     if (phase === 'closing') return
     setOpen(false)
@@ -299,6 +319,7 @@ export function Viewer(p: Props) {
       else if (e.key === 'i' && cmd) onInfo(!infoOpen)
       else if ((e.key === '[' || e.key === ']') && cmd) onRotate(cards[index], e.key === '[' ? -1 : 1)
       else if (e.key === 'c' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) setCropping(cards[index].id)
+      else if (e.key === 'r' && !cmd && !e.altKey && cards[index].raw) toggleRaw(cards[index])
       else if (e.key === 'e' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) setAdjusting(cards[index].id)
       else if (e.key === 'c' && cmd && !window.getSelection()?.toString()) onCopyText([cards[index].id])
       else if ((e.key === '.' || e.key === 'f') && !cmd) onFavorite(cards[index])
@@ -407,6 +428,7 @@ export function Viewer(p: Props) {
       { label: 'Export…', icon: 'export', run: () => p.onExport(card) },
       { label: 'Print…', icon: 'print', run: () => p.onPrint(card) },
       { label: 'Play Slideshow', icon: 'play', run: () => p.onSlideshow(card) },
+      ...(card.raw ? [{ label: rawFor === card.id ? 'Show JPEG' : 'Show RAW', icon: 'camera' as const, run: () => toggleRaw(card) }] : []),
       ...(card.video || card.unreadable
         ? []
         : [
@@ -515,7 +537,7 @@ export function Viewer(p: Props) {
             key={card.id}
             ref={img}
             className={turn ? `viewer-img turn-${turn}` : 'viewer-img'}
-            src={api.src(fullId === card.id && full?.id === card.id ? full.path : card.thumb)}
+            src={api.src(rawFor === card.id && rawCopy?.id === card.id ? rawCopy.path : fullId === card.id && full?.id === card.id ? full.path : card.thumb)}
             alt=""
             draggable={false}
             onDoubleClick={(e) => (zoomed ? zoomAt(1, e.clientX, e.clientY, true) : zoomAt(detailZoom(), e.clientX, e.clientY, true))}
@@ -525,6 +547,11 @@ export function Viewer(p: Props) {
             onPointerCancel={panEnd}
             style={photoStyle}
           />
+          {rawFor === card.id && phase === 'open' && (
+            <span className="viewer-badge glass" style={{ left: target.x + 12, top: target.y + 12 }} role="status">
+              {rawCopy?.id === card.id ? 'RAW' : 'Opening RAW…'}
+            </span>
+          )}
           {phase === 'open' && lines.length > 0 && (
             // The words, invisible but selectable, laid over the photo where they are; moves and zooms with it.
             <svg className="viewer-text" style={photoStyle} viewBox={`0 0 ${target.width} ${target.height}`} aria-label="Text in the photo">

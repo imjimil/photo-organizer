@@ -47,6 +47,7 @@ export function ExportSheet({ cards, onClose, onExport }: { cards: Card[]; onClo
   const ids = cards.map((c) => c.id)
   const videos = cards.filter((c) => c.video).length
   const lives = cards.some((c) => c.live)
+  const raws = cards.filter((c) => c.raw).length
   const copying = o.format === 'original'
 
   useEffect(() => {
@@ -125,7 +126,19 @@ export function ExportSheet({ cards, onClose, onExport }: { cards: Card[]; onClo
         </section>
         <section>
           {copying ? (
-            <p className="muted export-note">Files are copied exactly as they are.</p>
+            <>
+              <p className="muted export-note">Files are copied exactly as they are.</p>
+              {raws > 0 && (
+                <div className="list">
+                  <Switch
+                    label="Include RAW files"
+                    detail={`${raws === 1 ? 'The RAW is' : `${raws.toLocaleString()} RAWs are`} saved beside ${raws === 1 ? 'its JPEG' : 'their JPEGs'}, under the same name`}
+                    checked={o.raw}
+                    onChange={(raw) => set({ raw })}
+                  />
+                </div>
+              )}
+            </>
           ) : (
             <div className="list">
               <Switch label="Include edits" detail="Crop, turns, and light and color" checked={o.edits} onChange={(edits) => set({ edits })} />

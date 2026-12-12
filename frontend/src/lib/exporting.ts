@@ -1,6 +1,6 @@
 import type { ExportOptions } from '../api'
 
-export const DEFAULT_EXPORT: ExportOptions = { format: 'jpeg', quality: 90, longEdge: null, edits: true, location: true, metadata: true, naming: 'original', title: '', liveVideo: true }
+export const DEFAULT_EXPORT: ExportOptions = { format: 'jpeg', quality: 90, longEdge: null, edits: true, location: true, metadata: true, naming: 'original', title: '', liveVideo: true, raw: false }
 
 export const QUALITIES = [
   [75, 'Medium'],
@@ -35,6 +35,7 @@ export function readExportOptions(saved: string | null): ExportOptions {
     naming: pick('naming', (x) => x === 'original' || x === 'date' || x === 'title'),
     title: pick('title', (x) => typeof x === 'string'),
     liveVideo: pick('liveVideo', bool),
+    raw: pick('raw', bool),
   }
 }
 

@@ -1028,3 +1028,14 @@
 .adjust-actions .primary:hover {
   background: color-mix(in srgb, var(--accent) 88%, #000);
 }
+
+/* Which file is showing when a JPEG has its RAW behind it: a quiet chip on the photo's corner. */
+.viewer-badge {
+  position: fixed;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  z-index: 4;
+  pointer-events: none;
+}

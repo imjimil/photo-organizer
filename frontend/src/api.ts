@@ -17,6 +17,8 @@ export interface ExportOptions {
   naming: 'original' | 'date' | 'title'
   title: string
   liveVideo: boolean
+  /** With originals: a JPEG's RAW goes beside it. */
+  raw: boolean
 }
 
 export interface Exported {
@@ -54,6 +56,8 @@ export interface Card {
   matched: Matched[]
   /** For a Live Photo's still, its motion (a .MOV beside it). */
   live?: string | null
+  /** For a JPEG a camera wrote beside its RAW: the RAW's path (the viewer can show it). */
+  raw?: string
   /** A video found by one of its moments: that moment, in seconds. */
   at?: number
   /** `[x, y, w, h]` of the turned picture, when cropped. */
@@ -353,7 +357,7 @@ export interface Api {
   textLines(id: number): Promise<TextLine[]>
   /** A path the web view can show for this image: the original, or a JPEG copy made on first use. */
   /** With `whole`, an edited photo comes turned but not cropped (for changing the crop). */
-  displayImage(id: number, whole?: boolean): Promise<string>
+  displayImage(id: number, whole?: boolean, raw?: boolean): Promise<string>
   /** Crops a photo (`[x, y, w, h]` of the turned picture) or shows it whole (`null`); returns its new card. */
   setCrop(id: number, crop: [number, number, number, number] | null): Promise<Card>
   /** Sets light and color (`[light, contrast, color, warmth]`, each −1 to 1); returns the new card. */
@@ -490,7 +494,7 @@ const tauri: Api = {
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
   textLines: (id) => invoke('text_lines', { id }),
-  displayImage: (id, whole) => invoke('display_image', { id, whole: whole ?? false }),
+  displayImage: (id, whole, raw) => invoke('display_image', { id, whole: whole ?? false, raw: raw ?? false }),
   setCrop: (id, crop) => invoke('set_crop', { id, crop }),
   setAdjust: (id, adjust) => invoke('set_adjust', { id, adjust }),
   openDefault: (id) => invoke('open_default', { id }),

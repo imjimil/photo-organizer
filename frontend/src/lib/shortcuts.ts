@@ -73,6 +73,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Viewer', keys: 'F', label: 'Favorite' },
   { context: 'Viewer', keys: 'E', label: 'Adjust light and color (hold M to compare)' },
   { context: 'Viewer', keys: 'C', label: 'Crop' },
+  { context: 'Viewer', keys: 'R', label: 'Show RAW or JPEG' },
   { context: 'Viewer', keys: '1 – 5', label: 'Rate (the same number again clears)' },
   { context: 'Viewer', keys: 'P X U', label: 'Pick, reject, or clear the flag' },
   { context: 'Viewer', keys: 'Mod+I', label: 'Show Details', menu: 'info' },

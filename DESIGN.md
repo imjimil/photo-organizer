@@ -178,6 +178,20 @@ index queue (one visibility rule, `VISIBLE` in the store, keyed by a virtual `st
 The still's card carries the motion's path: the grid marks it LIVE, and in the viewer pointing at the LIVE
 pill (or clicking it) plays the motion over the still, muted, once.
 
+## RAW+JPEG pairs
+
+A camera set to RAW+JPEG writes `DSC_0001.NEF` and `DSC_0001.JPG` side by side. They're one photo, by the same
+rule as Live Photos: same name, same folder.
+
+- **Shown:** the JPEG (or HEIC). A "RAW" pill sits where Live Photos show LIVE (large tiles only). It's counted
+  once, and the RAW media type includes pairs.
+- **Viewer:** R, or ⋯ ▸ Show RAW, shows the RAW as it came out of the camera. A "RAW" chip on the photo's corner
+  says so ("Opening RAW…" while the copy is made). R again, or the next photo, goes back to the JPEG.
+- **Marks:** ratings, flags, tags and notes belong to the pair. With sidecars on, both get them: `DSC_0001.JPG.xmp`
+  and the RAW's `DSC_0001.xmp`, the one Lightroom reads.
+- **Export:** a converted copy (JPEG, PNG) is made from the JPEG. With Originals, "Include RAW files" saves each
+  RAW beside its JPEG under the same name. It's off by default.
+
 ## Media types
 
 The sidebar's Media Types section lists Videos, Screenshots and RAW with counts, only those the library

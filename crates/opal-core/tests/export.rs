@@ -43,7 +43,7 @@ impl Lib {
 }
 
 fn jpeg() -> ExportOptions {
-    ExportOptions { format: Format::Jpeg { quality: 90 }, long_edge: None, edits: true, location: true, metadata: true, naming: Naming::Original, live_video: true }
+    ExportOptions { format: Format::Jpeg { quality: 90 }, long_edge: None, edits: true, location: true, metadata: true, naming: Naming::Original, live_video: true, raw: false }
 }
 
 fn names(paths: &[PathBuf]) -> Vec<String> {
@@ -210,4 +210,21 @@ fn estimate_follows_format_size_and_crop() {
     let h = lib.row("a.png").file.content_hash;
     lib.store.set_crop(std::slice::from_ref(&h), Some([0.0, 0.0, 0.5, 0.5])).unwrap();
     assert!(est(&jpeg()) < full, "a crop is fewer pixels");
+}
+
+#[test]
+fn a_raw_pair_exports_its_raw_beside_the_original_when_asked() {
+    let lib = Lib::new(|root| {
+        write_jpeg_with_exif(&root.join("DSC_0001.JPG"), 20, 20, &[ascii(Tag::Make, "Nikon")]);
+        std::fs::write(root.join("DSC_0001.NEF"), b"raw bytes").unwrap();
+    });
+    assert!(lib.row("DSC_0001.JPG").raw.is_some(), "the fixture is a pair");
+    let originals = ExportOptions { format: Format::Original, ..jpeg() };
+    assert_eq!(names(&lib.export(&["DSC_0001.JPG"], &originals)), ["DSC_0001.JPG"], "the JPEG by default");
+    let both = lib.export(&["DSC_0001.JPG"], &ExportOptions { raw: true, ..originals });
+    assert_eq!(names(&both), ["DSC_0001 (2).JPG", "DSC_0001 (2).NEF"]);
+    assert_eq!(std::fs::read(&both[1]).unwrap(), b"raw bytes");
+    // A converted copy is made from the JPEG; the RAW goes only with originals.
+    let converted = lib.export(&["DSC_0001.JPG"], &ExportOptions { raw: true, ..jpeg() });
+    assert!(converted.len() == 1 && converted[0].extension().unwrap() == "jpg", "{converted:?}");
 }

@@ -38,7 +38,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   const crop = crops.get(r.id) ?? null
   if (crop) Object.assign(c, { width: Math.round(c.fullWidth * crop[2]), height: Math.round(c.fullHeight * crop[3]), fullWidth: Math.round(c.fullWidth * crop[2]), fullHeight: Math.round(c.fullHeight * crop[3]) })
   const adjust = adjusts.get(r.id)
-  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
+  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), ...(r.id === rows[2]?.id && { raw: '/demo/DSC_0042.NEF' }), live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
 let status: IndexStatus = { running: true, phase: 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }

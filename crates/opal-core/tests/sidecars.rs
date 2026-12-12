@@ -185,3 +185,20 @@ fn a_change_while_writing_stays_queued() {
     store.finish_xmp(&h, &store.xmp_props(&h).unwrap()).unwrap();
     assert_eq!(store.xmp_dirty_count().unwrap(), 0);
 }
+
+/// A JPEG with its RAW behind it is one photo: its marks go to the RAW's sidecar too, where Lightroom reads them.
+#[test]
+fn a_raw_pair_gets_both_sidecars() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib");
+    common::write_jpeg_with_exif(&lib.join("DSC_0001.JPG"), 8, 8, &[common::ascii(exif::Tag::Make, "Nikon")]);
+    std::fs::write(lib.join("DSC_0001.NEF"), b"not really a raw").unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let src = source(&store, &lib, "lib");
+    scan(&store, &src);
+    let h = hash(&store, "DSC_0001.JPG");
+    store.set_rating(std::slice::from_ref(&h), 5).unwrap();
+    write_sidecars(&store, &CancelToken::new()).unwrap();
+    assert_eq!(read(&lib.join("DSC_0001.JPG")).rating, Some(5));
+    assert_eq!(read(&lib.join("DSC_0001.NEF")).rating, Some(5), "the RAW's DSC_0001.xmp");
+}

@@ -61,6 +61,9 @@ pub struct Card {
     adjust: Option<[f32; 4]>,
     /// For a Live Photo's still, the path of its motion.
     live: Option<String>,
+    /// For a JPEG a camera wrote beside its RAW: the RAW's path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raw: Option<String>,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
     /// A video found by one of its moments: that moment in seconds (the viewer starts there).
@@ -111,6 +114,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         rating: r.rating,
         flag: r.flag,
         live: r.live.map(|p| p.to_string_lossy().into_owned()),
+        raw: r.raw.map(|p| p.to_string_lossy().into_owned()),
         matched: vec![],
         at: None,
     }
@@ -861,12 +865,20 @@ pub async fn text_lines(engine: Eng<'_>, id: i64) -> Res<Vec<opal_core::ocr::Tex
 const DISPLAY_EDGE: u32 = 4096;
 
 /// A path the web view can show for `id` at full size: the original, or a JPEG copy made on first use. With
-/// `whole`, an edited photo is shown turned but not cropped (for changing the crop).
+/// `whole`, an edited photo is shown turned but not cropped (for changing the crop). With `raw`, the RAW a camera
+/// wrote beside this JPEG, as it came out of the camera.
 #[tauri::command]
-pub async fn display_image(engine: Eng<'_>, id: i64, whole: Option<bool>) -> Res<String> {
+pub async fn display_image(engine: Eng<'_>, id: i64, whole: Option<bool>, raw: Option<bool>) -> Res<String> {
     let e = engine.inner().clone();
     blocking(move || {
         let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        if raw == Some(true) {
+            let raw = row.raw.ok_or("This photo has no RAW beside it")?;
+            // shortcut: the copy is keyed by the RAW's path, so a RAW rewritten in place keeps its old copy until the cache is cleared.
+            let key = ContentHash::from_bytes(raw.to_string_lossy().as_bytes());
+            let out = opal_core::library::ensure_display(&e.display, &key, &raw, DISPLAY_EDGE).map_err(s)?;
+            return Ok(out.to_string_lossy().into_owned());
+        }
         // Whole: turned only, for editing (the editors show their own crop and light over it).
         let edit = if whole == Some(true) { opal_core::store::Edit { crop: None, adjust: [0.0; 4], ..row.edit } } else { row.edit };
         if !edit.is_none() {
@@ -1621,6 +1633,8 @@ pub struct ExportDto {
     naming: String,
     title: String,
     live_video: bool,
+    #[serde(default)]
+    raw: bool,
 }
 
 impl ExportDto {
@@ -1636,7 +1650,7 @@ impl ExportDto {
             "title" if !self.title.trim().is_empty() => Naming::Title(self.title),
             _ => Naming::Original,
         };
-        ExportOptions { format, long_edge: self.long_edge, edits: self.edits, location: self.location, metadata: self.metadata, naming, live_video: self.live_video }
+        ExportOptions { format, long_edge: self.long_edge, edits: self.edits, location: self.location, metadata: self.metadata, naming, live_video: self.live_video, raw: self.raw }
     }
 }
 
@@ -1719,7 +1733,7 @@ pub async fn share(app: AppHandle, window: tauri::WebviewWindow, engine: Eng<'_>
     } else {
         let dir = crate::share::stage_dir(&app.path().app_cache_dir().map_err(s)?, crate::share::now());
         std::fs::create_dir_all(&dir).map_err(s)?;
-        let opts = ExportOptions { format: Format::Jpeg { quality: 90 }, long_edge: Some(2048), edits: true, location: true, metadata: true, naming: Naming::Original, live_video: false };
+        let opts = ExportOptions { format: Format::Jpeg { quality: 90 }, long_edge: Some(2048), edits: true, location: true, metadata: true, naming: Naming::Original, live_video: false, raw: false };
         let report = blocking(move || opal_core::jobs::export(&e.store, &ids, &opts, &dir, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)).await?;
         if report.written.is_empty() {
             return Err(report.failed.first().map_or_else(|| "Nothing to share".to_string(), |(_, why)| why.clone()));

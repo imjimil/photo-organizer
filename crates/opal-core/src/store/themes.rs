@@ -106,11 +106,13 @@ impl Store {
     /// The themes found with `basis` that have a photo to show, in the order they were found.
     pub fn themes(&self, basis: &str) -> Result<Vec<ThemeRow>> {
         let conn = self.conn();
-        // With one MAX() aggregate, SQLite takes the bare `i.id` from the row holding the max: the best match.
+        // The cover is the best match, chosen explicitly (not SQLite's bare-column-with-MAX rule, which a richer
+        // join can break); ties go to the earliest photo.
         let mut stmt = conn.prepare(&format!(
-            "SELECT t.title, COUNT(*), i.id, MAX(x.z) FROM themes t {members} WHERE t.model_id = ?
-               AND NOT EXISTS (SELECT 1 FROM theme_hidden d WHERE d.title = t.title)
-             GROUP BY t.title ORDER BY MIN(t.rank)",
+            "WITH m AS (SELECT t.title, t.rank, i.id, x.z FROM themes t {members} WHERE t.model_id = ?
+                          AND NOT EXISTS (SELECT 1 FROM theme_hidden d WHERE d.title = t.title))
+             SELECT title, COUNT(*), (SELECT b.id FROM m b WHERE b.title = m.title ORDER BY b.z DESC, b.id LIMIT 1)
+             FROM m GROUP BY title ORDER BY MIN(rank)",
             members = members()
         ))?;
         let rows = stmt.query_map([basis], |r| Ok(ThemeRow { title: r.get(0)?, count: r.get::<_, i64>(1)? as usize, cover: ImageId(r.get(2)?) }))?;

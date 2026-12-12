@@ -29,14 +29,17 @@ pub fn write_sidecars(store: &Store, cancel: &CancelToken) -> Result<SidecarRepo
         for h in &batch {
             let props = store.xmp_props(h)?;
             for row in store.images_for_hash(h)? {
-                let side = xmp::sidecar_for(&row.abs_path);
-                let path = side.to_string_lossy().into_owned();
-                match write_one(&side, &props) {
-                    Ok(()) => {
-                        report.written += 1;
-                        report.ok.push(path);
+                // A JPEG with its RAW behind it is one photo: the RAW's sidecar (the one Lightroom reads) gets the marks too.
+                for photo in std::iter::once(&row.abs_path).chain(row.raw.as_ref()) {
+                    let side = xmp::sidecar_for(photo);
+                    let path = side.to_string_lossy().into_owned();
+                    match write_one(&side, &props) {
+                        Ok(()) => {
+                            report.written += 1;
+                            report.ok.push(path);
+                        }
+                        Err(e) => report.failed.push((row.id.clone(), path, e.to_string())),
                     }
-                    Err(e) => report.failed.push((row.id, path, e.to_string())),
                 }
             }
             store.finish_xmp(h, &props)?;

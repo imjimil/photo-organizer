@@ -42,6 +42,8 @@ pub struct ExportOptions {
     pub naming: Naming,
     /// A Live Photo's motion goes beside its still, under the same name.
     pub live_video: bool,
+    /// With originals: a JPEG's RAW goes beside it, under the same name.
+    pub raw: bool,
 }
 
 #[derive(Debug, Default)]
@@ -89,15 +91,19 @@ fn one(store: &Store, id: &ImageId, index: usize, opts: &ExportOptions, dest: &P
     };
     // A motion file carries the place as well and is copied as it is: without location, it stays behind.
     let motion = row.live.as_ref().filter(|_| opts.live_video && !is_video(src) && (opts.location || copy));
-    // A free name for the still, and for its motion beside it.
-    let base = free_name(dest, &stem, &ext, motion.map(|m| ext_of(m)).as_deref());
+    // A RAW is an original: it goes with originals only, never beside a converted copy.
+    let raw = row.raw.as_ref().filter(|_| opts.raw && matches!(opts.format, Format::Original));
+    let beside: Vec<&PathBuf> = motion.into_iter().chain(raw).collect();
+    // A free name for the still, and for what goes beside it.
+    let exts: Vec<String> = beside.iter().map(|p| ext_of(p)).collect();
+    let base = free_name(dest, &stem, &ext, &exts);
     let still = with_ext(&base, &ext);
     let bytes = if copy { std::fs::read(src)? } else { render(store, &row, opts)? };
     write_new(&still, &bytes)?;
     let mut out = vec![still];
-    if let Some(m) = motion {
-        let to = with_ext(&base, &ext_of(m));
-        write_new(&to, &std::fs::read(m)?)?;
+    for (p, e) in beside.iter().zip(&exts) {
+        let to = with_ext(&base, e);
+        write_new(&to, &std::fs::read(p)?)?;
         out.push(to);
     }
     Ok(out)
@@ -107,11 +113,11 @@ fn with_ext(base: &Path, ext: &str) -> PathBuf {
     if ext.is_empty() { base.to_path_buf() } else { PathBuf::from(format!("{}.{ext}", base.display())) }
 }
 
-/// `dest/stem`, or `dest/stem (n)`, such that no file with `ext` (nor `motion_ext`) is there yet.
-fn free_name(dest: &Path, stem: &str, ext: &str, motion_ext: Option<&str>) -> PathBuf {
+/// `dest/stem`, or `dest/stem (n)`, such that no file with `ext` (nor any of `beside`) is there yet.
+fn free_name(dest: &Path, stem: &str, ext: &str, beside: &[String]) -> PathBuf {
     (1..)
         .map(|n| dest.join(if n == 1 { stem.to_string() } else { format!("{stem} ({n})") }))
-        .find(|b| !with_ext(b, ext).exists() && motion_ext.is_none_or(|m| !with_ext(b, m).exists()))
+        .find(|b| !with_ext(b, ext).exists() && beside.iter().all(|m| !with_ext(b, m).exists()))
         .expect("some name is free")
 }
 
@@ -278,7 +284,8 @@ pub fn estimate(store: &Store, ids: &[ImageId], opts: &ExportOptions) -> Result<
         let Some(row) = store.image(id.clone())? else { continue };
         let motion = row.live.as_ref().filter(|_| opts.live_video).and_then(|m| std::fs::metadata(m).ok()).map_or(0, |m| m.len());
         if matches!(opts.format, Format::Original) || is_video(&row.abs_path) {
-            total += row.file.size + motion;
+            let raw = row.raw.as_ref().filter(|_| opts.raw && matches!(opts.format, Format::Original)).and_then(|r| std::fs::metadata(r).ok()).map_or(0, |m| m.len());
+            total += row.file.size + motion + raw;
             continue;
         }
         let (w, h) = (f64::from(row.file.width.unwrap_or(0)), f64::from(row.file.height.unwrap_or(0)));

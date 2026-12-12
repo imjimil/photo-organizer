@@ -38,6 +38,13 @@ macro_rules! live_still {
     };
 }
 
+/// A camera RAW file, by extension (as `decode::RAW_EXTENSIONS`; SQLite's LIKE ignores ASCII case).
+macro_rules! raw_file {
+    ($a:literal) => {
+        concat!("(", $a, ".rel_path LIKE '%.dng' OR ", $a, ".rel_path LIKE '%.cr2' OR ", $a, ".rel_path LIKE '%.cr3' OR ", $a, ".rel_path LIKE '%.crw' OR ", $a, ".rel_path LIKE '%.nef' OR ", $a, ".rel_path LIKE '%.nrw' OR ", $a, ".rel_path LIKE '%.arw' OR ", $a, ".rel_path LIKE '%.srf' OR ", $a, ".rel_path LIKE '%.sr2' OR ", $a, ".rel_path LIKE '%.raf' OR ", $a, ".rel_path LIKE '%.orf' OR ", $a, ".rel_path LIKE '%.rw2' OR ", $a, ".rel_path LIKE '%.pef' OR ", $a, ".rel_path LIKE '%.srw' OR ", $a, ".rel_path LIKE '%.3fr' OR ", $a, ".rel_path LIKE '%.iiq' OR ", $a, ".rel_path LIKE '%.rwl' OR ", $a, ".rel_path LIKE '%.x3f')")
+    };
+}
+
 /// The one visible row per content that views show: the lowest id (within `scope`, e.g. a folder).
 fn first(scope: &str) -> String {
     format!(
@@ -45,8 +52,12 @@ fn first(scope: &str) -> String {
                  WHERE j.content_hash = i.content_hash AND j.deleted_at IS NULL AND t.enabled = 1 AND t.online = 1 {scope}
                  AND NOT (j.rel_path LIKE '%.mov' AND EXISTS (
                    SELECT 1 FROM images k WHERE k.source_id = j.source_id AND k.stem = j.stem AND k.deleted_at IS NULL
+                   AND {still}))
+                 AND NOT ({raw} AND EXISTS (
+                   SELECT 1 FROM images k WHERE k.source_id = j.source_id AND k.stem = j.stem AND k.deleted_at IS NULL
                    AND {still})))",
-        still = live_still!("k")
+        still = live_still!("k"),
+        raw = raw_file!("j")
     )
 }
 
@@ -55,6 +66,10 @@ fn first(scope: &str) -> String {
 const VISIBLE: &str = concat!(
     "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
     SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
+    live_still!("k"),
+    ")) AND NOT (",
+    raw_file!("i"),
+    " AND EXISTS (SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
     live_still!("k"),
     "))"
 );
@@ -114,6 +129,8 @@ pub struct ImageRow {
     pub flag: Flag,
     /// For the still of a Live Photo, its motion: the .MOV of the same name in the same folder.
     pub live: Option<PathBuf>,
+    /// For a JPEG or HEIC a camera wrote beside its RAW: that RAW (same name, same folder), hidden behind it.
+    pub raw: Option<PathBuf>,
     pub edit: Edit,
 }
 
@@ -452,6 +469,18 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// How many visible photos are a JPEG or HEIC with its RAW behind it (they count as RAW too).
+    pub fn raw_pair_count(&self) -> Result<usize> {
+        let sql = format!(
+            "SELECT COUNT(*) FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE} AND {} AND {still}
+               AND EXISTS (SELECT 1 FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem AND v.deleted_at IS NULL AND {raw})",
+            first(""),
+            still = live_still!("i"),
+            raw = raw_file!("v")
+        );
+        Ok(self.conn().query_row(&sql, [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
     /// Every visible content with a capture time or a GPS position: its first image, when it was taken
     /// (Unix seconds) and where, oldest first (undated last).
     pub fn timeline(&self) -> Result<Vec<Moment>> {
@@ -549,14 +578,18 @@ impl Store {
                     CASE WHEN {still}
                       THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
                             AND v.deleted_at IS NULL AND v.rel_path LIKE '%.mov' LIMIT 1) END,
-                    COALESCE(k.turns, 0), k.crop, k.adjust
+                    COALESCE(k.turns, 0), k.crop, k.adjust,
+                    CASE WHEN {still}
+                      THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
+                            AND v.deleted_at IS NULL AND {raw} LIMIT 1) END
              FROM images i JOIN sources s ON s.id = i.source_id
              LEFT JOIN marks k ON k.content_hash = i.content_hash
              LEFT JOIN media m ON m.content_hash = i.content_hash
              LEFT JOIN thumbs th ON th.content_hash = i.content_hash
              LEFT JOIN favorites f ON f.content_hash = i.content_hash
              WHERE {VISIBLE} AND {filter}",
-            still = live_still!("i")
+            still = live_still!("i"),
+            raw = raw_file!("v")
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(p, |r| {
@@ -575,6 +608,7 @@ impl Store {
                 rating: r.get::<_, i64>(14)?.clamp(0, 5) as u8,
                 flag: Flag::from_i64(r.get(15)?),
                 live: r.get::<_, Option<String>>(16)?.map(|v| root.join(v)),
+                raw: r.get::<_, Option<String>>(20)?.map(|v| root.join(v)),
                 edit: Edit::from_columns(r.get(17)?, r.get(18)?, r.get(19)?),
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),

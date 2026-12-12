@@ -19,6 +19,7 @@ fn is_kind(rel: &str, kind: Kind) -> bool {
 pub fn kind_counts(store: &crate::store::Store) -> crate::error::Result<Vec<(Kind, usize)>> {
     let paths = store.visible_paths()?;
     let mut out: Vec<(Kind, usize)> = [Kind::Video, Kind::Screenshot, Kind::Raw].into_iter().map(|k| (k, paths.iter().filter(|p| is_kind(p, k)).count())).collect();
+    out[2].1 += store.raw_pair_count()?; // a JPEG with its RAW behind it is a RAW too
     out.push((Kind::Pet, store.pet_count()?));
     Ok(out.into_iter().filter(|(_, n)| *n > 0).collect())
 }
@@ -50,7 +51,12 @@ pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option
     if plan.min_rating.is_some_and(|n| row.rating < n) || plan.flag.is_some_and(|f| row.flag != f) {
         return false;
     }
-    if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| if k == Kind::Pet { pet } else { is_kind(rel, k) }) {
+    let of_kind = |k: Kind| match k {
+        Kind::Pet => pet,
+        Kind::Raw => row.raw.is_some() || is_kind(rel, k),
+        k => is_kind(rel, k),
+    };
+    if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| of_kind(k)) {
         return false;
     }
     if let Some(want) = &plan.place {
