@@ -828,3 +828,72 @@
 .win .tile .burst-count.open {
   color: var(--win-on-accent);
 }
+
+/* The viewer's editors: a flyout surface (`.glass` is clear on Windows, which left their labels on black). */
+.win .adjust-panel.glass,
+.win .crop-bar.glass {
+  border-radius: 8px;
+  background: var(--win-flyout);
+  -webkit-backdrop-filter: blur(30px) saturate(1.25);
+  backdrop-filter: blur(30px) saturate(1.25);
+  box-shadow: var(--win-flyout-shadow);
+}
+
+.win .crop-bar.glass {
+  padding: 4px;
+}
+
+.win .crop-bar button,
+.win .adjust-auto,
+.win .adjust-compare,
+.win .adjust-actions button {
+  height: 32px;
+  border-radius: 4px;
+  font-weight: 400;
+}
+
+.win .adjust-auto,
+.win .adjust-compare,
+.win .adjust-actions button:not(.primary) {
+  background: var(--win-control);
+  box-shadow: inset 0 0 0 1px var(--win-stroke);
+}
+
+.win .adjust-auto:hover:not(:disabled, [aria-pressed='true']),
+.win .adjust-compare:hover,
+.win .adjust-actions button:not(.primary):hover:not(:disabled) {
+  background: var(--win-control-hover);
+}
+
+.win .adjust-auto[aria-pressed='true'] {
+  color: var(--win-on-accent);
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.win .crop-bar .primary,
+.win .adjust-actions .primary {
+  color: var(--win-on-accent);
+}
+
+.win .adjust-look-pic {
+  border-radius: 4px;
+}
+
+/* Fluent slider: a ring with an accent dot that grows under the pointer. */
+.win .adjust-row input::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  background: radial-gradient(circle, var(--accent) 0 5px, var(--win-layer-solid) 5.5px);
+  box-shadow: 0 0 0 1px var(--win-stroke-strong);
+  transition: background 120ms var(--ease);
+}
+
+.win .adjust-row input:hover::-webkit-slider-thumb {
+  background: radial-gradient(circle, var(--accent) 0 6.5px, var(--win-layer-solid) 7px);
+}
+
+.win .adjust-row input:active::-webkit-slider-thumb {
+  background: radial-gradient(circle, var(--accent) 0 4px, var(--win-layer-solid) 4.5px);
+}

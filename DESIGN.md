@@ -211,6 +211,13 @@ Color mixes each channel with Rec. 709 luminance (all the way down is black and 
 Color… opens the editor: the photo as cropped, previewed live by an SVG filter (`feComponentTransfer` tables, then
 `feColorMatrix`, in sRGB) built from the same formulas as `library::adjust`, which renders the saved copies, and
 both test suites check the same numbers. Hold Compare or M for the original; double-click a slider to zero it.
+Sliders fill from their middle (0) toward their value, and the value reads signed ("+12") in the accent color
+once changed. Auto (`auto_adjust`, `library::adjust::auto`) reads the photo's unedited thumbnail and sets all
+four as a modest nudge: the middle tones toward mid grey without clipping highlights, contrast for flat
+pictures only, half the warmth that evens red and blue, a little color for a flat picture. Looks (Original,
+Vivid, Warm, Cool, Dramatic, Soft, Mono, Noir; `LOOKS` in `lib/adjust.ts`) are preset slider values shown as
+small previews of this photo, so a look saves, undoes and exports like any adjustment. On Windows the panel
+and the crop bar sit on a flyout surface and the sliders take Fluent's ringed thumb.
 The crop editor shows the adjustment too. Adjusting redoes no indexing: the models read the photo without it.
 
 ## Live Photos

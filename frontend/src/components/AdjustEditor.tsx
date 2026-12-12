@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, type Card } from '../api'
-import { isNone, NONE, type Adjust } from '../lib/adjust'
+import { isNone, LOOKS, NONE, sameAdjust, type Adjust } from '../lib/adjust'
 import { AdjustFilter } from './AdjustFilter'
 
 const SLIDERS: [string, string][] = [
@@ -10,8 +10,12 @@ const SLIDERS: [string, string][] = [
   ['Warmth', 'Warmer (more yellow) or cooler (more blue)'],
 ]
 
+/** A slider's value as it reads: "+12", "−8", "0". */
+const signed = (v: number) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0')
+
 /**
- * Light and color over the viewer: the photo as cropped, previewed live, with four sliders. Double-click a
+ * Light and color over the viewer: the photo as cropped, previewed live, with Auto, ready-made looks (each a
+ * small preview of this photo) and four sliders. Double-click a
  * slider (or its value) to put it back; hold Compare (or M) to see the photo as it was. Enter or Done keeps the
  * change, Escape or Cancel leaves the photo as it was.
  */
@@ -20,6 +24,8 @@ export function AdjustEditor({ card, onDone, onCancel }: { card: Card; onDone: (
   const [a, setA] = useState<Adjust>(card.adjust ?? NONE)
   const [original, setOriginal] = useState(false)
   const [box, setBox] = useState<{ w: number; h: number } | null>(null)
+  const [auto, setAuto] = useState<Adjust | null>(null)
+  const [autoFailed, setAutoFailed] = useState(false)
   const frame = useRef<HTMLDivElement>(null)
   const [x, y, w, h] = card.crop ?? [0, 0, 1, 1]
 
@@ -64,10 +70,21 @@ export function AdjustEditor({ card, onDone, onCancel }: { card: Card; onDone: (
   })
 
   const set = (i: number, v: number) => setA((cur) => cur.map((x, j) => (j === i ? v : x)) as Adjust)
+  const runAuto = () => {
+    if (auto) return setA(auto)
+    api.autoAdjust(card.id).then(
+      (v) => (setAuto(v), setA(v)),
+      () => setAutoFailed(true),
+    )
+  }
+  const autoOn = auto !== null && sameAdjust(a, auto)
 
   return (
     <div className="adjust-editor" role="dialog" aria-label="Adjust light and color">
       <AdjustFilter id="opal-adjust-preview" adjust={a} />
+      {LOOKS.map(([name, look]) => (
+        <AdjustFilter key={name} id={`opal-look-${name}`} adjust={look} />
+      ))}
       <div className="adjust-frame" ref={frame}>
         {box && src && (
           <div className="adjust-view" style={{ width: box.w, height: box.h }}>
@@ -87,13 +104,39 @@ export function AdjustEditor({ card, onDone, onCancel }: { card: Card; onDone: (
         )}
       </div>
       <div className="adjust-panel glass">
-        {SLIDERS.map(([label, hint], i) => (
-          <label key={label} className="adjust-row" title={hint} onDoubleClick={() => set(i, 0)}>
-            <span className="adjust-label">{label}</span>
-            <span className="adjust-value">{Math.round(a[i] * 100)}</span>
-            <input type="range" min={-100} max={100} step={1} value={Math.round(a[i] * 100)} aria-label={label} onChange={(e) => set(i, Number(e.currentTarget.value) / 100)} />
-          </label>
-        ))}
+        <button className="adjust-auto" aria-pressed={autoOn} disabled={autoFailed} title={autoFailed ? 'Auto couldn’t read this photo' : 'Balance light and color for this photo'} onClick={runAuto}>
+          Auto
+        </button>
+        <div className="adjust-looks" role="radiogroup" aria-label="Looks">
+          {LOOKS.map(([name, look]) => (
+            <button key={name} role="radio" aria-checked={sameAdjust(a, look)} className="adjust-look" onClick={() => setA(look)}>
+              <span className="adjust-look-pic">{src && <img src={src} alt="" draggable={false} style={{ filter: isNone(look) ? undefined : `url(#opal-look-${name})` }} />}</span>
+              <span className="adjust-look-name">{name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="adjust-sliders">
+          {SLIDERS.map(([label, hint], i) => {
+            const v = Math.round(a[i] * 100)
+            return (
+              <label key={label} className="adjust-row" title={hint} onDoubleClick={() => set(i, 0)}>
+                <span className="adjust-label">{label}</span>
+                <span className={v ? 'adjust-value changed' : 'adjust-value'}>{signed(v)}</span>
+                <input
+                  type="range"
+                  min={-100}
+                  max={100}
+                  step={1}
+                  value={v}
+                  aria-label={label}
+                  aria-valuetext={signed(v)}
+                  style={{ '--at': `${(v + 100) / 2}%` } as CSSProperties}
+                  onChange={(e) => set(i, Number(e.currentTarget.value) / 100)}
+                />
+              </label>
+            )
+          })}
+        </div>
         <button
           className="adjust-compare"
           aria-pressed={original}

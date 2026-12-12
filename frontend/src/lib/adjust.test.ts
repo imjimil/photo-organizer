@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { curve, filterValues, saturation } from './adjust'
+import { curve, filterValues, LOOKS, NONE, sameAdjust, saturation } from './adjust'
 
 describe('adjust', () => {
   it('changes nothing at rest', () => {
@@ -29,5 +29,15 @@ describe('adjust', () => {
     expect(m).toHaveLength(20)
     expect(m.slice(0, 3).map((x) => Math.round(x * 10_000) / 10_000)).toEqual([0.2126, 0.7152, 0.0722])
     expect(m.slice(15)).toEqual([0, 0, 0, 1, 0])
+  })
+})
+
+describe('looks', () => {
+  it('start with the photo as taken, and are all different and in range', () => {
+    expect(LOOKS[0][1]).toEqual(NONE)
+    expect(new Set(LOOKS.map(([, a]) => a.join())).size).toBe(LOOKS.length)
+    for (const [, a] of LOOKS) for (const v of a) expect(Math.abs(v)).toBeLessThanOrEqual(1)
+    expect(sameAdjust([0.1, 0, 0, 0], [0.102, 0, 0, 0])).toBe(true)
+    expect(sameAdjust([0.1, 0, 0, 0], [0.12, 0, 0, 0])).toBe(false)
   })
 })

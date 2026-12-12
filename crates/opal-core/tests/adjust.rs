@@ -1,6 +1,6 @@
 //! Light and color: one curve per channel and a saturation matrix, the same math the app previews with.
 mod common;
-use opal_core::library::adjust::{apply, curve, saturation};
+use opal_core::library::adjust::{apply, auto, curve, saturation};
 use opal_core::library::{scan_source, CancelToken};
 use opal_core::store::Store;
 use opal_core::types::Stage;
@@ -62,4 +62,25 @@ fn adjusting_is_kept_per_photo_and_redoes_nothing() {
     let mut edit = row.edit;
     edit.adjust = [0.5, 0.0, 0.0, 0.0];
     assert_ne!(opal_core::library::ensure_edited(&thumbs, &h, &row.abs_path, edit, 64, true).unwrap(), one, "a copy per adjustment");
+}
+
+/// A picture from `pixel(x, y)`, 64 × 64.
+fn picture(pixel: impl Fn(u32, u32) -> [u8; 3]) -> image::DynamicImage {
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 64, |x, y| image::Rgb(pixel(x, y))))
+}
+
+#[test]
+fn auto_brightens_a_dark_picture_and_takes_out_a_blue_cast() {
+    let [light, contrast, _, warmth] = auto(&picture(|x, y| { let v = ((x + y) / 2) as u8; [v, v, v.saturating_add(30)] }));
+    assert!(light > 0.2, "dark: lighter, got {light}");
+    assert!(contrast > 0.1, "flat: more contrast, got {contrast}");
+    assert!(warmth > 0.05, "blue cast: warmer, got {warmth}");
+}
+
+#[test]
+fn auto_leaves_a_well_exposed_neutral_picture_nearly_alone() {
+    // Every tone from black to white, evenly. (Grey has no color to add to, so color is not asked about.)
+    let [light, contrast, _, warmth] = auto(&picture(|x, y| { let v = ((y * 64 + x) / 16) as u8; [v, v, v] }));
+    assert!([light, contrast, warmth].iter().all(|v| v.abs() <= 0.1), "{:?}", [light, contrast, warmth]);
+    assert_eq!(auto(&picture(|_, _| [0, 0, 0])).map(|v| v.is_finite()), [true; 4], "black is no trouble");
 }

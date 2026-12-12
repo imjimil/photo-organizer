@@ -424,6 +424,8 @@ export interface Api {
   setCrop(id: number, crop: [number, number, number, number] | null): Promise<Card>
   /** Sets light and color (`[light, contrast, color, warmth]`, each −1 to 1); returns the new card. */
   setAdjust(id: number, adjust: [number, number, number, number]): Promise<Card>
+  /** Light and color Auto would pick for a photo, from its unedited picture (`[light, contrast, color, warmth]`). */
+  autoAdjust(id: number): Promise<[number, number, number, number]>
   /** Opens the item in the system's default app. */
   openDefault(id: number): Promise<void>
   /** Writes a web view error into Opal's log. */
@@ -574,6 +576,7 @@ const tauri: Api = {
   burstMembers: (id) => invoke('burst_members', { id }),
   setCrop: (id, crop) => invoke('set_crop', { id, crop }),
   setAdjust: (id, adjust) => invoke('set_adjust', { id, adjust }),
+  autoAdjust: (id) => invoke('auto_adjust', { id }),
   openDefault: (id) => invoke('open_default', { id }),
   logClient: (message) => invoke('log_client', { message }),
   crashNotice: () => invoke('crash_notice'),

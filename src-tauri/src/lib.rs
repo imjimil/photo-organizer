@@ -137,6 +137,7 @@ pub fn run() {
             commands::rotate,
             commands::set_crop,
             commands::set_adjust,
+            commands::auto_adjust,
             commands::media_types,
             commands::places,
             commands::memories,

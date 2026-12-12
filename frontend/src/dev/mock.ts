@@ -352,7 +352,7 @@ export const mock: Api = {
     return [cover, ...rows.slice(at + 1, at + 4).map((r, i) => ({ ...card(r), id: 9000 + i, burst: 4, taken: cover.taken, mtime: cover.mtime }))]
   },
   async displayImage(id) {
-    return rows.find((x) => x.id === id)?.thumb ?? ''
+    return rows.find((x) => x.id === id)?.path ?? ''
   },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
@@ -368,6 +368,10 @@ export const mock: Api = {
   },
   async setRating(ids, stars) {
     ids.forEach((id) => ratings.set(id, stars))
+  },
+  async autoAdjust(id) {
+    // A stand-in that differs a little per photo, so Auto visibly does something in the preview.
+    return [0.12, 0.18, 0.1, ((id % 5) - 2) / 20]
   },
   async setAdjust(id, adjust) {
     adjusts.set(id, adjust)

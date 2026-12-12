@@ -962,20 +962,110 @@
   user-select: none;
 }
 
-.adjust-panel {
+.adjust-panel.glass {
   align-self: center;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  width: 248px;
-  padding: 16px;
+  align-items: stretch;
+  gap: 16px;
+  width: 280px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 14px;
   border-radius: 14px;
+}
+
+.adjust-auto,
+.adjust-compare,
+.adjust-actions button {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--fill);
+}
+
+.adjust-auto {
+  font-weight: 600;
+}
+
+.adjust-auto[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.adjust-auto:disabled {
+  opacity: 0.45;
+}
+
+/* Looks: this photo, small, as each look would make it. */
+.adjust-looks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 8px;
+}
+
+.adjust-look {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  background: none;
+}
+
+.adjust-look-pic {
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--fill);
+  box-shadow: 0 0 0 0.5px var(--sep);
+  transition: box-shadow 120ms var(--ease);
+}
+
+.adjust-look-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
+.adjust-look:hover .adjust-look-pic {
+  box-shadow: 0 0 0 1px var(--label-3);
+}
+
+.adjust-look[aria-checked='true'] .adjust-look-pic {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.adjust-look-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--label-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.adjust-look[aria-checked='true'] .adjust-look-name {
+  color: var(--label);
+  font-weight: 500;
+}
+
+.adjust-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 0.5px solid var(--sep);
 }
 
 .adjust-row {
   display: grid;
   grid-template-columns: 1fr auto;
-  row-gap: 6px;
+  row-gap: 4px;
   font-size: 13px;
 }
 
@@ -989,22 +1079,51 @@
   text-align: right;
 }
 
+.adjust-value.changed {
+  color: var(--accent);
+}
+
+/* A slider that fills from its middle (0) toward its value, with a tick at the middle. */
 .adjust-row input {
   grid-column: 1 / -1;
   width: 100%;
-  accent-color: var(--accent);
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
-.adjust-compare,
-.adjust-actions button {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  background: var(--fill);
+.adjust-row input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background:
+    linear-gradient(var(--label-3), var(--label-3)) 50% 50% / 1px 10px no-repeat,
+    linear-gradient(to right, transparent min(50%, var(--at)), var(--accent) min(50%, var(--at)) max(50%, var(--at)), transparent max(50%, var(--at))),
+    var(--fill-2);
+}
+
+.adjust-row input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0.5px 2px rgb(0 0 0 / 0.35), 0 0 0 0.5px rgb(0 0 0 / 0.12);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.adjust-row input:focus-visible {
+  outline: none;
+}
+
+.adjust-row input:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent), 0 0.5px 2px rgb(0 0 0 / 0.35);
 }
 
 .adjust-compare[aria-pressed='true'],
+.adjust-auto:hover:not(:disabled, [aria-pressed='true']),
 .adjust-compare:hover,
 .adjust-actions button:hover:not(:disabled) {
   background: var(--fill-2);
@@ -1018,6 +1137,10 @@
 .adjust-actions button {
   flex: 1;
   padding: 0;
+}
+
+.adjust-actions button:disabled {
+  opacity: 0.45;
 }
 
 .adjust-actions .primary {

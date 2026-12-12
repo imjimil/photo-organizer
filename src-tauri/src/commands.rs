@@ -370,6 +370,20 @@ pub async fn set_adjust(engine: Eng<'_>, id: i64, adjust: [f32; 4]) -> Res<Card>
     .await
 }
 
+/// What Auto would set for a photo's light and color, read from its unedited thumbnail (the photo itself when
+/// there is none yet). Nothing is saved: the editor shows it, and Done keeps it.
+#[tauri::command]
+pub async fn auto_adjust(engine: Eng<'_>, id: i64) -> Res<[f32; 4]> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let row = e.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+        let thumb = opal_core::library::thumbnail_path(&e.thumbs, &row.file.content_hash);
+        let img = opal_core::library::decode::open(&thumb).or_else(|_| opal_core::library::decode::open_max(&row.abs_path, 512).map_err(s)).map_err(s)?;
+        Ok(opal_core::library::adjust::auto(&img))
+    })
+    .await
+}
+
 #[tauri::command(async)]
 pub fn set_flag(engine: Eng<'_>, ids: Vec<i64>, flag: opal_core::store::Flag) -> Res<()> {
     engine.store.set_flag(&hashes(&engine, &ids)?, flag).map_err(s)

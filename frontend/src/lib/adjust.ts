@@ -33,3 +33,17 @@ export function filterValues(a: Adjust): { tables: [string, string, string]; mat
 }
 
 export const isNone = (a: Adjust) => a.every((v) => v === 0)
+
+/** Ready-made looks: each only sets the four sliders, so it previews, saves and exports like any adjustment. */
+export const LOOKS: [string, Adjust][] = [
+  ['Original', NONE],
+  ['Vivid', [0.04, 0.2, 0.35, 0.04]],
+  ['Warm', [0.04, 0.04, 0.1, 0.45]],
+  ['Cool', [0, 0.06, 0, -0.4]],
+  ['Dramatic', [-0.16, 0.5, -0.12, 0]],
+  ['Soft', [0.12, -0.35, -0.15, 0.08]],
+  ['Mono', [0, 0.18, -1, 0]],
+  ['Noir', [-0.12, 0.6, -1, 0]],
+]
+
+export const sameAdjust = (a: Adjust, b: Adjust) => a.every((v, i) => Math.abs(v - b[i]) < 0.005)
