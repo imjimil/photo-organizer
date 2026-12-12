@@ -7,6 +7,10 @@ on:
         description: Upload to App Store Connect (TestFlight) and submit to the Microsoft Store
         type: boolean
         default: true
+      microsoft:
+        description: Build (and, with upload, submit) the Microsoft Store package; off for a TestFlight-only run
+        type: boolean
+        default: true
 
 jobs:
   mac-app-store:
@@ -78,6 +82,7 @@ jobs:
           python3 .github/scripts/testflight_notes.py "$(jq -r .identifier src-tauri/tauri.conf.json)" "$GITHUB_RUN_NUMBER" "$(jq -r .version src-tauri/tauri.conf.json)"
 
   microsoft-store:
+    if: inputs.microsoft
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

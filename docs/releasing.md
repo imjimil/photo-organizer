@@ -18,7 +18,7 @@ next to it. A `.p12` or profile becomes a secret as one line of base64: `base64 
 2. `git tag v0.1.0 && git push origin v0.1.0`. The release workflow builds a **draft** release.
 3. Try the installers from the draft, then press **Publish**. The website's Download button links to the
    latest published release.
-4. For the stores: **Actions ▸ store ▸ Run workflow**. The Mac build goes to App Store Connect (TestFlight);
+4. For the stores: **Actions ▸ store ▸ Run workflow** (untick Microsoft Store for a TestFlight-only run). The Mac build goes to App Store Connect (TestFlight);
    the Microsoft Store package is submitted for certification, with What's new from the changelog
    (secrets `MS_STORE_TENANT_ID`, `MS_STORE_CLIENT_ID`, `MS_STORE_CLIENT_SECRET`, `MS_STORE_SELLER_ID`).
 
