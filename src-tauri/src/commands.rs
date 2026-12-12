@@ -570,6 +570,64 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
     Ok(ImportDto { copied: report.copied, already: report.already, failed, stopped: report.stopped })
 }
 
+/// Phones and cameras connected over USB that Import can copy from.
+#[tauri::command]
+pub async fn phones() -> Res<Vec<crate::phone::Phone>> {
+    blocking(crate::phone::list).await
+}
+
+/// Copies a connected phone's photos and videos into the library folder `source`: staged in the cache, then
+/// imported like a camera card (by day, skipping what's already in the library, Live Photos together). Emits
+/// `import-progress` while the phone copies, then while they're filed.
+#[tauri::command]
+pub async fn import_phone(app: AppHandle, engine: Eng<'_>, id: String, source: String) -> Res<ImportDto> {
+    let e = engine.inner().clone();
+    let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
+    if !to.is_dir() {
+        return Err(format!("{} is not available", to.display()));
+    }
+    let cancel = {
+        let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_some() {
+            return Err("An import is already running".into());
+        }
+        let c = opal_core::library::CancelToken::new();
+        *slot = Some(c.clone());
+        c
+    };
+    let _slot = ImportSlot(e.clone());
+    let report = blocking({
+        let (e, app) = (e.clone(), app.clone());
+        move || {
+            let stage = e.display.parent().unwrap_or(&e.display).join("phone-import");
+            let _ = std::fs::remove_dir_all(&stage);
+            std::fs::create_dir_all(&stage).map_err(s)?;
+            let emit = |done: usize, total: usize| {
+                let _ = tauri::Emitter::emit(&app, "import-progress", (done, total));
+            };
+            let copied = crate::phone::download(&id, &stage, &cancel, &emit);
+            // What did come across is filed even when the copy stopped or failed partway.
+            let r = opal_core::library::import(&e.store, &stage, &to, &opal_core::library::CancelToken::new(), &emit);
+            let _ = std::fs::remove_dir_all(&stage);
+            let r = r.map_err(s)?;
+            let stopped = cancel.is_cancelled();
+            // A copy that failed outright is the error; one that failed partway is listed with what came in.
+            let copy_error = copied.err().filter(|_| !stopped);
+            if let Some(why) = copy_error.as_ref().filter(|_| r.copied == 0 && r.already == 0) {
+                return Err(why.clone());
+            }
+            let mut failed: Vec<String> = r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())).collect();
+            failed.extend(copy_error);
+            Ok::<_, String>(ImportDto { copied: r.copied, already: r.already, failed, stopped })
+        }
+    })
+    .await?;
+    if report.copied > 0 {
+        e.nudge(app);
+    }
+    Ok(report)
+}
+
 /// Copies the Apple Photos library into the library folder `source` (Mac): originals from PhotoKit, downloaded
 /// from iCloud as needed, in batches of 100 staged in the cache and imported like a camera card (so what's already
 /// in the library is skipped); then its favorites and albums. Emits `import-progress` over the photos.

@@ -1,6 +1,6 @@
 import { expandBurst, type OpenBurst } from './lib/bursts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type SuggestedFolder, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type SuggestedFolder, type Phone, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { timeLeft } from './lib/eta'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
@@ -813,13 +813,29 @@ export default function App() {
     }
   }
 
-  /** Import: pick what to copy from (a folder, or the Photos library on a Mac), then which library folder gets it. */
-  const importFrom = async (photos = false) => {
+  /**
+   * Import: pick what to copy from (a connected phone, a folder, or the Photos library on a Mac), then which
+   * library folder gets it. With a phone or camera connected, a menu offers it before the folder picker.
+   */
+  const importFrom = async (photos = false, phone?: Phone | 'folder') => {
     const into = (sources ?? []).filter((s) => s.online)
     if (!into.length) return toast('Add a library folder first: imports are copied into one.')
     if (importing) return toast('An import is already running')
-    const from = photos ? null : await api.pickFolder('Import from a camera card, phone or folder')
-    if (!photos && !from) return
+    if (!photos && !phone) {
+      const phones = await api.phones().catch(() => [] as Phone[])
+      if (phones.length)
+        return setMenu({
+          x: window.innerWidth / 2 - 110,
+          y: 80,
+          entries: [
+            ...phones.map((ph) => ({ label: `From ${ph.name}`, icon: 'phone' as const, run: () => void importFrom(false, ph) })),
+            { label: 'From a Folder or Card…', icon: 'folder' as const, run: () => void importFrom(false, 'folder') },
+          ],
+        })
+    }
+    const device = typeof phone === 'object' ? phone : null
+    const from = photos || device ? null : await api.pickFolder('Import from a camera card, phone or folder')
+    if (!photos && !device && !from) return
     if (
       photos &&
       !window.confirm(
@@ -831,7 +847,7 @@ export default function App() {
       setImporting([0, 0])
       const off = api.onImportProgress((done, total) => setImporting([done, total]))
       try {
-        const r = from ? await api.importFolder(from, s.id) : await api.importPhotosLibrary(s.id)
+        const r = device ? await api.importPhone(device.id, s.id) : from ? await api.importFolder(from, s.id) : await api.importPhotosLibrary(s.id)
         const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
         toast(parts.filter(Boolean).join(' · '))
         if (r.failed.length) console.warn('Import failures', r.failed)

@@ -1,0 +1,115 @@
+//! Phones and cameras connected over USB, for Import: listed by name, their photos and videos copied into a
+//! staging folder that is then imported like a camera card (dates, skipping what's already in the library,
+//! Live Photos kept together). Windows: Windows.Media.Import. Mac: ImageCaptureCore (`phone_mac.rs`).
+use std::path::Path;
+
+use opal_core::library::CancelToken;
+
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct Phone {
+    pub id: String,
+    pub name: String,
+}
+
+/// Connected devices that hold photos. Empty when there are none or this computer can't import from them.
+pub fn list() -> Result<Vec<Phone>, String> {
+    #[cfg(windows)]
+    return win::list();
+    #[cfg(target_os = "macos")]
+    return crate::phone_mac::list();
+    #[allow(unreachable_code)]
+    Ok(Vec::new())
+}
+
+/// Copies the device's photos and videos into `dir`; `progress(done, total)` along the way.
+pub fn download(id: &str, dir: &Path, cancel: &CancelToken, progress: &(dyn Fn(usize, usize) + Sync)) -> Result<(), String> {
+    #[cfg(windows)]
+    return win::download(id, dir, cancel, progress);
+    #[cfg(target_os = "macos")]
+    return crate::phone_mac::download(id, dir, cancel, progress);
+    #[allow(unreachable_code)]
+    {
+        let _ = (id, dir, cancel, progress);
+        Err("Importing from a phone isn't available here. Copy its photos to a folder and import that.".into())
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::path::Path;
+
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    use windows::core::HSTRING;
+    use windows::Foundation::AsyncOperationProgressHandler;
+    use windows::Media::Import::{PhotoImportContentTypeFilter, PhotoImportItemSelectionMode, PhotoImportManager, PhotoImportSource, PhotoImportSubfolderCreationMode};
+    use windows::Storage::StorageFolder;
+
+    use super::Phone;
+    use opal_core::library::CancelToken;
+
+    fn e(err: windows::core::Error) -> String {
+        err.message().to_string()
+    }
+
+    pub fn list() -> Result<Vec<Phone>, String> {
+        if !PhotoImportManager::IsSupportedAsync().and_then(|op| op.get()).map_err(e)? {
+            return Ok(Vec::new());
+        }
+        let sources = PhotoImportManager::FindAllSourcesAsync().and_then(|op| op.get()).map_err(e)?;
+        Ok(sources.into_iter().filter_map(|s| Some(Phone { id: s.Id().ok()?.to_string(), name: s.DisplayName().ok()?.to_string() })).collect())
+    }
+
+    pub fn download(id: &str, dir: &Path, cancel: &CancelToken, progress: &(dyn Fn(usize, usize) + Sync)) -> Result<(), String> {
+        let gone = |_| "The phone was disconnected. Connect it, unlock it, and try again.".to_string();
+        let source = PhotoImportSource::FromIdAsync(&HSTRING::from(id)).and_then(|op| op.get()).map_err(gone)?;
+        let session = source.CreateImportSession().map_err(e)?;
+        let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir.as_os_str())).and_then(|op| op.get()).map_err(e)?;
+        session.SetDestinationFolder(&folder).map_err(e)?;
+        session.SetAppendSessionDateToDestinationFolder(false).map_err(e)?;
+        session.SetSubfolderCreationMode(PhotoImportSubfolderCreationMode::DoNotCreateSubfolders).map_err(e)?;
+        session.SetDeleteImportedItemsFromSource(false).map_err(e)?;
+        // Everything: Opal's own import skips what the library holds, by content.
+        let found = session.FindItemsAsync(PhotoImportContentTypeFilter::ImagesAndVideos, PhotoImportItemSelectionMode::SelectAll).and_then(|op| op.get()).map_err(e)?;
+        let total = found.SelectedTotalCount().map_err(e)? as usize;
+        if total == 0 {
+            return Ok(());
+        }
+        let op = found.ImportItemsAsync().map_err(e)?;
+        // Windows reports progress on its own thread; the count is read back here, beside Stop.
+        let imported = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = imported.clone();
+        let _ = op.SetProgress(&AsyncOperationProgressHandler::new(move |_, p| {
+            if let Some(p) = p {
+                seen.store(p.ItemsImported as usize, Relaxed);
+            }
+            Ok(())
+        }));
+        let done = AtomicBool::new(false);
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut shown = usize::MAX;
+                while !done.load(Relaxed) {
+                    if cancel.check().is_err() {
+                        let _ = op.Cancel();
+                        return;
+                    }
+                    let n = imported.load(Relaxed).min(total);
+                    if n != shown {
+                        progress(n, total);
+                        shown = n;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            });
+            let r = op.get();
+            done.store(true, Relaxed);
+            r
+        });
+        if cancel.check().is_err() {
+            return Err("stopped".into());
+        }
+        result.map(|_| ()).map_err(e)
+    }
+}

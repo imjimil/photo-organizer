@@ -96,6 +96,11 @@ export type View =
 
 export type MediaType = 'video' | 'screenshot' | 'raw' | 'pet'
 
+export interface Phone {
+  id: string
+  name: string
+}
+
 export interface ImportReport {
   copied: number
   /** Already in the library (or copied by an earlier import). */
@@ -497,6 +502,10 @@ export interface Api {
   importFolder(from: string, source: string): Promise<ImportReport>
   /** Mac: copies the Apple Photos library (originals, from iCloud as needed) into the library folder `source`. */
   importPhotosLibrary(source: string): Promise<ImportReport>
+  /** Phones and cameras connected over USB. */
+  phones(): Promise<Phone[]>
+  /** Copies a connected phone's photos and videos into the library folder `source`, by day. */
+  importPhone(id: string, source: string): Promise<ImportReport>
   /** Stops the running import after the file it is copying. */
   cancelImport(): Promise<void>
   onImportProgress(cb: (done: number, total: number) => void): () => void
@@ -626,6 +635,8 @@ const tauri: Api = {
   },
   importFolder: (from, source) => invoke('import_folder', { from, source }),
   importPhotosLibrary: (source) => invoke('import_photos_library', { source }),
+  phones: () => invoke('phones'),
+  importPhone: (id, source) => invoke('import_phone', { id, source }),
   cancelImport: () => invoke('cancel_import'),
   onImportProgress(cb) {
     const off = listen<[number, number]>('import-progress', (e) => cb(...e.payload))

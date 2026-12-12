@@ -8,6 +8,9 @@ mod share;
 #[cfg(target_os = "macos")]
 mod photokit;
 mod logging;
+mod phone;
+#[cfg(target_os = "macos")]
+mod phone_mac;
 mod look;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -122,6 +125,8 @@ pub fn run() {
             commands::remove_tag,
             commands::all_tags,
             commands::import_folder,
+            commands::phones,
+            commands::import_phone,
             commands::cancel_import,
             commands::rotate,
             commands::set_crop,

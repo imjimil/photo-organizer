@@ -455,6 +455,12 @@ export const mock: Api = {
   async importPhotosLibrary(source) {
     return this.importFolder('', source)
   },
+  async phones() {
+    return [{ id: 'iphone', name: 'Jamie’s iPhone' }]
+  },
+  async importPhone(_id, source) {
+    return this.importFolder('', source)
+  },
   async cancelImport() {
     importStop = true
   },

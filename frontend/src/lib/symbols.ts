@@ -41,6 +41,7 @@ const SF: Record<IconName, string> = {
   sidebar: 'sidebar.left',
   menu: 'line.3.horizontal',
   camera: 'camera',
+  phone: 'iphone',
   play: 'play',
   pause: 'pause',
   print: 'printer',
