@@ -2,13 +2,19 @@
 //! (ids match `MenuId` in `frontend/src/lib/shortcuts.ts`). Accelerators mirror the app's own key handlers,
 //! which see key presses first, so a shortcut never fires twice.
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime, Wry};
+
+/// Undo and Redo in the Edit menu: their text follows what they would act on (`commands::set_edit_labels`).
+pub struct EditItems {
+    pub undo: MenuItem<Wry>,
+    pub redo: MenuItem<Wry>,
+}
 
 fn item<R: Runtime>(app: &AppHandle<R>, id: &str, label: &str, accel: Option<&str>) -> tauri::Result<MenuItem<R>> {
     MenuItem::with_id(app, id, label, true, accel)
 }
 
-pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
     let sep = || PredefinedMenuItem::separator(app);
     let about = AboutMetadata { name: Some("Opal".into()), ..Default::default() };
     let opal = Submenu::with_items(
@@ -36,18 +42,25 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &item(app, "add-folder", "Add Folder…", Some("CmdOrCtrl+O"))?,
             &item(app, "import", "Import…", Some("CmdOrCtrl+Shift+I"))?,
+            &item(app, "import-photos", "Import from Photos Library…", None)?,
+            &item(app, "export", "Export…", Some("CmdOrCtrl+Shift+E"))?,
+            &item(app, "print", "Print…", Some("CmdOrCtrl+P"))?,
             &item(app, "rescan", "Rescan Folders", Some("CmdOrCtrl+R"))?,
             &sep()?,
             &PredefinedMenuItem::close_window(app, None)?,
         ],
     )?;
+    // Opal's own Undo (ratings, albums, edits); in a text field it undoes typing (see App's `undo` menu handler).
+    // Always enabled: these replace the system items, so a disabled one would also stop ⌘Z in text fields.
+    let (undo, redo) = (MenuItem::with_id(app, "undo", "Undo", true, Some("CmdOrCtrl+Z"))?, MenuItem::with_id(app, "redo", "Redo", true, Some("CmdOrCtrl+Shift+Z"))?);
+    app.manage(EditItems { undo: undo.clone(), redo: redo.clone() });
     let edit = Submenu::with_items(
         app,
         "Edit",
         true,
         &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
+            &undo,
+            &redo,
             &sep()?,
             &PredefinedMenuItem::cut(app, None)?,
             &PredefinedMenuItem::copy(app, None)?,

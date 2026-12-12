@@ -14,8 +14,9 @@ describe('shortcuts', () => {
   })
 
   it('reaches every library shortcut from the keyboard, as Windows has no menu bar to do it', () => {
-    // Handled on their own in App: Mod+K (palette) and Mod+B (sidebar, ⌃⌘S on macOS).
-    const own = ['palette', 'sidebar']
+    // Handled on their own in App: Mod+K (palette), Mod+B (sidebar, ⌃⌘S on macOS) and Mod+Z (undo, which leaves
+    // a text field its own undo).
+    const own = ['palette', 'sidebar', 'undo']
     for (const s of SHORTCUTS.filter((x) => x.context === 'Library' && x.menu && x.keys.startsWith('Mod+') && !own.includes(x.menu))) {
       const key = s.keys.replace('Mod+', '')
       const pressed = key.startsWith('Shift+') ? key.slice(6).toUpperCase() : key.toLowerCase()

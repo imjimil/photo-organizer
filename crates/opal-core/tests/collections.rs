@@ -115,3 +115,27 @@ fn notes_round_trip() {
     s.set_note(&a, "  ").unwrap();
     assert_eq!(s.note(&a).unwrap(), None);
 }
+
+#[test]
+fn adding_reports_only_what_is_new_so_undo_takes_back_only_that() {
+    let (s, src) = common::store_with_source(std::path::Path::new("/lib"));
+    let (a, b) = (common::seed(&s, &src, "a.png", b"a"), common::seed(&s, &src, "b.png", b"b"));
+    let album = s.create_album("Trip").unwrap();
+    assert_eq!(s.add_to_album(album, std::slice::from_ref(&a)).unwrap(), vec![a.clone()]);
+    assert_eq!(s.add_to_album(album, &[a.clone(), b.clone()]).unwrap(), vec![b.clone()], "a was already in");
+    s.add_tags(std::slice::from_ref(&a), &["beach"]).unwrap();
+    let added = s.add_tags(&[a.clone(), b.clone()], &["Beach", "sun"]).unwrap();
+    assert_eq!(added, vec![("beach".to_string(), vec![b.clone()]), ("sun".to_string(), vec![a, b])], "one spelling per tag; a had beach");
+}
+
+#[test]
+fn photos_library_imports_are_remembered() {
+    let (s, src) = store_with_source(Path::new("/lib"));
+    let a = seed(&s, &src, "a.png", b"a");
+    assert!(s.photos_imported().unwrap().is_empty());
+    s.remember_photos_imported(&[("ID-1/L0/001".into(), a.clone())]).unwrap();
+    s.remember_photos_imported(&[("ID-1/L0/001".into(), a.clone())]).unwrap(); // again: no error
+    let known = s.photos_imported().unwrap();
+    assert_eq!(known.len(), 1);
+    assert_eq!(known.get("ID-1/L0/001"), Some(&a));
+}

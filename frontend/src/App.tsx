@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type Album, type Card, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { api, fullPath, isMac, revealLabel, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
 import { Scrubber } from './components/Scrubber'
@@ -12,6 +12,11 @@ import { TitleBar } from './components/TitleBar'
 import { WindowControls } from './components/WindowControls'
 import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
+import { ExportSheet } from './components/ExportSheet'
+import { Slideshow } from './components/Slideshow'
+import { Compare } from './components/Compare'
+import { PrintSheet } from './components/PrintSheet'
+import { shareTip } from './lib/exporting'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
 import { Duplicates } from './components/Duplicates'
@@ -28,7 +33,7 @@ import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { KEY_COMMANDS, keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
 import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
-import { markFor, starsLabel, type Mark } from './lib/marks'
+import { markFor, starsLabel, type Flag, type Mark } from './lib/marks'
 import { splitTags, tagQuery } from './lib/tags'
 import { MEDIA } from './lib/media'
 import { withoutWords } from './lib/palette'
@@ -38,6 +43,8 @@ import { remember } from './lib/recent'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
 import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
+import { createUndo, groupIds, type UndoEntry } from './lib/undo'
+import { inTauri } from './lib/platform'
 import { cssMs } from './lib/motion'
 
 const PAGE = 400
@@ -71,6 +78,9 @@ const store = (key: string, v: unknown) => {
     /* per-device preference only */
   }
 }
+
+/** Google Photos album titles already offered as albums (asked once each). */
+const TAKEOUT_ASKED = 'opal.takeout.asked'
 
 export default function App() {
   const [view, setView] = useState<View>({ kind: 'all' })
@@ -109,6 +119,20 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
+  /** The toast's button (Undo after a change to several items; Show after an export). */
+  const [toastAction, setToastAction] = useState<{ label: string; run: () => void } | null>(null)
+  /** The photos the Export sheet is open for. */
+  const [exportFor, setExportFor] = useState<Card[] | null>(null)
+  const [exporting, setExporting] = useState<[number, number] | null>(null)
+  /** The slideshow running: its photos and where it started. */
+  const [slideshow, setSlideshow] = useState<{ cards: Card[]; start: number } | null>(null)
+  /** Photos side by side in Compare (2 to 4). */
+  const [comparing, setComparing] = useState<number[] | null>(null)
+  /** Photos in the print sheet. */
+  const [printFor, setPrintFor] = useState<Card[] | null>(null)
+  const undo = useMemo(() => createUndo(), [])
+  /** Goes up after each undo or redo, so open views read what they show again. */
+  const [rev, setRev] = useState(0)
   /** The import running now: `[done, total]` (total 0 while the source is being listed). */
   const [importing, setImporting] = useState<[number, number] | null>(null)
   const [scrolled, setScrolled] = useState(false)
@@ -215,10 +239,21 @@ export default function App() {
     return () => ro.disconnect()
   }, [])
 
-  const toast = useCallback((msg: string, ms = 2000) => {
+  const toast = useCallback((msg: string, ms = 2000, action: { label: string; run: () => void } | null = null) => {
     setToastMsg(msg)
+    setToastAction(action)
     window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
   }, [])
+
+  // The Edit menu says what Undo and Redo would act on.
+  useEffect(
+    () =>
+      undo.subscribe(() => {
+        const { undo: u, redo: r } = undo.peek()
+        api.setEditLabels(u ?? null, r ?? null).catch(() => {})
+      }),
+    [undo],
+  )
 
   // What happened to the library as Opal opened (a restore, a recovery), said once.
   useEffect(() => {
@@ -248,6 +283,27 @@ export default function App() {
     setSmartAlbums(sm)
     api.themes().then(setThemes, (e) => setThemes(String(e)))
   }, [])
+
+  /** After a scan finds Google Photos albums in a Takeout folder, offers once to make them albums here. */
+  const takeoutChecked = useRef(false)
+  const offerTakeoutAlbums = useCallback(async () => {
+    const asked = new Set<string>(JSON.parse(localStorage.getItem(TAKEOUT_ASKED) ?? '[]'))
+    const found = (await api.takeoutAlbums().catch(() => [])).filter((a) => !asked.has(a.title))
+    if (!found.length) return
+    localStorage.setItem(TAKEOUT_ASKED, JSON.stringify([...asked, ...found.map((a) => a.title)]))
+    const titles = found.map((a) => a.title)
+    toast(found.length === 1 ? `Make an album “${titles[0]}” from your Google Photos album?` : `Make ${found.length} albums from your Google Photos albums?`, 12000, {
+      label: found.length === 1 ? 'Make Album' : 'Make Albums',
+      run: async () => {
+        const made = await api.makeTakeoutAlbums(titles).catch((e) => (toast(String(e)), 0))
+        if (made) {
+          await refreshMeta()
+          toast(made === 1 ? 'Made 1 album' : `Made ${made} albums`)
+        }
+      },
+    })
+  }, [toast, refreshMeta])
+
 
   const viewRef = useRef(view)
   useEffect(() => {
@@ -344,13 +400,20 @@ export default function App() {
     })
     const offStatus = api.onIndexStatus((s) => {
       setStatus(s)
-      if (!s.running) refreshMeta()
+      if (!s.running) {
+        refreshMeta()
+        // Looking for Takeout albums walks every folder: once a session, and after a folder is added or imported into.
+        if (!takeoutChecked.current) {
+          takeoutChecked.current = true
+          void offerTakeoutAlbums()
+        }
+      }
     })
     return () => {
       offDownload()
       offStatus()
     }
-  }, [refreshMeta])
+  }, [refreshMeta, offerTakeoutAlbums])
 
   const startDownload = useCallback(() => {
     setDownload((d) => ({ ...d, running: true, error: null }))
@@ -518,6 +581,72 @@ export default function App() {
     setView(v)
   }
 
+  /** Pushes something to undo and says what was done: after a change to several items the toast offers Undo. */
+  const record = (e: UndoEntry, msg?: string, items = 1) => {
+    undo.push(e)
+    if (msg) toast(msg, items > 1 ? 5000 : 2000, items > 1 ? { label: 'Undo', run: () => void step('undo') } : null)
+  }
+
+  /** The value each photo had before a change, grouped: undo sets each group back. */
+  const before = <T,>(ids: number[], of: (c: Card) => T) => {
+    const byId = new Map(shown.map((c) => [c.id, c]))
+    return groupIds(ids.flatMap((id) => (byId.has(id) ? [[id, of(byId.get(id)!)] as [number, T]] : [])))
+  }
+  const each = <T,>(groups: [T, number[]][], f: (v: T, ids: number[]) => Promise<unknown>) => async () => void (await Promise.all(groups.map(([v, ids]) => f(v, ids))))
+
+  /** After an undo or redo: everything on screen is read again. */
+  const refreshShown = async () => {
+    setRev((n) => n + 1)
+    const x = similarTo
+    if (x?.person != null) api.personPhotos(x.person).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs }), () => {})
+    else if (x?.theme) api.themePhotos(x.theme).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs, subtitle: count(cs.length) }), () => {})
+    else if (x) api.cards(x.cards.map((c) => c.id)).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs }), () => {})
+    else if (searching && sent) api.search(sent, 300).then(setResult, () => {})
+    else void load(view, true, 0, sort, Math.max(cards.length, PAGE))
+    api.albums().then(setAlbums, () => {})
+    api.allTags().then(setTags, () => {})
+    if (Array.isArray(themes)) api.themes().then(setThemes, () => {})
+  }
+  const refreshRef = useRef(refreshShown)
+  useEffect(() => {
+    refreshRef.current = refreshShown
+  })
+
+  /** Edit ▸ Undo / Redo. In a text field they act on its typing, as everywhere on the system. */
+  const step = useCallback(
+    async (which: 'undo' | 'redo') => {
+      const t = document.activeElement
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return void document.execCommand(which)
+      try {
+        const label = await undo[which]()
+        if (!label) return
+        await refreshRef.current()
+        toast(`${which === 'undo' ? 'Undid' : 'Redid'} ${label}`)
+      } catch (e) {
+        toast(`Couldn’t ${which} that: ${String(e)}`, 4000)
+      }
+    },
+    [undo, toast],
+  )
+
+  // ⌘Z, ⇧⌘Z; Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z. In the Mac app the Edit menu takes these keys first.
+  useEffect(() => {
+    if (inTauri && isMac) return
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const k = e.key.toLowerCase()
+      const redo = (k === 'z' && e.shiftKey) || (!isMac && k === 'y' && !e.shiftKey)
+      if (k !== 'z' && !redo) return
+      const t = e.target
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return // the field's own undo
+      if (document.querySelector('.slideshow, .compare')) return
+      e.preventDefault()
+      void step(redo ? 'redo' : 'undo')
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [step])
+
   const patchCards = (ids: number[], patch: Partial<Card>) => {
     const set = new Set(ids)
     const fix = (c: Card) => (set.has(c.id) ? { ...c, ...patch } : c)
@@ -527,10 +656,15 @@ export default function App() {
   }
 
   const setFavorite = async (ids: number[], on: boolean) => {
+    const was = before(ids, (c) => c.favorite)
     patchCards(ids, { favorite: on })
     if (!on && view.kind === 'favorites') setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
     await api.setFavorite(ids, on)
-    toast(on ? (ids.length === 1 ? 'Added to Favorites' : `${ids.length} added to Favorites`) : 'Removed from Favorites')
+    record(
+      { label: 'Favorite', undo: each(was, (v, is) => api.setFavorite(is, v)), redo: () => api.setFavorite(ids, on) },
+      on ? (ids.length === 1 ? 'Added to Favorites' : `${ids.length} added to Favorites`) : ids.length === 1 ? 'Removed from Favorites' : `${ids.length} removed from Favorites`,
+      ids.length,
+    )
   }
 
   /** What a mark key applies to: the selection, else the focused tile. */
@@ -548,14 +682,19 @@ export default function App() {
     setCards((cs) => cs.map(fix))
     setResult((r) => r && { ...r, cards: r.cards.map(fix) })
     setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+    record({ label: 'Rotate', undo: async () => void (await api.rotate(ids, -quarters)), redo: async () => void (await api.rotate(ids, quarters)) }, ids.length > 1 ? `${ids.length} items rotated` : undefined, ids.length)
   }
 
   const mark = async (ids: number[], m: Mark) => {
     if (!ids.length) return
+    const entry: UndoEntry =
+      'rating' in m
+        ? { label: 'Rating', undo: each(before(ids, (c) => c.rating ?? 0), (v, is) => api.setRating(is, v)), redo: () => api.setRating(ids, m.rating) }
+        : { label: 'Flag', undo: each(before(ids, (c): Flag => c.flag ?? 'none'), (v, is) => api.setFlag(is, v)), redo: () => api.setFlag(ids, m.flag) }
     patchCards(ids, m)
     await ('rating' in m ? api.setRating(ids, m.rating) : api.setFlag(ids, m.flag))
     const n = ids.length > 1 ? ` (${ids.length} items)` : ''
-    toast(('rating' in m ? starsLabel(m.rating) : m.flag === 'pick' ? 'Marked as pick' : m.flag === 'reject' ? 'Marked as rejected' : 'Flag cleared') + n)
+    record(entry, ('rating' in m ? starsLabel(m.rating) : m.flag === 'pick' ? 'Marked as pick' : m.flag === 'reject' ? 'Marked as rejected' : 'Flag cleared') + n, ids.length)
   }
 
   const addToAlbum = async (album: Album | 'new', ids: number[]) => {
@@ -565,10 +704,15 @@ export default function App() {
       name = 'New Album'
       id = await api.createAlbum(name)
     } else ({ id, name } = album)
-    await api.addToAlbum(id, ids)
+    const added = await api.addToAlbum(id, ids)
     setAlbums(await api.albums())
     if (album === 'new') setRenaming(id)
-    toast(`Added to ${name}`)
+    // Undoing a new album's first photos takes the album away too.
+    const entry: UndoEntry =
+      album === 'new'
+        ? { label: 'New Album', undo: () => api.deleteAlbum(id), redo: async () => void (await api.addToAlbum((id = await api.createAlbum(name)), ids)) }
+        : { label: 'Add to Album', undo: () => api.removeFromAlbum(id, added), redo: async () => void (await api.addToAlbum(id, added)) }
+    record(entry, `Added to ${name}`, ids.length)
   }
 
   const albumEntries = (ids: number[]): MenuEntry[] => [
@@ -593,11 +737,16 @@ export default function App() {
 
   const removeFromAlbum = async (ids: number[]) => {
     if (view.kind !== 'album') return
-    await api.removeFromAlbum(view.id, ids)
+    const album = view.id
+    await api.removeFromAlbum(album, ids)
     setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
     setSelection(new Set())
     setAlbums(await api.albums())
-    toast('Removed from album')
+    record(
+      { label: 'Remove from Album', undo: async () => void (await api.addToAlbum(album, ids)), redo: () => api.removeFromAlbum(album, ids) },
+      ids.length === 1 ? 'Removed from album' : `${ids.length} removed from album`,
+      ids.length,
+    )
   }
 
   const addFolder = async () => {
@@ -605,6 +754,7 @@ export default function App() {
     if (!path) return
     try {
       await api.addSource(path)
+      takeoutChecked.current = false
       await refreshMeta()
       toast('Folder added. Indexing has started.')
     } catch (e) {
@@ -612,20 +762,29 @@ export default function App() {
     }
   }
 
-  /** Import: pick what to copy from, then (with several library folders) which one to copy into. */
-  const importFrom = async () => {
+  /** Import: pick what to copy from (a folder, or the Photos library on a Mac), then which library folder gets it. */
+  const importFrom = async (photos = false) => {
     const into = (sources ?? []).filter((s) => s.online)
     if (!into.length) return toast('Add a library folder first: imports are copied into one.')
-    const from = await api.pickFolder('Import from a camera card, phone or folder')
-    if (!from) return
+    if (importing) return toast('An import is already running')
+    const from = photos ? null : await api.pickFolder('Import from a camera card, phone or folder')
+    if (!photos && !from) return
+    if (
+      photos &&
+      !window.confirm(
+        'Copy your Photos library into Opal?\n\nOriginals are copied into your library folder, downloading from iCloud where needed. Favorites, albums, dates, places and Live Photos come along; keywords and people’s names stay in Photos. Photos already in Opal are skipped.',
+      )
+    )
+      return
     const run = async (s: Source) => {
       setImporting([0, 0])
       const off = api.onImportProgress((done, total) => setImporting([done, total]))
       try {
-        const r = await api.importFolder(from, s.id)
+        const r = from ? await api.importFolder(from, s.id) : await api.importPhotosLibrary(s.id)
         const parts = [`${r.stopped ? 'Stopped · imported' : 'Imported'} ${count(r.copied)}`, r.already && `${r.already.toLocaleString()} already in the library`, r.failed.length && `${r.failed.length.toLocaleString()} couldn’t be copied`]
         toast(parts.filter(Boolean).join(' · '))
         if (r.failed.length) console.warn('Import failures', r.failed)
+        takeoutChecked.current = false
         await refreshMeta()
       } catch (e) {
         toast(String(e))
@@ -634,13 +793,72 @@ export default function App() {
         setImporting(null)
       }
     }
-    if (importing) return toast('An import is already running')
     if (into.length === 1) return run(into[0])
     setMenu({ x: window.innerWidth / 2 - 110, y: 80, entries: into.map((s) => ({ label: `Into ${s.name}`, icon: 'folder' as const, run: () => void run(s) })) })
   }
 
+  /** Export ▸ the sheet, for the selection or the photo open in the viewer. */
+  const openPrint = () => {
+    const ids = selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : []
+    if (!ids.some((c) => !c.video && !c.unreadable)) return toast('Select the photos to print')
+    setPrintFor(ids)
+  }
+
+  const openExport = () => {
+    const ids = selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : []
+    if (!ids.length) return toast('Select the photos to export')
+    if (exporting) return toast('An export is already running')
+    setExportFor(ids)
+  }
+
+  /** A slideshow of the selection (2 or more), else of everything showing, from `from` or the start. */
+  const playSlideshow = (from?: Card) => {
+    const picked = selection.size > 1 ? shown.filter((c) => selection.has(c.id) && !c.unreadable) : shown.filter((c) => !c.unreadable)
+    if (!picked.length) return toast('Nothing to show')
+    setViewer(null)
+    setSlideshow({ cards: picked, start: Math.max(0, from ? picked.findIndex((c) => c.id === from.id) : 0) })
+  }
+
+  /** Ending a slideshow opens the photo it was on, as in Photos. */
+  const endSlideshow = (index: number) => {
+    const c = slideshow?.cards[index]
+    setSlideshow(null)
+    const at = c ? shown.findIndex((x) => x.id === c.id) : -1
+    if (at >= 0) openAt(at)
+  }
+
+  /** The system share picker, pointing at the button that asked; ⌥ (Shift on Windows) shares the files themselves. */
+  const doShare = async (ids: number[], button: HTMLElement, originals: boolean) => {
+    const r = button.getBoundingClientRect()
+    try {
+      await api.share(ids, originals, { x: r.x, y: r.y, w: r.width, h: r.height })
+    } catch (e) {
+      toast(String(e), 4000)
+    }
+  }
+
+  const runExport = async (items: Card[], options: ExportOptions, dest: string) => {
+    setExportFor(null)
+    setExporting([0, items.length])
+    const off = api.onExportProgress((done, total) => setExporting([done, total]))
+    try {
+      const r = await api.exportPhotos(items.map((c) => c.id), options, dest)
+      const what = (n: number) => `${n.toLocaleString()} ${items.some((c) => !c.video) ? (n === 1 ? 'photo' : 'photos') : n === 1 ? 'video' : 'videos'}`
+      const msg = r.stopped ? `Stopped. Exported ${what(r.written)}.` : r.failed.length ? `Exported ${what(r.written)}. ${r.failed.length.toLocaleString()} couldn’t be exported.` : `Exported ${what(r.written)}`
+      if (r.failed.length) console.warn('Export failures', r.failed)
+      const first = r.first
+      toast(msg, 6000, first ? { label: 'Show', run: () => void api.reveal(first).catch((e) => toast(String(e))) } : null)
+    } catch (e) {
+      toast(String(e), 5000)
+    } finally {
+      off()
+      setExporting(null)
+    }
+  }
+
   const removeFolder = async (s: Source) => {
     await api.removeSource(s.id)
+    undo.clear() // what was done to its photos can't be taken back now
     if (view.kind === 'folder' && view.id === s.id) goTo({ kind: 'all' })
     else load(view, true, 0, sort)
     await refreshMeta()
@@ -670,9 +888,13 @@ export default function App() {
     setTagging(false)
     const add = splitTags(text)
     if (!add.length) return
-    await api.addTags(ids, add)
+    const added = await api.addTags(ids, add)
     setTags(await api.allTags())
-    toast(`Tagged ${ids.length === 1 ? '1 item' : `${ids.length} items`} ${add.map((t) => `“${t}”`).join(', ')}`)
+    record(
+      { label: 'Tag', undo: async () => void (await Promise.all(added.map((a) => api.removeTag(a.ids, a.tag)))), redo: async () => void (await api.addTags(ids, add)) },
+      `Tagged ${ids.length === 1 ? '1 item' : `${ids.length} items`} ${add.map((t) => `“${t}”`).join(', ')}`,
+      ids.length,
+    )
   }
 
   /** A named person's photos are a search the user can refine; someone unnamed shows as a set. */
@@ -689,8 +911,14 @@ export default function App() {
     const other = namedLike(list, p.id, name)
     if (other && !window.confirm(`Someone is already called “${other.name}”. Are they the same person? Their photos will be together under one name.`)) return
     try {
-      await api.namePerson(p.id, name)
+      const { merged } = await api.namePerson(p.id, name)
       setPeople(await api.people())
+      // A merge is undone by giving this person back their own faces; a rename by the old name.
+      record({
+        label: 'Name',
+        undo: merged.length ? () => api.restorePerson(p.id, p.name, p.hidden, merged) : async () => void (await api.namePerson(p.id, p.name ?? '')),
+        redo: async () => void (await api.namePerson(p.id, name)),
+      })
     } catch (e) {
       toast(String(e))
     }
@@ -706,7 +934,11 @@ export default function App() {
         {
           label: p.hidden ? 'Show in People' : 'Hide from People',
           icon: 'person',
-          run: () => void api.hidePerson(p.id, !p.hidden).then(async () => setPeople(await api.people())),
+          run: () =>
+            void api.hidePerson(p.id, !p.hidden).then(async () => {
+              setPeople(await api.people())
+              record({ label: p.hidden ? 'Show Person' : 'Hide Person', undo: () => api.hidePerson(p.id, p.hidden), redo: () => api.hidePerson(p.id, !p.hidden) })
+            }),
         },
       ],
     })
@@ -714,11 +946,16 @@ export default function App() {
   const removeFromPerson = async (ids: number[]) => {
     const person = openPersonId
     if (person === null) return
-    await api.removeFromPerson(person, ids)
+    const who = Array.isArray(people) ? people.find((x) => x.id === person) : undefined
+    let faces = await api.removeFromPerson(person, ids)
     setSelection(new Set())
     if (similarTo) setSimilarTo({ ...similarTo, cards: similarTo.cards.filter((c) => !ids.includes(c.id)) })
     else setResult((r) => r && { ...r, cards: r.cards.filter((c) => !ids.includes(c.id)) })
-    toast(ids.length === 1 ? 'Removed from this person' : `Removed from ${ids.length} photos of this person`)
+    record(
+      { label: 'Not This Person', undo: () => api.restorePerson(person, who?.name ?? openNamed?.name ?? null, who?.hidden ?? false, faces), redo: async () => void (faces = await api.removeFromPerson(person, ids)) },
+      ids.length === 1 ? 'Removed from this person' : `Removed from ${ids.length} photos of this person`,
+      ids.length,
+    )
   }
 
   /** Shows a photo's new card (after an edit) wherever it is listed. */
@@ -758,7 +995,11 @@ export default function App() {
     const left = similarTo.cards.filter((c) => !ids.includes(c.id))
     setSimilarTo({ ...similarTo, cards: left, subtitle: count(left.length) })
     api.themes().then(setThemes, () => {})
-    toast(ids.length === 1 ? `Removed from ${title}` : `${ids.length} items removed from ${title}`)
+    record(
+      { label: 'Remove from Theme', undo: () => api.restoreToTheme(title, ids), redo: () => api.removeFromTheme(title, ids) },
+      ids.length === 1 ? `Removed from ${title}` : `${ids.length} items removed from ${title}`,
+      ids.length,
+    )
   }
 
   const themeMenu = (e: React.MouseEvent, t: PhotoTheme) =>
@@ -775,7 +1016,8 @@ export default function App() {
           run: () =>
             void api.hideTheme(t.title).then(() => {
               setThemes((ts) => (Array.isArray(ts) ? ts.filter((x) => x.title !== t.title) : ts))
-              toast(`${t.title} hidden. Show it again from View Options.`)
+              undo.push({ label: 'Hide Theme', undo: () => api.unhideTheme(t.title), redo: () => api.hideTheme(t.title) })
+              toast(`${t.title} hidden. Undo, or show it again from View Options.`, 3000)
             }),
         },
       ],
@@ -854,6 +1096,7 @@ export default function App() {
   const trashDuplicates = async (groups: number[][]) => {
     try {
       const n = await api.trashDuplicates(groups)
+      undo.clear() // the files are in the Trash; Opal can't put them back
       toast(n === 1 ? 'Moved 1 file to the Trash' : `Moved ${n} files to the Trash`)
       setDupes(await api.duplicates())
     } catch (e) {
@@ -871,6 +1114,9 @@ export default function App() {
       entries: [
         ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
         { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
+        { label: 'Export…', icon: 'export', run: () => setExportFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: 'Print…', icon: 'print', run: () => setPrintFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: 'Play Slideshow', icon: 'play', run: () => playSlideshow(c) },
         ...(ids.length === 1 ? [{ label: 'Show Similar', icon: 'photos' as const, run: () => void showSimilar(c) }] : []),
         ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
         'separator',
@@ -895,6 +1141,8 @@ export default function App() {
 
   /** One handler for menu-bar commands and their keyboard shortcuts. */
   const command = (id: MenuId) => {
+    // Slideshow and Compare cover the library: menu commands would act on what's hidden underneath.
+    if (slideshow || comparing) return
     const nav = (v: View) => {
       setViewer(null)
       goTo(v)
@@ -910,6 +1158,9 @@ export default function App() {
         break
       case 'import':
         void importFrom()
+        break
+      case 'import-photos':
+        void importFrom(true)
         break
       case 'rescan':
         api.startIndex()
@@ -971,6 +1222,16 @@ export default function App() {
         setViewer(null)
         setPalette(true)
         break
+      case 'export':
+        openExport()
+        break
+      case 'print':
+        openPrint()
+        break
+      case 'undo':
+      case 'redo':
+        void step(id)
+        break
     }
   }
   const chooseLayout = (next: Layout) => {
@@ -1017,7 +1278,12 @@ export default function App() {
       view('Match System Appearance', theme === 'system', () => setTheme('system')),
       act('Add Folder…', 'plus', 'add-folder'),
       act('Import from Camera or Folder…', 'download', 'import'),
+      ...(isMac && inTauri ? [act('Import from Photos Library…', 'download', 'import-photos')] : []),
       act('Rescan Folders', 'refresh', 'rescan'),
+      ...(selection.size ? [act(selection.size === 1 ? 'Print…' : `Print ${selection.size.toLocaleString()} Photos…`, 'print', 'print')] : []),
+      ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing([...selection]) }] : []),
+      ...(shown.length ? [{ label: selection.size > 1 ? `Play Slideshow of ${selection.size.toLocaleString()} Items` : 'Play Slideshow', group: 'Library', icon: 'play' as const, run: () => playSlideshow() }] : []),
+      ...(selection.size ? [act(selection.size === 1 ? 'Export Photo…' : `Export ${selection.size.toLocaleString()} Items…`, 'export', 'export')] : []),
       ...(models && !models.ready && !download.running ? [{ label: 'Download Search Models', group: 'Library', icon: 'download' as const, run: startDownload }] : []),
       { ...act('Settings', 'gear', 'settings'), group: 'Opal' },
       { ...act('Keyboard Shortcuts', 'keyboard', 'shortcuts'), group: 'Opal' },
@@ -1032,7 +1298,7 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings || shortcuts || palette || attention !== false) return
+      if (viewer || menu || settings || shortcuts || palette || exportFor || printFor || slideshow || comparing || attention !== false) return
       const cmd = e.metaKey || e.ctrlKey
       const typing = e.target instanceof HTMLInputElement
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
@@ -1049,6 +1315,8 @@ export default function App() {
           markFor(e.key, targets.every((c) => c.rating === targets[0].rating) ? (targets[0].rating ?? 0) : -1)!,
         )
       }
+      else if (e.altKey && !cmd && e.code === 'KeyC' && !typing && selection.size >= 2 && selection.size <= 4) setComparing([...selection])
+      else if (e.key === ' ' && !typing && selection.size > 1) playSlideshow()
       else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
         const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
         if (Number.isFinite(i)) openAt(i)
@@ -1304,35 +1572,35 @@ export default function App() {
           onSettings={() => setSettings(true)}
           selectionActions={
             <div className="glass group labeled">
-              <button onClick={() => void setFavorite(sel, !allSelFav)}>
+              <button title={allSelFav ? 'Unfavorite' : 'Favorite'} onClick={() => void setFavorite(sel, !allSelFav)}>
                 <Icon name="heart" filled={allSelFav} />
-                {allSelFav ? 'Unfavorite' : 'Favorite'}
+                <span className="lbl">{allSelFav ? 'Unfavorite' : 'Favorite'}</span>
               </button>
-              <button
+              <button title="Add to Album"
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect()
                   setMenu({ x: r.left, y: r.bottom + 6, entries: albumEntries(sel) })
                 }}
               >
                 <Icon name="album" />
-                Add to Album
+                <span className="lbl">Add to Album</span>
               </button>
               {view.kind === 'album' && !searching && (
-                <button onClick={() => void removeFromAlbum(sel)}>
+                <button title="Remove" onClick={() => void removeFromAlbum(sel)}>
                   <Icon name="minus" />
-                  Remove
+                  <span className="lbl">Remove</span>
                 </button>
               )}
               {openPersonId !== null && (
-                <button onClick={() => void removeFromPerson(sel)}>
+                <button title="Not This Person" onClick={() => void removeFromPerson(sel)}>
                   <Icon name="minus" />
-                  Not This Person
+                  <span className="lbl">Not This Person</span>
                 </button>
               )}
               {similarTo?.theme && (
-                <button onClick={() => void removeFromTheme(sel)}>
+                <button title="Remove from Theme" onClick={() => void removeFromTheme(sel)}>
                   <Icon name="minus" />
-                  Remove from Theme
+                  <span className="lbl">Remove from Theme</span>
                 </button>
               )}
               {tagging ? (
@@ -1350,9 +1618,9 @@ export default function App() {
                   onBlur={(e) => void tagSelection(sel, e.currentTarget.value)}
                 />
               ) : (
-                <button onClick={() => setTagging(true)}>
+                <button title="Tag" onClick={() => setTagging(true)}>
                   <Icon name="tag" />
-                  Tag
+                  <span className="lbl">Tag</span>
                 </button>
               )}
               <datalist id="all-tags">
@@ -1360,9 +1628,23 @@ export default function App() {
                   <option key={t} value={t} />
                 ))}
               </datalist>
-              <button onClick={() => void doCopyText(sel)}>
+              <button title="Copy Text" onClick={() => void doCopyText(sel)}>
                 <Icon name="copy" />
-                Copy Text
+                <span className="lbl">Copy Text</span>
+              </button>
+              {sel.length >= 2 && sel.length <= 4 && (
+                <button onClick={() => setComparing(sel)} title={isMac ? 'Compare (⌥C)' : 'Compare (Alt+C)'}>
+                  <Icon name="compare" />
+                  <span className="lbl">Compare</span>
+                </button>
+              )}
+              <button onClick={(e) => void doShare(sel, e.currentTarget, isMac ? e.altKey : e.shiftKey)} title={shareTip(isMac)}>
+                <Icon name="share" />
+                <span className="lbl">Share</span>
+              </button>
+              <button title="Export" onClick={openExport}>
+                <Icon name="export" />
+                <span className="lbl">Export</span>
               </button>
             </div>
           }
@@ -1613,8 +1895,20 @@ export default function App() {
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
           onRotate={(c, q) => void rotate([c], q)}
-          onCrop={(c, crop) => void api.setCrop(c.id, crop).then(replaceCard, (e) => toast(String(e)))}
-          onAdjust={(c, adjust) => void api.setAdjust(c.id, adjust).then(replaceCard, (e) => toast(String(e)))}
+          onCrop={(c, crop) => {
+            const was = c.crop ?? null
+            void api.setCrop(c.id, crop).then((next) => {
+              replaceCard(next)
+              undo.push({ label: 'Crop', undo: async () => void (await api.setCrop(c.id, was)), redo: async () => void (await api.setCrop(c.id, crop)) })
+            }, (e) => toast(String(e)))
+          }}
+          onAdjust={(c, adjust) => {
+            const was = c.adjust ?? [0, 0, 0, 0]
+            void api.setAdjust(c.id, adjust).then((next) => {
+              replaceCard(next)
+              undo.push({ label: 'Adjust', undo: async () => void (await api.setAdjust(c.id, was)), redo: async () => void (await api.setAdjust(c.id, adjust)) })
+            }, (e) => toast(String(e)))
+          }}
           knownTags={tags.map(([t]) => t)}
           onTagsChanged={() => void api.allTags().then(setTags)}
           onOpenTag={openTag}
@@ -1626,6 +1920,12 @@ export default function App() {
           onShowSimilar={(c) => void showSimilar(c)}
           onOpenSimilar={(c, cards, index) => void showSimilar(c, { cards, index })}
           toast={toast}
+          record={(e) => undo.push(e)}
+          onExport={(c) => setExportFor([c])}
+          onShare={(c, el, originals) => void doShare([c.id], el, originals)}
+          onSlideshow={(c) => playSlideshow(c)}
+          onPrint={(c) => setPrintFor([c])}
+          rev={rev}
         />
       )}
 
@@ -1749,6 +2049,32 @@ export default function App() {
 
       {!isMac && <WindowControls />}
 
+      {comparing && (
+        <Compare
+          cards={comparing.map((id) => shown.find((c) => c.id === id)).filter((c): c is Card => c !== undefined)}
+          onMark={(c, m) => void mark([c.id], m)}
+          onClose={() => setComparing(null)}
+          onOpen={(c) => {
+            setComparing(null)
+            const at = shown.findIndex((x) => x.id === c.id)
+            if (at >= 0) openAt(at)
+          }}
+        />
+      )}
+
+      {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
+
+      {printFor && <PrintSheet cards={printFor} onClose={() => setPrintFor(null)} />}
+      {exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}
+
+      {exporting && (
+        <div className="import-bar" role="status">
+          <span>{`Exporting ${Math.min(exporting[0] + 1, exporting[1]).toLocaleString()} of ${exporting[1].toLocaleString()}`}</span>
+          <progress max={Math.max(exporting[1], 1)} value={exporting[0]} aria-label="Export progress" />
+          <button onClick={() => void api.cancelExport()}>Stop</button>
+        </div>
+      )}
+
       {importing && (
         <div className="import-bar" role="status">
           <span>{importing[1] ? `Importing ${importing[0].toLocaleString()} of ${importing[1].toLocaleString()}` : 'Getting ready to import…'}</span>
@@ -1759,6 +2085,17 @@ export default function App() {
 
       <div className={toastMsg ? 'toast show' : 'toast'} role="status">
         {toastMsg}
+        {toastMsg && toastAction && (
+          <button
+            className="toast-undo"
+            onClick={() => {
+              setToastMsg(null)
+              toastAction.run()
+            }}
+          >
+            {toastAction.label}
+          </button>
+        )}
       </div>
     </div>
   )

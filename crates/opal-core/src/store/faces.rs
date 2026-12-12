@@ -153,11 +153,37 @@ impl Store {
         Ok(())
     }
 
-    /// "This isn't them": takes `person`'s faces in these photos away from them, for good.
-    pub fn remove_from_person(&self, person: i64, hashes: &[ContentHash]) -> Result<()> {
+    /// The faces that belong to `person`.
+    pub fn person_faces(&self, person: i64) -> Result<Vec<i64>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT id FROM faces WHERE person = ? ORDER BY id")?;
+        let rows = stmt.query_map([person], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Undo for "This isn't them" and for a merge: these faces are `person`'s again, no longer marked as not
+    /// them. A person the change removed comes back with this name and state; one still there is left as is.
+    pub fn restore_person(&self, person: i64, name: Option<&str>, hidden: bool, faces: &[i64]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        tx.execute("INSERT OR IGNORE INTO people (id, name, hidden) VALUES (?, ?, ?)", params![person, name, hidden])?;
+        for f in faces {
+            tx.execute("UPDATE faces SET person = ?1, not_people = replace(not_people, ' ' || ?1 || ' ', '') WHERE id = ?2", params![person, f])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// "This isn't them": takes `person`'s faces in these photos away from them, for good. Returns the faces
+    /// taken, for undo.
+    pub fn remove_from_person(&self, person: i64, hashes: &[ContentHash]) -> Result<Vec<i64>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut taken = Vec::new();
         for h in hashes {
+            let mut stmt = tx.prepare("SELECT id FROM faces WHERE person = ? AND content_hash = ?")?;
+            taken.extend(stmt.query_map(params![person, h.0], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
+            drop(stmt);
             tx.execute(
                 "UPDATE faces SET person = NULL, not_people = not_people || ' ' || ?1 || ' ' WHERE person = ?1 AND content_hash = ?2",
                 params![person, h.0],
@@ -165,7 +191,7 @@ impl Store {
         }
         tx.execute("DELETE FROM people WHERE id = ? AND name IS NULL AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.person = people.id)", [person])?;
         tx.commit()?;
-        Ok(())
+        Ok(taken)
     }
 
     /// One visible file per photo `person` is in, newest first.

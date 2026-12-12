@@ -55,7 +55,8 @@
     ],
     "category": "Photography",
     "macOS": {
-      "minimumSystemVersion": "13.4"
+      "minimumSystemVersion": "13.4",
+      "entitlements": "./Entitlements.plist"
     },
     "shortDescription": "A private photo library with deep search",
     "longDescription": "Browse your photos and videos by time, place and albums, and find any of them by its words, meaning or look. Everything stays on your computer."

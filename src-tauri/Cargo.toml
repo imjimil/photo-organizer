@@ -31,13 +31,17 @@ tauri-plugin-snap-layout = "=1.0.9"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSData"] }
+block2 = "0.6"
+objc2-photos = { version = "0.3", features = ["PHAsset", "PHAssetResource", "PHAssetResourceManager", "PHCollection", "PHFetchOptions", "PHFetchResult", "PHObject", "PHPhotoLibrary", "PhotosTypes", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSArray", "NSGeometry", "NSString", "NSURL"] }
 # Already built by Tauri; used directly to draw SF Symbols (symbols.rs).
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSBitmapImageRep", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSBitmapImageRep", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSSharingService", "NSView"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["UI_ViewManagement"] }
+windows = { version = "0.61", features = ["UI_ViewManagement", "ApplicationModel_DataTransfer", "Foundation_Collections", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
 windows-version = "0.1"
+# `IIterable` from a Vec, for the share sheet's files (the version `windows` 0.61 itself uses).
+windows-collections = "0.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"

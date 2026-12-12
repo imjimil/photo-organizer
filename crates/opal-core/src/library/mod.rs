@@ -5,6 +5,7 @@ pub mod decode;
 pub mod dupes;
 mod import;
 pub mod meta;
+pub mod takeout;
 pub mod xmp;
 mod scan;
 mod thumbs;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 
 pub use import::{import, ImportReport};
 pub use scan::{scan_source, ScanReport, IMAGE_EXTENSIONS};
-pub use thumbs::{ensure_display, ensure_edited, forget_copies, thumbnail_path, trim_borders, turned};
+pub use thumbs::{cropped, ensure_display, ensure_edited, forget_copies, thumbnail_path, trim_borders, turned};
 /// Longest edge of grid thumbnails.
 pub use scan::THUMB_EDGE;
 pub use watch::Watcher;

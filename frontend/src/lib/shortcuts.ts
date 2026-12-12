@@ -22,6 +22,11 @@ export type MenuId =
   | 'welcome'
   | 'sidebar'
   | 'palette'
+  | 'undo'
+  | 'export'
+  | 'print'
+  | 'import-photos'
+  | 'redo'
 
 export interface Shortcut {
   /** Platform-neutral keys; `Mod` is ⌘ on macOS and Ctrl elsewhere. */
@@ -36,9 +41,13 @@ export interface Shortcut {
 /** Every keyboard shortcut, in the order the Keyboard Shortcuts sheet lists them. */
 export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+K', label: 'Command Palette', menu: 'palette' },
+  { context: 'Library', keys: 'Mod+Z', label: 'Undo', menu: 'undo' },
+  { context: 'Library', keys: 'Ctrl+Y', macKeys: '⇧⌘Z', label: 'Redo', menu: 'redo' },
   { context: 'Library', keys: 'Mod+F', label: 'Search', menu: 'find' },
   { context: 'Library', keys: 'Mod+O', label: 'Add Folder…', menu: 'add-folder' },
   { context: 'Library', keys: 'Mod+Shift+I', label: 'Import…', menu: 'import' },
+  { context: 'Library', keys: 'Mod+Shift+E', label: 'Export…', menu: 'export' },
+  { context: 'Library', keys: 'Mod+P', label: 'Print…', menu: 'print' },
   { context: 'Library', keys: 'Mod+R', label: 'Rescan Folders', menu: 'rescan' },
   { context: 'Library', keys: 'Mod+1', label: 'Library', menu: 'view-all' },
   { context: 'Library', keys: 'Mod+2', label: 'Favorites', menu: 'view-favorites' },
@@ -51,7 +60,8 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+=', label: 'Larger Thumbnails', menu: 'zoom-in' },
   { context: 'Library', keys: 'Mod+-', label: 'Smaller Thumbnails', menu: 'zoom-out' },
   { context: 'Library', keys: 'Mod+A', label: 'Select All (or drag across photos)' },
-  { context: 'Library', keys: 'Space', label: 'Open the focused photo' },
+  { context: 'Library', keys: 'Alt+C', macKeys: '⌥C', label: 'Compare 2 to 4 selected photos' },
+  { context: 'Library', keys: 'Space', label: 'Open the focused photo (with 2 or more selected: slideshow)' },
   { context: 'Library', keys: '1 – 5', label: 'Rate the selection (the same number again clears)' },
   { context: 'Library', keys: 'P X U', label: 'Pick, reject, or clear the flag' },
   { context: 'Library', keys: 'Esc', label: 'Clear selection, or go back' },
@@ -83,6 +93,7 @@ export const KEY_COMMANDS: Record<string, MenuId> = {
   f: 'find',
   o: 'add-folder',
   r: 'rescan',
+  p: 'print',
   ',': 'settings',
   '=': 'zoom-in',
   '+': 'zoom-in',
@@ -96,6 +107,7 @@ export const KEY_COMMANDS: Record<string, MenuId> = {
   '7': 'view-people',
   '8': 'view-themes',
   I: 'import', // Mod+Shift+I: Shift makes the key a capital
+  E: 'export',
   '/': 'shortcuts',
   '[': 'rotate-left',
   ']': 'rotate-right',

@@ -118,6 +118,23 @@ impl Store {
         Ok(self.conn().execute("DELETE FROM theme_hidden", [])?)
     }
 
+    /// Shows one hidden theme again (undoing Hide Theme).
+    pub fn unhide_theme(&self, title: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM theme_hidden WHERE title = ?", [title])?;
+        Ok(())
+    }
+
+    /// Puts photos back in a theme they were taken out of (undoing Remove from Theme).
+    pub fn restore_to_theme(&self, title: &str, hashes: &[ContentHash]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            tx.execute("DELETE FROM theme_removed WHERE title = ? AND content_hash = ?", params![title, h.0])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn remove_from_theme(&self, title: &str, hashes: &[ContentHash]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;

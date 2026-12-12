@@ -207,15 +207,188 @@ opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window w
 - If the library file is damaged at launch, Opal opens the newest good backup by itself and says so once in a
   toast. A failed restore says the library is as it was.
 
+## Undo
+
+- Edit ▸ Undo and Redo (⌘Z, ⇧⌘Z; Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z on Windows) take back the everyday changes:
+  rating, flag, favorite, tags, albums, rotate, crop, light and color, note, Not This Person, naming (a merge
+  comes apart again), hiding a person or a theme, and taking photos out of a theme. Up to 100 steps.
+- The Mac menu says what it would undo ("Undo Rating"), and is greyed out when there's nothing to undo.
+- Undo puts each photo back as it was: rating a mixed selection 4 stars, then undoing, gives every photo its own
+  earlier rating, not one value for all.
+- A change to several items shows its toast for 5 seconds with an Undo button. One item gets the plain toast.
+  After an undo the toast says "Undid Rating"; after a redo, "Redid Rating".
+- In a text field (search, tags, a note), ⌘Z undoes typing as everywhere on the system. A note is one step
+  once it loses focus.
+- Removing a folder or moving duplicates to the Trash empties the history: those can't be taken back.
+
+## Export
+
+File ▸ Export… (⇧⌘E, Ctrl+Shift+E), the selection bar's Export, the viewer's ⋯ menu and the palette. It
+exports the selection, or the photo open in the viewer.
+
+```
+ Export 24 photos                                     ✕
+ ┌───────────────────────────────────────────────────┐
+ │ Format                [ Original | JPEG | PNG ]   │
+ │ Quality               [ Medium | High | Maximum ] │  JPEG only
+ │ Size          [ Full | Large | Medium | Small ]   │  2048 px long edge…
+ │ File names     [ Original | Date taken | Title ]  │  + a title field
+ └───────────────────────────────────────────────────┘
+ ┌───────────────────────────────────────────────────┐
+ │ Include edits       crop, turns, light and color ◉│
+ │ Include location                                 ◉│
+ │ Include details  date, camera, rating, tags, note ◉│
+ │ Include Live Photo motion                        ◉│  only when some are Live
+ └───────────────────────────────────────────────────┘
+ Save to   ~/Pictures                        [Choose…]
+ About 84 MB                      [Cancel] [Export 24 Photos]
+```
+
+- Format Original copies the files byte for byte, so the switches give way to one line: "Files are copied
+  exactly as they are." Videos are always copied as they are; the sheet says so when the selection has any.
+- Sizes are the long edge: Large 3840, Medium 2048, Small 1024 pixels. Never larger than the photo.
+- The size estimate updates as options change. Originals are their bytes. JPEG is pixels × bytes per pixel
+  (0.15 at Medium 75, 0.32 at High 90, 1.0 at Maximum 100), typical of camera and phone photos. PNG is 2 bytes
+  per pixel. It says "About", as it is one.
+- Nothing is ever replaced: a taken name gets " (2)". A Live Photo's motion takes its still's name.
+- A title is only a name: path separators and characters Windows refuses become "-".
+- Without location, Live Photo motion is left out (its switch turns off and says why: the motion holds the place
+  too, and is copied as it is); turning it back on turns location on. Videos are copied as they are, so the note
+  under the switches says their place comes along.
+- Details are EXIF (date taken, camera) and XMP (rating, tags, note) for JPEG; EXIF only for PNG. Location is
+  GPS. The pixels are upright, so there's no orientation to get wrong.
+- The options and the folder are remembered. The first folder is Pictures.
+- Running: the bar at the bottom says "Exporting 3 of 24", with Stop. Afterwards the toast says "Exported 24
+  photos" with Show, which opens the folder with the first file selected. Failures: "Exported 22 photos.
+  2 couldn't be exported."
+- Keyboard: Tab through the controls, ↩ exports, Esc closes. Motion: the house sheet spring; none with reduced
+  motion. Mac and Windows: the same sheet with each platform's controls (Windows corners and focus ring).
+
+## Share
+
+- Share sits in the selection bar and the viewer's toolbar (square with an arrow up). It opens the system's
+  own picker: AirDrop, Messages, Mail and the rest on the Mac, pointing at the button; the Windows share sheet
+  (Nearby Sharing, Mail, apps) where Windows puts it.
+- It shares copies at 2048 pixels with edits, location and details, the size messaging apps want. Holding ⌥
+  (Shift on Windows) shares the original files instead; the tooltip says so.
+- Copies are staged in Opal's cache and removed a day later, at launch.
+- An error (a photo gone, a full disk) is a toast. Nothing else to show: the picker is the system's.
+
+## Slideshow
+
+Play Slideshow in the viewer's ⋯ menu, a tile's menu and the palette; Space with two or more photos selected.
+It plays the selection, or everything showing, from the photo it was started on.
+
+```
+ ┌──────────────────────────────────────────────────────────── 12 of 240 ┐
+ │                                                                        │
+ │                       (the photo, fit, on black)                        │
+ │                                                                        │
+ │          ( ◀  ▮▮  ▶ │ [3 s|4 s|6 s]  ⤨ │ ✕ )                             │
+ └────────────────────────────────────────────────────────────────────────┘
+```
+
+- Full screen on black (the window goes back to how it was after). Photos show as edited.
+- Each photo fades in over the last in 900 ms (the house ease) while it pushes in to 1.04 over its whole time,
+  linear. Reduced motion: a plain cut and no push.
+- 3, 4 or 6 seconds a photo (remembered, 4 to start). A video plays through, muted, then moves on.
+- Shuffle keeps the photo showing and shuffles the rest. The order wraps at the end.
+- The controls and the count show on pointer movement and hide after 2 s, with the pointer.
+- Keys: Space pauses and plays (paused, the push and a playing video stand still), ← → step, Esc ends on the photo
+  showing, opening it in the viewer. The outgoing photo keeps its push under the crossfade, so nothing jumps.
+- The next photo is loaded ahead. Mac and Windows look the same: it's the photos' screen, not the app's.
+
+## Compare
+
+Select 2 to 4 photos, then Compare in the selection bar, ⌥C (Alt+C) or the palette. The best of a burst, side by side.
+
+```
+ Compare   Scroll to zoom all, drag to look around, 1–5 P X to mark          ✕
+ ┌───────────────┐┌───────────────┐┌───────────────┐
+ │╔═════════════╗││               ││               │   2: side by side
+ │║  (photo)  ✕ ║││   (photo)     ││   (photo)     │   3: in a row
+ │╚═════════════╝││               ││               │   4: 2 × 2
+ │ name ★★★      ││ name ⚑        ││ name          │
+ └───────────────┘└───────────────┘└───────────────┘
+```
+
+- On the viewer's dark ground, Mac and Windows alike. Each pane shows the photo as edited, its name, stars and flag.
+- One zoom for all: scrolling zooms every pane at the same place in its own photo, the point under the pointer
+  staying put (up to 8×); dragging pans them together; double-click zooms to 2× there or back to fit; 0 fits.
+- 1–5, P, X and U mark the pane under the pointer, or the focused one (accent ring); Tab moves focus.
+- ✕ on a pane (on hover or focus) takes it out; with one left, it opens in the viewer. Esc closes.
+
+## Print
+
+⌘P (Ctrl+P), File ▸ Print…, a tile's or the viewer's menu, or the palette. Prints the selection, or the photo open.
+
+```
+ Print 24 photos                                     ✕
+ [ One per Page | Two per Page | Contact Sheet ]
+ ┌ Show titles and dates ─────────────────── (○) ┐
+ ┌────┐ ┌────┐ ┌────┐ ┌──      (pages as they print, scrolling sideways; the first six)
+ │ ▢  │ │ ▢  │ │ ▢  │ │
+ └────┘ └────┘ └────┘ └──
+ 2 pages                         [Cancel] [Print…]
+```
+
+- Layouts: one photo a page, two (stacked), or a contact sheet of 20 (4 × 5). More than four photos start on the
+  contact sheet; the layout and the titles switch are remembered after that.
+- Titles and dates: the file name and the day taken, small and centred right under each picture.
+- The preview is the same markup as the paper, at a smaller font size; the system print dialog picks the paper,
+  printer and copies. Pages have 12 mm margins and fit both A4 and Letter.
+- One or two a page print the display copies (sharp, edits applied); the contact sheet prints thumbnails.
+  Print… waits until every picture has loaded. Videos aren't printed (the sheet says so).
+
+## Import from other apps
+
+**Google Takeout.** Add the unzipped Takeout folder (or import it) like any other. No step of its own:
+
+- Each photo's JSON sidecar (Google strips dates and places from many files it exports) is found under every name
+  Google uses: `a.jpg.json`, `a.jpg.supplemental-metadata.json` and its cut-short forms (`a.jpg.suppl.json`),
+  `image.jpg(1).json` for `image(1).jpg`, the original's for an `-edited` copy, names cut at 51 characters.
+- It fills only what the file doesn't say: the camera's date wins over Google's, Google's over a date in the name;
+  a place only where there's no GPS (0,0 means none); its favorite and description only while the photo has no
+  marks or note in Opal. Read once (the scan's metadata version), so unfavoriting here sticks.
+- Album folders (a `metadata.json` naming them; the year folders have none) are offered once, when indexing ends:
+  a toast "Make 14 albums from your Google Photos albums?" with Make Albums. Titles that already are albums here,
+  or were offered before, aren't offered again.
+
+**Apple Photos (Mac).** File ▸ Import from Photos Library… (and the palette). A confirmation says what happens:
+originals are copied into a library folder (the one there is, or a choice of them), downloading from iCloud where
+needed; favorites, albums, dates, places and Live Photos come along; keywords and people's names stay in Photos (no
+API reads them); photos already in Opal are skipped.
+
+- macOS asks for Photos access the first time; refused, the toast says where to turn it on.
+- Originals come out through PhotoKit in batches (100 items or 2 GB, whichever comes first), staged in the cache
+  and then imported like a camera card (by day, skipping content already in the library). Each item's Photos id is
+  remembered, so a re-run downloads only what's new; photos removed from Opal aren't brought back. The import
+  progress bar counts photos, and Stop also stops a download that hangs.
+- A Live Photo's motion is saved beside its still under the same name, so they pair. Each file gets its date in
+  Photos as its modification time, for photos with no date of their own.
+- Favorites become favorites; albums become albums (joining one of the same name), by content.
+
 ## Places
 
 Offline: the GeoNames cities of 15,000+ people and country names are bundled (`crates/opal-core/data`, 1.5 MB,
 CC BY 4.0, credited under the map). A GPS position reads as the most populous city within 25 km (so the Eiffel
 Tower is Paris, not a suburb), else the nearest within 100 km, else nowhere (open sea). Search understands
 "in Japan", "from New York", "in the Netherlands" (countries, and cities of a million or more, so "in nice
-weather" stays words); any city by `place:Nice` or `place:"Paris, US"`. The Places view (⌘5) draws a dot per
-city on a Natural Earth outline framed to the photos, then lists cities by country with a cover each; opening
-one searches `place:"City, CC"` and titles the window with the city.
+weather" stays words); any city by `place:Nice` or `place:"Paris, US"`. The Places view (⌘5) is a map framed to the
+photos, then the cities by country with a cover each; opening one searches `place:"City, CC"` and titles the
+window with the city.
+
+The map:
+
+- Zoom from 1× (every place) to 12× by scroll, trackpad pinch, double-click (2× there), the ＋/− buttons at the
+  bottom right, or a cluster; drag pans, and the view stays on the world (84°N to 60°S).
+- Places show as round thumbnails (the biggest place's cover) with a count badge; places closer than a marker's
+  width are one cluster, named after its biggest place. Built bottom-up, so zooming in only ever splits a cluster.
+  Clicking a cluster zooms until its places stand apart; clicking a single place opens its photos.
+- Motion: buttons, double-click and clusters zoom in 300 ms with the house ease; scroll, pinch and drag follow the
+  hand. New markers grow in over 200 ms. Reduced motion: jumps, no growing.
+- Past 2×, the coast is Natural Earth 1:50m and state and province lines (1:50m admin-1, dashed) appear; both load
+  from `public/map` on first zoom, so the view opens at the bundled 1:110m outline.
 
 ## Memories
 

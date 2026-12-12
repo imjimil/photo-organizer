@@ -382,6 +382,58 @@ pub fn create_album(engine: Eng<'_>, name: String) -> Res<i64> {
     engine.store.create_album(name).map_err(s)
 }
 
+/// A Google Photos album found in a Takeout folder, not yet an album here.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TakeoutAlbum {
+    title: String,
+    count: usize,
+}
+
+/// Google Photos albums under the library's folders (Takeout marks them with a `metadata.json`), with the photos of
+/// each that are in the library, as content hashes; those named like an album here already are left out.
+fn takeout_albums_of(engine: &Engine) -> opal_core::error::Result<Vec<(String, Vec<ContentHash>)>> {
+    let have: std::collections::HashSet<String> = engine.store.albums()?.into_iter().map(|a| a.name.to_lowercase()).collect();
+    let mut out = Vec::new();
+    for src in engine.store.list_sources()?.into_iter().filter(|s| s.enabled && s.online) {
+        for (title, files) in opal_core::library::takeout::albums(&src.path) {
+            if have.contains(&title.to_lowercase()) {
+                continue;
+            }
+            let mut hs = Vec::new();
+            for f in files {
+                let Ok(rel) = f.strip_prefix(&src.path) else { continue };
+                // As the scan names them: components joined with '/', on Windows too.
+                let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                if let Some((_, _, h, _)) = engine.store.known_file(&src.id, &rel)? {
+                    hs.push(h);
+                }
+            }
+            if !hs.is_empty() {
+                out.push((title, hs));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command(async)]
+pub fn takeout_albums(engine: Eng<'_>) -> Res<Vec<TakeoutAlbum>> {
+    Ok(takeout_albums_of(&engine).map_err(s)?.into_iter().map(|(title, hs)| TakeoutAlbum { title, count: hs.len() }).collect())
+}
+
+/// Makes the Takeout albums named `titles`; returns how many were made.
+#[tauri::command(async)]
+pub fn make_takeout_albums(engine: Eng<'_>, titles: Vec<String>) -> Res<usize> {
+    let mut made = 0;
+    for (title, hs) in takeout_albums_of(&engine).map_err(s)?.into_iter().filter(|(t, _)| titles.contains(t)) {
+        let id = engine.store.create_album(&title).map_err(s)?;
+        engine.store.add_to_album(id, &hs).map_err(s)?;
+        made += 1;
+    }
+    Ok(made)
+}
+
 #[tauri::command(async)]
 pub fn rename_album(engine: Eng<'_>, id: i64, name: String) -> Res<()> {
     if name.trim().is_empty() {
@@ -397,9 +449,23 @@ pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
 
 /// Adds every tag to every image (comma-separated input is split by the app).
 #[tauri::command(async)]
-pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<()> {
+pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<Vec<TagAdded>> {
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-    engine.store.add_tags(&hashes(&engine, &ids)?, &tags).map_err(s)
+    let hs = hashes(&engine, &ids)?;
+    let added = engine.store.add_tags(&hs, &tags).map_err(s)?;
+    Ok(added.into_iter().map(|(tag, new)| TagAdded { tag, ids: ids_with(&ids, &hs, &new) }).collect())
+}
+
+/// A tag and the photos that got it (they didn't have it before): what Undo takes back.
+#[derive(Serialize)]
+pub struct TagAdded {
+    tag: String,
+    ids: Vec<i64>,
+}
+
+/// The ids among `ids` (whose contents are `hs`, in order) whose content is in `of`.
+fn ids_with(ids: &[i64], hs: &[ContentHash], of: &[ContentHash]) -> Vec<i64> {
+    ids.iter().zip(hs).filter(|(_, h)| of.contains(h)).map(|(&i, _)| i).collect()
 }
 
 #[tauri::command(async)]
@@ -479,6 +545,122 @@ pub async fn import_folder(app: AppHandle, engine: Eng<'_>, from: String, source
     Ok(ImportDto { copied: report.copied, already: report.already, failed, stopped: report.stopped })
 }
 
+/// Copies the Apple Photos library into the library folder `source` (Mac): originals from PhotoKit, downloaded
+/// from iCloud as needed, in batches of 100 staged in the cache and imported like a camera card (so what's already
+/// in the library is skipped); then its favorites and albums. Emits `import-progress` over the photos.
+#[tauri::command]
+pub async fn import_photos_library(app: AppHandle, engine: Eng<'_>, source: String) -> Res<ImportDto> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, engine, source);
+        Err("Importing from Photos is for the Mac".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::collections::HashMap;
+        let e = engine.inner().clone();
+        let to = e.store.list_sources().map_err(s)?.into_iter().find(|x| x.id.0 == source).ok_or("That library folder is gone")?.path;
+        if !to.is_dir() {
+            return Err(format!("{} is not available", to.display()));
+        }
+        let cancel = {
+            let mut slot = e.import.lock().unwrap_or_else(|p| p.into_inner());
+            if slot.is_some() {
+                return Err("An import is already running".into());
+            }
+            let c = opal_core::library::CancelToken::new();
+            *slot = Some(c.clone());
+            c
+        };
+        let _slot = ImportSlot(e.clone());
+        let report = blocking({
+            let (e, app) = (e.clone(), app.clone());
+            move || {
+                crate::photokit::authorize()?;
+                let stage = e.display.parent().unwrap_or(&e.display).join("photos-import");
+                let _ = std::fs::remove_dir_all(&stage);
+                let all = crate::photokit::assets();
+                let total = unsafe { all.count() };
+                let mut dto = ImportDto { copied: 0, already: 0, failed: Vec::new(), stopped: false };
+                // What earlier runs brought in is skipped before downloading anything.
+                let mut by_id = e.store.photos_imported().map_err(s)?;
+                let mut favorites = Vec::new();
+                // A batch is staged, imported like a camera card, then deleted: at most 100 items or 2 GB at a time.
+                let mut batch: Vec<(String, ContentHash, std::path::PathBuf)> = Vec::new();
+                let mut bytes = 0u64;
+                let flush = |batch: &mut Vec<(String, ContentHash, std::path::PathBuf)>, dto: &mut ImportDto| -> Res<()> {
+                    if batch.is_empty() {
+                        return Ok(());
+                    }
+                    let r = opal_core::library::import(&e.store, &stage, &to, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)?;
+                    dto.copied += r.copied;
+                    dto.already += r.already;
+                    let failed: std::collections::HashSet<_> = r.failed.iter().map(|(p, _)| p.clone()).collect();
+                    let done: Vec<_> = batch.drain(..).filter(|(_, _, p)| !failed.contains(p)).map(|(id, h, _)| (id, h)).collect();
+                    e.store.remember_photos_imported(&done).map_err(s)?;
+                    dto.failed.extend(r.failed.into_iter().map(|(p, why)| format!("{}: {why}", p.file_name().unwrap_or_default().to_string_lossy())));
+                    let _ = std::fs::remove_dir_all(&stage);
+                    Ok(())
+                };
+                for i in 0..total {
+                    if cancel.is_cancelled() {
+                        dto.stopped = true;
+                        break;
+                    }
+                    objc2::rc::autoreleasepool(|_| {
+                        let asset = unsafe { all.objectAtIndex(i) };
+                        if by_id.contains_key(&crate::photokit::id(&asset)) {
+                            return;
+                        }
+                        match crate::photokit::export(&asset, &stage.join(i.to_string()), &|| cancel.is_cancelled()) {
+                            Ok(x) => {
+                                if let Some(h) = x.files.first().and_then(|f| ContentHash::from_file(f).ok()) {
+                                    if x.favorite {
+                                        favorites.push(h.clone());
+                                    }
+                                    bytes += x.files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum::<u64>();
+                                    by_id.insert(x.id.clone(), h.clone());
+                                    batch.push((x.id, h, x.files[0].clone()));
+                                }
+                            }
+                            Err(_) if cancel.is_cancelled() => {}
+                            Err(why) => dto.failed.push(format!("Photo {} of {total}: {why}", i + 1)),
+                        }
+                    });
+                    let _ = tauri::Emitter::emit(&app, "import-progress", (i + 1, total));
+                    if batch.len() >= 100 || bytes >= 2 << 30 {
+                        flush(&mut batch, &mut dto)?;
+                        bytes = 0;
+                    }
+                }
+                flush(&mut batch, &mut dto)?;
+                let _ = std::fs::remove_dir_all(&stage);
+                // Favorites and albums, by content: they apply as soon as the scan reaches the files.
+                e.store.set_favorite(&favorites, true).map_err(s)?;
+                let mut have: HashMap<String, i64> = e.store.albums().map_err(s)?.into_iter().map(|a| (a.name.to_lowercase(), a.id)).collect();
+                for (title, ids) in crate::photokit::albums() {
+                    let hs: Vec<ContentHash> = ids.iter().filter_map(|id| by_id.get(id).cloned()).collect();
+                    if hs.is_empty() {
+                        continue;
+                    }
+                    let id = match have.get(&title.to_lowercase()) {
+                        Some(&id) => id,
+                        None => e.store.create_album(&title).map_err(s)?,
+                    };
+                    have.insert(title.to_lowercase(), id);
+                    e.store.add_to_album(id, &hs).map_err(s)?;
+                }
+                Ok::<_, String>(dto)
+            }
+        })
+        .await?;
+        if report.copied > 0 {
+            e.nudge(app);
+        }
+        Ok(report)
+    }
+}
+
 /// Videos, screenshots and RAW files: how many of each the library holds (none-held types left out).
 #[tauri::command]
 pub async fn media_types(engine: Eng<'_>) -> Res<Vec<(opal_core::search::Kind, usize)>> {
@@ -520,8 +702,11 @@ pub fn delete_smart_album(engine: Eng<'_>, id: i64) -> Res<()> {
 }
 
 #[tauri::command(async)]
-pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<()> {
-    engine.store.add_to_album(album, &hashes(&engine, &ids)?).map_err(s)
+/// Returns the photos that weren't in the album yet: what Undo takes back.
+pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<Vec<i64>> {
+    let hs = hashes(&engine, &ids)?;
+    let new = engine.store.add_to_album(album, &hs).map_err(s)?;
+    Ok(ids_with(&ids, &hs, &new))
 }
 
 #[tauri::command(async)]
@@ -907,6 +1092,18 @@ pub fn hide_theme(engine: Eng<'_>, title: String) -> Res<()> {
     engine.store.hide_theme(&title).map_err(s)
 }
 
+/// Shows one hidden theme again (Undo of Hide Theme).
+#[tauri::command(async)]
+pub fn unhide_theme(engine: Eng<'_>, title: String) -> Res<()> {
+    engine.store.unhide_theme(&title).map_err(s)
+}
+
+/// Puts photos back in a theme (Undo of Remove from Theme).
+#[tauri::command(async)]
+pub fn restore_to_theme(engine: Eng<'_>, title: String, ids: Vec<i64>) -> Res<()> {
+    engine.store.restore_to_theme(&title, &hashes(&engine, &ids)?).map_err(s)
+}
+
 /// Shows every hidden theme again; returns how many come back.
 #[tauri::command(async)]
 pub fn unhide_themes(engine: Eng<'_>) -> Res<usize> {
@@ -979,13 +1176,28 @@ pub async fn person_photos(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
 
 /// Names someone (empty: forgets the name). A name someone else has merges the two; returns who has the name.
 #[tauri::command(async)]
-pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<i64> {
+pub fn name_person(engine: Eng<'_>, id: i64, name: String) -> Res<Named> {
     // Quotes would end a `person:"…"` search; one space between words, as typed names vary.
     let name = name.replace(['"', '“', '”'], "").split_whitespace().collect::<Vec<_>>().join(" ");
     if name.chars().count() > 80 {
         return Err("Names can be up to 80 characters".into());
     }
-    engine.store.name_person(id, Some(&name)).map_err(s)
+    let faces = engine.store.person_faces(id).map_err(s)?;
+    let person = engine.store.name_person(id, Some(&name)).map_err(s)?;
+    Ok(Named { person, merged: if person == id { Vec::new() } else { faces } })
+}
+
+/// Who carries the name now, and the faces that moved to them when naming merged two people (for Undo).
+#[derive(Serialize)]
+pub struct Named {
+    person: i64,
+    merged: Vec<i64>,
+}
+
+/// Undo of Not This Person and of a merge: the person exists again as they were, with these faces.
+#[tauri::command(async)]
+pub fn restore_person(engine: Eng<'_>, person: i64, name: Option<String>, hidden: bool, faces: Vec<i64>) -> Res<()> {
+    engine.store.restore_person(person, name.as_deref(), hidden, &faces).map_err(s)
 }
 
 #[tauri::command(async)]
@@ -995,7 +1207,7 @@ pub fn hide_person(engine: Eng<'_>, id: i64, hidden: bool) -> Res<()> {
 
 /// "Not this person": takes them out of these photos for good.
 #[tauri::command(async)]
-pub fn remove_from_person(engine: Eng<'_>, person: i64, ids: Vec<i64>) -> Res<()> {
+pub fn remove_from_person(engine: Eng<'_>, person: i64, ids: Vec<i64>) -> Res<Vec<i64>> {
     engine.store.remove_from_person(person, &hashes(&engine, &ids)?).map_err(s)
 }
 
@@ -1361,4 +1573,142 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
         cores: opal_core::runtime::cores(),
         memory_bytes: memory,
     }
+}
+
+/// The Edit menu's Undo and Redo say what they act on ("Undo Rating"); `None` greys the item out. Mac only:
+/// Windows has no menu bar.
+#[tauri::command]
+pub fn set_edit_labels(app: AppHandle, undo: Option<String>, redo: Option<String>) -> Res<()> {
+    #[cfg(target_os = "macos")]
+    if let Some(items) = app.try_state::<crate::menu::EditItems>() {
+        for (item, verb, label) in [(&items.undo, "Undo", undo), (&items.redo, "Redo", redo)] {
+            item.set_text(label.as_deref().map_or_else(|| verb.to_string(), |l| format!("{verb} {l}"))).map_err(s)?;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, undo, redo);
+    Ok(())
+}
+
+/// Export settings as the sheet sends them.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportDto {
+    /// "original", "jpeg" or "png".
+    format: String,
+    quality: u8,
+    long_edge: Option<u32>,
+    edits: bool,
+    location: bool,
+    metadata: bool,
+    /// "original", "date" or "title".
+    naming: String,
+    title: String,
+    live_video: bool,
+}
+
+impl ExportDto {
+    fn options(self) -> opal_core::jobs::ExportOptions {
+        use opal_core::jobs::{ExportOptions, Format, Naming};
+        let format = match self.format.as_str() {
+            "jpeg" => Format::Jpeg { quality: self.quality },
+            "png" => Format::Png,
+            _ => Format::Original,
+        };
+        let naming = match self.naming.as_str() {
+            "date" => Naming::DateTime,
+            "title" if !self.title.trim().is_empty() => Naming::Title(self.title),
+            _ => Naming::Original,
+        };
+        ExportOptions { format, long_edge: self.long_edge, edits: self.edits, location: self.location, metadata: self.metadata, naming, live_video: self.live_video }
+    }
+}
+
+/// About how many bytes an export would write.
+#[tauri::command(async)]
+pub fn export_estimate(engine: Eng<'_>, ids: Vec<i64>, options: ExportDto) -> Res<u64> {
+    let ids: Vec<ImageId> = ids.into_iter().map(ImageId).collect();
+    opal_core::jobs::estimate(&engine.store, &ids, &options.options()).map_err(s)
+}
+
+#[derive(Serialize)]
+pub struct ExportedDto {
+    written: usize,
+    /// The first file written, to show in Finder or Explorer.
+    first: Option<String>,
+    failed: Vec<String>,
+    stopped: bool,
+}
+
+struct ExportSlot(Arc<Engine>);
+
+impl Drop for ExportSlot {
+    fn drop(&mut self) {
+        *self.0.export.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+}
+
+/// Writes copies of these photos into `dest`; emits `export-progress` (`[done, total]`) along the way.
+#[tauri::command]
+pub async fn export_photos(app: AppHandle, engine: Eng<'_>, ids: Vec<i64>, options: ExportDto, dest: String) -> Res<ExportedDto> {
+    let e = engine.inner().clone();
+    let dest = std::path::PathBuf::from(dest);
+    if !dest.is_dir() {
+        return Err(format!("{} is not available", dest.display()));
+    }
+    let cancel = {
+        let mut slot = e.export.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_some() {
+            return Err("An export is already running".into());
+        }
+        let c = opal_core::library::CancelToken::new();
+        *slot = Some(c.clone());
+        c
+    };
+    let _slot = ExportSlot(e.clone());
+    let opts = options.options();
+    let ids: Vec<ImageId> = ids.into_iter().map(ImageId).collect();
+    let report = blocking(move || {
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        let progress = |done: usize, total: usize| {
+            let at = done * 100 / total.max(1);
+            if done == total || at > step.swap(at, std::sync::atomic::Ordering::Relaxed) {
+                let _ = tauri::Emitter::emit(&app, "export-progress", (done, total));
+            }
+        };
+        opal_core::jobs::export(&e.store, &ids, &opts, &dest, &cancel, &progress).map_err(s)
+    })
+    .await?;
+    let failed = report.failed.into_iter().map(|(id, why)| format!("{}: {why}", id.0)).collect();
+    Ok(ExportedDto { written: report.written.len(), first: report.written.first().map(|p| p.to_string_lossy().into_owned()), failed, stopped: report.stopped })
+}
+
+/// Stops the running export after the file it is writing.
+#[tauri::command]
+pub fn cancel_export(engine: Eng<'_>) {
+    if let Some(c) = engine.export.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        c.cancel();
+    }
+}
+
+/// The system share picker for these photos: copies (2048 pixels, with edits) or, with `originals`, the files
+/// themselves. Copies are staged in the cache and swept a day later (`share::sweep`).
+#[tauri::command]
+pub async fn share(app: AppHandle, window: tauri::WebviewWindow, engine: Eng<'_>, ids: Vec<i64>, originals: bool, anchor: crate::share::Anchor) -> Res<()> {
+    use opal_core::jobs::{ExportOptions, Format, Naming};
+    let e = engine.inner().clone();
+    let ids: Vec<ImageId> = ids.into_iter().map(ImageId).collect();
+    let files = if originals {
+        ids.iter().filter_map(|id| e.store.image(id.clone()).transpose()).map(|r| r.map(|r| r.abs_path).map_err(s)).collect::<Res<Vec<_>>>()?
+    } else {
+        let dir = crate::share::stage_dir(&app.path().app_cache_dir().map_err(s)?, crate::share::now());
+        std::fs::create_dir_all(&dir).map_err(s)?;
+        let opts = ExportOptions { format: Format::Jpeg { quality: 90 }, long_edge: Some(2048), edits: true, location: true, metadata: true, naming: Naming::Original, live_video: false };
+        let report = blocking(move || opal_core::jobs::export(&e.store, &ids, &opts, &dir, &opal_core::library::CancelToken::new(), &|_, _| {}).map_err(s)).await?;
+        if report.written.is_empty() {
+            return Err(report.failed.first().map_or_else(|| "Nothing to share".to_string(), |(_, why)| why.clone()));
+        }
+        report.written
+    };
+    crate::share::show(&window, files, anchor)
 }

@@ -411,7 +411,7 @@ const ListRow = memo(function ListRow({ card, box, index, selected, onTile, onOp
 })
 
 /** Stars and the pick/reject flag, when set. */
-function Marks({ card }: { card: Card }) {
+export function Marks({ card }: { card: Card }) {
   const stars = card.rating ?? 0
   if (!stars && (card.flag ?? 'none') === 'none') return null
   const flag = card.flag === 'pick' ? 'Pick' : card.flag === 'reject' ? 'Rejected' : null

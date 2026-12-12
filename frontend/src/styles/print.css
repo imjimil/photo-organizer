@@ -1,0 +1,103 @@
+/* Print (DESIGN.md, Print). The pages size everything in em, so the same markup is the preview on screen (a small
+   font size) and the paper in print (10 pt). */
+.print-root {
+  display: none;
+}
+
+.print-preview {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 4px 2px 12px;
+  scroll-snap-type: x proximity;
+}
+
+.print-page {
+  display: grid;
+  gap: 1.6em;
+  flex: none;
+  box-sizing: border-box;
+  background: #fff;
+  color: #1d1d1f;
+}
+
+.print-preview .print-page {
+  width: 168px;
+  height: calc(168px * 297 / 210); /* A4; a definite height so the grid can share it out */
+  padding: 12px;
+  font-size: 3.6px;
+  border-radius: 3px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.18), 0 0 0 0.5px rgb(0 0 0 / 0.1);
+  scroll-snap-align: start;
+}
+
+.print-page.two {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.print-page.contact {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 1em;
+}
+
+.print-page figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+}
+
+/* The picture as large as fits, the caption right under it. */
+.print-page img {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.print-page figcaption {
+  flex: none;
+  max-width: 100%;
+  font-size: 1em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.print-page.contact figcaption {
+  font-size: 0.72em;
+}
+
+@page {
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+  }
+  body > *:not(.print-root) {
+    display: none !important;
+  }
+  .print-root {
+    display: block;
+  }
+  .print-root .print-page {
+    width: 100%;
+    font-size: 10pt;
+    /* The content height of both A4 and Letter at 12 mm margins, with room to spare. */
+    height: 250mm;
+    break-after: page;
+  }
+  .print-root .print-page:last-child {
+    break-after: auto;
+  }
+}

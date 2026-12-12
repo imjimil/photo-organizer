@@ -5,6 +5,25 @@ their version.
 
 ## Unreleased
 
+- **Import from Apple Photos (Mac).** File ▸ Import from Photos Library… copies your originals in, from iCloud
+  if needed, with favorites, albums and Live Photos.
+- **Google Takeout.** Add your Google Photos export as a folder: dates, places, favorites and descriptions
+  come from Google's sidecar files, and your albums can become albums here in one click.
+- **A map you can explore.** Places now zooms and pans, with photo clusters that split as you zoom in, a finer
+  coastline and state lines up close.
+- **Print.** Print photos one or two to a page, or as a contact sheet of 20, with or without their names and
+  dates.
+- **Compare.** Put 2 to 4 photos side by side and zoom into all of them at once to pick the sharpest, then rate
+  or flag right there.
+- **Slideshow.** Play a slideshow of any album, search or selection: full screen, with soft crossfades, shuffle
+  and three speeds. Press Esc to stop on the photo you like.
+- **Share.** Share photos from the selection bar or the viewer with AirDrop, Messages, Mail or Nearby Sharing.
+  Opal sends copies sized for sharing, with your edits; hold ⌥ (Shift on Windows) to send the originals.
+- **Export.** File ▸ Export… (⇧⌘E, Ctrl+Shift+E) saves copies of your photos as originals, JPEG or PNG, at
+  full size or smaller, with or without your edits, location and details, named as they are, by date or with
+  a title. Nothing in the folder is ever replaced.
+- **Undo and redo.** Edit ▸ Undo (⌘Z, Ctrl+Z) takes back ratings, tags, albums, edits, notes, naming people and
+  more, and puts every photo back as it was. A change to many photos offers Undo right in its message.
 - **Notes.** Write a note on any photo in its info panel. Notes are saved as you type and found by search.
 - **Sidecar files.** Turn on Settings ▸ Library ▸ Save to sidecar files and Opal keeps your ratings, tags, notes
   and named people in small `.xmp` files next to your photos, where Lightroom, darktable and digiKam can read

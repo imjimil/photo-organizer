@@ -5,6 +5,28 @@ import { isMac } from './lib/platform'
 
 export type Matched = 'words' | 'meaning' | 'look'
 
+/** How photos are exported (see DESIGN.md, Export). */
+export interface ExportOptions {
+  format: 'original' | 'jpeg' | 'png'
+  quality: number
+  /** Longest edge in pixels; null is full size. */
+  longEdge: number | null
+  edits: boolean
+  location: boolean
+  metadata: boolean
+  naming: 'original' | 'date' | 'title'
+  title: string
+  liveVideo: boolean
+}
+
+export interface Exported {
+  written: number
+  /** The first file written, to show in Finder or Explorer. */
+  first: string | null
+  failed: string[]
+  stopped: boolean
+}
+
 export interface Card {
   id: number
   thumb: string
@@ -309,6 +331,9 @@ export interface NativeWindow {
   toggleMaximize(): Promise<void>
   close(): Promise<void>
   isMaximized(): Promise<boolean>
+  /** Full screen on or off (the slideshow); `isFullscreen` says which it is now. */
+  setFullscreen(on: boolean): Promise<void>
+  isFullscreen(): Promise<boolean>
   /** Calls back on every resize (maximize, restore, snap); returns an unsubscribe function. */
   onResized(cb: () => void): () => void
   /** Native material (Mica, sidebar) follows the app's theme; null follows the system. */
@@ -363,8 +388,13 @@ export interface Api {
   createAlbum(name: string): Promise<number>
   renameAlbum(id: number, name: string): Promise<void>
   deleteAlbum(id: number): Promise<void>
+  /** Google Photos albums found in Takeout folders that aren't albums here yet, with their photos in the library. */
+  takeoutAlbums(): Promise<{ title: string; count: number }[]>
+  /** Makes those albums (by title); returns how many were made. */
+  makeTakeoutAlbums(titles: string[]): Promise<number>
   smartAlbums(): Promise<SmartAlbum[]>
-  addTags(ids: number[], tags: string[]): Promise<void>
+  /** Returns, per tag, the photos that didn't have it yet (what Undo takes back). */
+  addTags(ids: number[], tags: string[]): Promise<{ tag: string; ids: number[] }[]>
   removeTag(ids: number[], tag: string): Promise<void>
   /** Every tag with how many photos carry it. */
   allTags(): Promise<[string, number][]>
@@ -379,6 +409,8 @@ export interface Api {
   themePhotos(title: string): Promise<Card[]>
   /** Never shows this theme again. */
   hideTheme(title: string): Promise<void>
+  unhideTheme(title: string): Promise<void>
+  restoreToTheme(title: string, ids: number[]): Promise<void>
   /** Shows every hidden theme again; returns how many. */
   unhideThemes(): Promise<number>
   /** Takes photos out of a theme for good. */
@@ -386,16 +418,23 @@ export interface Api {
   people(): Promise<Person[]>
   personPhotos(id: number): Promise<Card[]>
   /** Names someone; a name someone else has merges the two. Returns the id of whoever has the name now. */
-  namePerson(id: number, name: string): Promise<number>
+  /** Who carries the name now; `merged` lists the faces that moved when the name merged two people. */
+  namePerson(id: number, name: string): Promise<{ person: number; merged: number[] }>
+  /** Undo of Not This Person and of a merge: the person as they were, with these faces. */
+  restorePerson(person: number, name: string | null, hidden: boolean, faces: number[]): Promise<void>
   hidePerson(id: number, hidden: boolean): Promise<void>
   /** "Not this person": takes them out of these photos for good. */
-  removeFromPerson(person: number, ids: number[]): Promise<void>
+  /** Returns the faces taken away (for Undo). */
+  removeFromPerson(person: number, ids: number[]): Promise<number[]>
+  /** What the Edit menu's Undo and Redo say (Mac); `null` greys one out. */
+  setEditLabels(undo: string | null, redo: string | null): Promise<void>
   /** Cards for these images, in order (gone ones left out). */
   cards(ids: number[]): Promise<Card[]>
   createSmartAlbum(name: string, query: string): Promise<number>
   renameSmartAlbum(id: number, name: string): Promise<void>
   deleteSmartAlbum(id: number): Promise<void>
-  addToAlbum(album: number, ids: number[]): Promise<void>
+  /** Returns the photos that weren't in the album yet (what Undo takes back). */
+  addToAlbum(album: number, ids: number[]): Promise<number[]>
   removeFromAlbum(album: number, ids: number[]): Promise<void>
   sources(): Promise<Source[]>
   addSource(path: string): Promise<void>
@@ -414,9 +453,19 @@ export interface Api {
   cancelDownload(): Promise<void>
   onModelDownload(cb: (e: DownloadEvent) => void): () => void
   pickFolder(title?: string): Promise<string | null>
+  /** The folder exports go to when none was chosen yet (Pictures). */
+  defaultExportDir(): Promise<string>
+  exportEstimate(ids: number[], options: ExportOptions): Promise<number>
+  exportPhotos(ids: number[], options: ExportOptions, dest: string): Promise<Exported>
+  cancelExport(): Promise<void>
+  /** The system share picker for these photos (copies, or the files themselves), pointing at `anchor`. */
+  share(ids: number[], originals: boolean, anchor: { x: number; y: number; w: number; h: number }): Promise<void>
+  onExportProgress(cb: (done: number, total: number) => void): () => void
   onIndexStatus(cb: (s: IndexStatus) => void): () => void
   /** Copies new photos and videos from a folder (camera card, phone) into a library folder, by day. */
   importFolder(from: string, source: string): Promise<ImportReport>
+  /** Mac: copies the Apple Photos library (originals, from iCloud as needed) into the library folder `source`. */
+  importPhotosLibrary(source: string): Promise<ImportReport>
   /** Stops the running import after the file it is copying. */
   cancelImport(): Promise<void>
   onImportProgress(cb: (done: number, total: number) => void): () => void
@@ -459,6 +508,8 @@ const tauri: Api = {
     toggleMaximize: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().toggleMaximize(),
     close: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
     isMaximized: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().isMaximized(),
+    setFullscreen: async (on) => (await import('@tauri-apps/api/window')).getCurrentWindow().setFullscreen(on),
+    isFullscreen: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().isFullscreen(),
     onResized(cb) {
       const off = import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().onResized(() => cb()))
       return () => void off.then((f) => f())
@@ -474,6 +525,8 @@ const tauri: Api = {
   createAlbum: (name) => invoke('create_album', { name }),
   renameAlbum: (id, name) => invoke('rename_album', { id, name }),
   deleteAlbum: (id) => invoke('delete_album', { id }),
+  takeoutAlbums: () => invoke('takeout_albums'),
+  makeTakeoutAlbums: (titles) => invoke('make_takeout_albums', { titles }),
   smartAlbums: () => invoke('smart_albums'),
   addTags: (ids, tags) => invoke('add_tags', { ids, tags }),
   removeTag: (ids, tag) => invoke('remove_tag', { ids, tag }),
@@ -484,6 +537,8 @@ const tauri: Api = {
   themes: () => invoke('themes'),
   themePhotos: (title) => invoke('theme_photos', { title }),
   hideTheme: (title) => invoke('hide_theme', { title }),
+  unhideTheme: (title) => invoke('unhide_theme', { title }),
+  restoreToTheme: (title, ids) => invoke('restore_to_theme', { title, ids }),
   unhideThemes: () => invoke('unhide_themes'),
   removeFromTheme: (title, ids) => invoke('remove_from_theme', { title, ids }),
   people: () => invoke('people'),
@@ -491,6 +546,8 @@ const tauri: Api = {
   namePerson: (id, name) => invoke('name_person', { id, name }),
   hidePerson: (id, hidden) => invoke('hide_person', { id, hidden }),
   removeFromPerson: (person, ids) => invoke('remove_from_person', { person, ids }),
+  restorePerson: (person, name, hidden, faces) => invoke('restore_person', { person, name, hidden, faces }),
+  setEditLabels: (undo, redo) => invoke('set_edit_labels', { undo, redo }),
   cards: (ids) => invoke('cards', { ids }),
   createSmartAlbum: (name, query) => invoke('create_smart_album', { name, query }),
   renameSmartAlbum: (id, name) => invoke('rename_smart_album', { id, name }),
@@ -519,7 +576,20 @@ const tauri: Api = {
     const picked = await open({ directory: true, title })
     return typeof picked === 'string' ? picked : null
   },
+  async defaultExportDir() {
+    const { pictureDir } = await import('@tauri-apps/api/path')
+    return pictureDir()
+  },
+  exportEstimate: (ids, options) => invoke('export_estimate', { ids, options }),
+  exportPhotos: (ids, options, dest) => invoke('export_photos', { ids, options, dest }),
+  cancelExport: () => invoke('cancel_export'),
+  share: (ids, originals, anchor) => invoke('share', { ids, originals, anchor }),
+  onExportProgress(cb) {
+    const off = listen<[number, number]>('export-progress', (e) => cb(...e.payload))
+    return () => void off.then((f) => f())
+  },
   importFolder: (from, source) => invoke('import_folder', { from, source }),
+  importPhotosLibrary: (source) => invoke('import_photos_library', { source }),
   cancelImport: () => invoke('cancel_import'),
   onImportProgress(cb) {
     const off = listen<[number, number]>('import-progress', (e) => cb(...e.payload))

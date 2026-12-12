@@ -70,6 +70,13 @@ fn faces_become_people_who_can_be_named_merged_and_corrected() {
     let both = store.faces_in(&hash_of(&store, "both.png")).unwrap();
     assert_eq!(both.iter().map(|f| (f.person, f.name.clone())).collect::<Vec<_>>(), [(Some(alice), None), (Some(bob), Some("Bob".into()))], "left to right");
 
+    // Undoing "This isn't them" puts back exactly the faces it took, and forgets that they weren't them.
+    let taken = store.remove_from_person(alice, &[hash_of(&store, "alice1.png")]).unwrap();
+    assert_eq!(taken.len(), 1);
+    store.restore_person(alice, None, false, &taken).unwrap();
+    store.regroup_faces().unwrap();
+    assert_eq!(store.person_images(alice).unwrap().len(), 5);
+
     // "This isn't them" sticks, even when faces are grouped again.
     store.remove_from_person(alice, &[hash_of(&store, "alice1.png")]).unwrap();
     store.regroup_faces().unwrap();
@@ -86,8 +93,14 @@ fn faces_become_people_who_can_be_named_merged_and_corrected() {
     assert_eq!(found("person:bob"), found("Bob's"));
 
     // Giving a person a name someone already has makes them one person.
+    let alice_faces = store.person_faces(alice).unwrap();
     assert_eq!(store.name_person(alice, Some("bob")).unwrap(), bob);
     assert_eq!(store.people().unwrap().iter().map(|p| (p.id, p.photos)).collect::<Vec<_>>(), [(bob, 7)], "photos with both count once");
+
+    // Undoing that gives Alice back, under her own id, with only her faces.
+    store.restore_person(alice, None, false, &alice_faces).unwrap();
+    assert_eq!(store.people().unwrap().iter().map(|p| (p.id, p.photos)).collect::<Vec<_>>(), [(bob, 4), (alice, 4)]);
+    store.name_person(alice, Some("bob")).unwrap();
 
     // Turning a photo looks for its faces again; nothing else is redone for faces.
     let h = hash_of(&store, "both.png");

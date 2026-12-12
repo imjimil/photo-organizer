@@ -39,7 +39,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
-let status: IndexStatus = { running: true, phase: 'looking', done: 152, total: 244, error: null, paused: null }
+let status: IndexStatus = { running: true, phase: 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }
 const listeners = new Set<(s: IndexStatus) => void>()
 setInterval(() => {
   status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 3 }
@@ -77,6 +77,8 @@ const people = [
   { id: 5, name: null as string | null, hidden: true, every: 13 },
 ]
 const notIn = new Set<string>()
+/** People merged away by naming, kept so Undo can bring them back. */
+const gonePeople = new Map<number, (typeof people)[number]>()
 const hiddenThemes = new Set<string>()
 /** Themes over the mock photos: fixed slices, so the browser preview shows the view with real pictures. */
 const themeList = () =>
@@ -96,6 +98,8 @@ const themeList = () =>
     .filter((t) => t.ids.length > 0)
 let importStop = false
 const importListeners = new Set<(done: number, total: number) => void>()
+let exportStop = false
+const exportListeners = new Set<(done: number, total: number) => void>()
 const personIn = (p: (typeof people)[number], i: number) => i % p.every === 0 && !notIn.has(`${p.id} ${rows[i]?.id}`)
 const peopleIn = (id: number) => {
   const i = rows.findIndex((r) => r.id === id)
@@ -181,6 +185,8 @@ export const mock: Api = {
     toggleMaximize: async () => {},
     close: async () => {},
     isMaximized: async () => false,
+    setFullscreen: async () => {},
+    isFullscreen: async () => false,
     onResized: () => () => {},
     setTheme: async () => {},
   },
@@ -353,11 +359,20 @@ export const mock: Api = {
   async renameAlbum(id, name) {
     albums = albums.map((a) => (a.id === id ? { ...a, name } : a))
   },
+  async takeoutAlbums() {
+    // ?takeout: a scan found Google Photos albums (for the prompt that offers to make them).
+    return location.search.includes('takeout') ? [{ title: 'Paris trip', count: 31 }, { title: 'Grandma’s 90th', count: 58 }] : []
+  },
+  async makeTakeoutAlbums(titles) {
+    return titles.length
+  },
   async deleteAlbum(id) {
     albums = albums.filter((a) => a.id !== id)
   },
   async addTags(ids, add) {
+    const added = add.map((tag) => ({ tag, ids: ids.filter((id) => !(tags.get(id) ?? []).some((t) => t.toLowerCase() === tag.toLowerCase())) }))
     ids.forEach((id) => tags.set(id, [...new Set([...(tags.get(id) ?? []), ...add])].sort()))
+    return added.filter((a) => a.ids.length)
   },
   async removeTag(ids, tag) {
     ids.forEach((id) => tags.set(id, (tags.get(id) ?? []).filter((t) => t.toLowerCase() !== tag.toLowerCase())))
@@ -391,6 +406,12 @@ export const mock: Api = {
   async hideTheme(title) {
     hiddenThemes.add(title)
   },
+  async unhideTheme(title) {
+    hiddenThemes.delete(title)
+  },
+  async restoreToTheme(title, ids) {
+    ids.forEach((i) => notIn.delete(`theme ${title} ${i}`))
+  },
   async unhideThemes() {
     const n = hiddenThemes.size
     hiddenThemes.clear()
@@ -414,8 +435,37 @@ export const mock: Api = {
     }
     return { copied: 37, already: 3, failed: [], stopped: false }
   },
+  async importPhotosLibrary(source) {
+    return this.importFolder('', source)
+  },
   async cancelImport() {
     importStop = true
+  },
+  async defaultExportDir() {
+    return '/Users/me/Pictures'
+  },
+  async exportEstimate(ids, o) {
+    const each = o.format === 'original' ? 3_400_000 : o.format === 'png' ? 24_000_000 : [0.15, 0.32, 1][[75, 90, 100].indexOf(o.quality)] * 12_000_000
+    return Math.round(ids.length * each * (o.longEdge ? Math.min(1, (o.longEdge / 4032) ** 2) : 1))
+  },
+  async exportPhotos(ids) {
+    exportStop = false
+    for (let done = 0; done <= ids.length; done++) {
+      if (exportStop) return { written: done, first: '/Users/me/Pictures/IMG_0001.jpg', failed: [], stopped: true }
+      exportListeners.forEach((f) => f(done, ids.length))
+      await wait(120)
+    }
+    return { written: ids.length, first: '/Users/me/Pictures/IMG_0001.jpg', failed: [], stopped: false }
+  },
+  async cancelExport() {
+    exportStop = true
+  },
+  async share(ids, originals) {
+    console.info('share', ids, originals ? 'originals' : 'copies')
+  },
+  onExportProgress(f) {
+    exportListeners.add(f)
+    return () => exportListeners.delete(f)
   },
   onImportProgress(f) {
     importListeners.add(f)
@@ -439,17 +489,27 @@ export const mock: Api = {
     const other = people.find((p) => p.id !== id && p.name?.toLowerCase() === name.toLowerCase())
     if (other) {
       const from = people.find((p) => p.id === id)!
+      gonePeople.set(id, from)
       people.splice(people.indexOf(from), 1)
-      return other.id
+      return { person: other.id, merged: [id] } // the mock's "faces" are whole people
     }
-    people.find((p) => p.id === id)!.name = name
-    return id
+    people.find((p) => p.id === id)!.name = name || null
+    return { person: id, merged: [] }
   },
+  async restorePerson(person, name, hidden, faces) {
+    const back = gonePeople.get(person)
+    if (back && !people.includes(back)) people.push(back)
+    const p = people.find((x) => x.id === person)
+    if (p) Object.assign(p, { name, hidden })
+    faces.forEach((f) => notIn.delete(`${person} ${f}`)) // the mock's faces are the photos Not This Person took
+  },
+  async setEditLabels() {},
   async hidePerson(id, hidden) {
     people.find((p) => p.id === id)!.hidden = hidden
   },
   async removeFromPerson(person, ids) {
     ids.forEach((i) => notIn.add(`${person} ${i}`))
+    return ids
   },
   async places() {
     await wait(80)
@@ -479,7 +539,9 @@ export const mock: Api = {
   },
   async addToAlbum(album, ids) {
     const a = albums.find((x) => x.id === album)!
+    const added = ids.filter((i) => !a.ids.includes(i))
     a.ids = [...new Set([...ids, ...a.ids])]
+    return added
   },
   async removeFromAlbum(album, ids) {
     const a = albums.find((x) => x.id === album)!

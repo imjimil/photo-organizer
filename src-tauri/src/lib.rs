@@ -4,6 +4,9 @@ mod bookmarks;
 mod symbols;
 mod commands;
 mod engine;
+mod share;
+#[cfg(target_os = "macos")]
+mod photokit;
 mod logging;
 mod look;
 #[cfg(target_os = "macos")]
@@ -64,6 +67,8 @@ pub fn run() {
             engine.start_idle_ticker();
             engine.start_sidecar_writer();
             backups::start_daily(&engine, data_dir);
+            let cache = app.path().app_cache_dir()?;
+            std::thread::spawn(move || share::sweep(&cache, share::now()));
             engine.rewatch(app.handle().clone());
             app.manage(engine);
             Ok(())
@@ -73,6 +78,9 @@ pub fn run() {
             commands::set_favorite,
             commands::albums,
             commands::create_album,
+            commands::takeout_albums,
+            commands::import_photos_library,
+            commands::make_takeout_albums,
             commands::rename_album,
             commands::delete_album,
             commands::add_to_album,
@@ -127,6 +135,14 @@ pub fn run() {
             commands::name_person,
             commands::hide_person,
             commands::remove_from_person,
+            commands::restore_person,
+            commands::restore_to_theme,
+            commands::unhide_theme,
+            commands::set_edit_labels,
+            commands::export_estimate,
+            commands::export_photos,
+            commands::cancel_export,
+            commands::share,
             commands::create_smart_album,
             commands::rename_smart_album,
             commands::delete_smart_album,

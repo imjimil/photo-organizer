@@ -11,6 +11,9 @@
   <!-- Keep access to those folders across launches (see src/bookmarks.rs). -->
   <key>com.apple.security.files.bookmarks.app-scope</key>
   <true/>
+  <!-- File ▸ Import from Photos Library…: read originals out of Photos with PhotoKit. -->
+  <key>com.apple.security.personal-information.photos-library</key>
+  <true/>
   <!-- The one-time model download. -->
   <key>com.apple.security.network.client</key>
   <true/>
