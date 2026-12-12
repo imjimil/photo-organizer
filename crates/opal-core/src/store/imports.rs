@@ -1,5 +1,5 @@
 //! File ▸ Import's history: each import, the library folder it copied into, and the content it brought in.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rusqlite::{params, OptionalExtension};
 
@@ -20,15 +20,20 @@ pub struct ImportRow {
     pub source_id: SourceId,
     /// Photos and videos from it still in the library.
     pub count: usize,
+    /// The folder it copied into; None for imports from before this history (nothing of theirs can be removed).
+    pub folder: Option<PathBuf>,
 }
 
-/// Content of an import that some file still holds (gone files don't count; an unplugged drive's still do).
-const LIVE: &str = "EXISTS (SELECT 1 FROM images i WHERE i.content_hash = x.content_hash AND i.deleted_at IS NULL)";
+/// Content of an import still in the library: some file holds it, or it isn't scanned yet (just copied). Gone
+/// files don't count; an unplugged drive's still do.
+const LIVE: &str = "(EXISTS (SELECT 1 FROM images i WHERE i.content_hash = x.content_hash AND i.deleted_at IS NULL)
+                     OR NOT EXISTS (SELECT 1 FROM images i WHERE i.content_hash = x.content_hash))";
 
 impl Store {
-    pub fn begin_import(&self, kind: &str, name: &str, source: &SourceId) -> Result<i64> {
+    /// Starts an import of `kind` named `name`, copying into `folder` inside library folder `source`.
+    pub fn begin_import(&self, kind: &str, name: &str, source: &SourceId, folder: &Path) -> Result<i64> {
         let conn = self.conn();
-        conn.execute("INSERT INTO imports (kind, name, at, source_id) VALUES (?, ?, ?, ?)", params![kind, name.trim(), now(), source.0])?;
+        conn.execute("INSERT INTO imports (kind, name, at, source_id, folder) VALUES (?, ?, ?, ?, ?)", params![kind, name.trim(), now(), source.0, folder.to_string_lossy()])?;
         Ok(conn.last_insert_rowid())
     }
 
@@ -57,10 +62,12 @@ impl Store {
     pub fn imports(&self) -> Result<Vec<ImportRow>> {
         let conn = self.conn();
         let mut q = conn.prepare(&format!(
-            "SELECT m.id, m.kind, m.name, m.at, m.source_id, (SELECT COUNT(*) FROM import_items x WHERE x.import_id = m.id AND {LIVE}) AS n
+            "SELECT m.id, m.kind, m.name, m.at, m.source_id, (SELECT COUNT(*) FROM import_items x WHERE x.import_id = m.id AND {LIVE}) AS n, m.folder
              FROM imports m WHERE n > 0 ORDER BY m.at DESC, m.id DESC"
         ))?;
-        let rows = q.query_map([], |r| Ok(ImportRow { id: r.get(0)?, kind: r.get(1)?, name: r.get(2)?, at: r.get(3)?, source_id: SourceId(r.get(4)?), count: r.get::<_, i64>(5)? as usize }))?;
+        let rows = q.query_map([], |r| {
+            Ok(ImportRow { id: r.get(0)?, kind: r.get(1)?, name: r.get(2)?, at: r.get(3)?, source_id: SourceId(r.get(4)?), count: r.get::<_, i64>(5)? as usize, folder: r.get::<_, Option<String>>(6)?.map(PathBuf::from) })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -69,17 +76,21 @@ impl Store {
         Ok(())
     }
 
-    /// The copies an import made that are still there: its content, in the library folder it copied into
-    /// (a copy moved to another folder, or the same photo elsewhere, is not the import's to remove).
+    /// The copies an import made that are still there: its content, inside the folder it copied into (a copy
+    /// moved elsewhere, or the same photo elsewhere, is not the import's to remove). Empty for imports from before
+    /// this history.
     pub fn import_files(&self, id: i64) -> Result<Vec<(ImageId, PathBuf)>> {
         let conn = self.conn();
+        let folder: Option<String> = conn.query_row("SELECT folder FROM imports WHERE id = ?", [id], |r| r.get(0)).optional()?.flatten();
+        let Some(folder) = folder.map(PathBuf::from) else { return Ok(Vec::new()) };
         let mut q = conn.prepare(
             "SELECT i.id, s.path, i.rel_path FROM import_items x JOIN imports m ON m.id = x.import_id
              JOIN images i ON i.content_hash = x.content_hash AND i.source_id = m.source_id AND i.deleted_at IS NULL
              JOIN sources s ON s.id = i.source_id WHERE x.import_id = ? ORDER BY i.id",
         )?;
         let rows = q.query_map([id], |r| Ok((ImageId(r.get(0)?), PathBuf::from(r.get::<_, String>(1)?).join(r.get::<_, String>(2)?))))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows: Vec<(ImageId, PathBuf)> = rows.collect::<rusqlite::Result<_>>()?;
+        Ok(rows.into_iter().filter(|(_, p)| p.starts_with(&folder)).collect())
     }
 
     /// Forgets a removed import: its history, what Photos and phone imports remembered of its photos (so importing

@@ -28,8 +28,8 @@ let albums: (Album & { ids: number[] })[] = [
 ]
 // Imports: one from the phone, one from Photos, each with some of the demo photos.
 let importBatches: (ImportBatch & { ids: number[] })[] = [
-  { id: 2, kind: 'phone', name: 'Jamie’s iPhone', at: NOW - 3600, count: 24, path: '/Users/me/Pictures/Opal/2026/2026-12-12/IMG_0001.HEIC', ids: rows.slice(0, 24).map((r) => r.id) },
-  { id: 1, kind: 'photos', name: 'Photos Library', at: NOW - 86400 * 9, count: 40, path: '/Users/me/Pictures/Opal/2025/2025-07-14/IMG_2231.JPG', ids: rows.slice(24, 64).map((r) => r.id) },
+  { id: 2, kind: 'phone', name: 'Jamie’s iPhone', at: NOW - 3600, count: 24, path: '/Users/me/Pictures/Opal/2026/2026-12-12/IMG_0001.HEIC', removable: 24, ids: rows.slice(0, 24).map((r) => r.id) },
+  { id: 1, kind: 'photos', name: 'Photos Library', at: NOW - 86400 * 9, count: 40, path: '/Users/me/Pictures/Opal/2025/2025-07-14/IMG_2231.JPG', removable: null, ids: rows.slice(24, 64).map((r) => r.id) },
 ]
 let importTo: ImportTarget = { path: '/Users/me/Pictures/Opal', label: 'Pictures ▸ Opal', chosen: !location.search.includes('firstimport'), online: true }
 const turns = new Map<number, number>()
@@ -131,7 +131,7 @@ async function fakeImport(name: string, kind: ImportBatch['kind']): Promise<Impo
   importStop = false
   const add = (copied: number) => {
     const id = Math.max(0, ...importBatches.map((b) => b.id)) + 1
-    importBatches = [{ id, kind, name, at: Math.floor(Date.now() / 1000), count: copied, path: null, ids: rows.slice(64, 64 + copied).map((r) => r.id) }, ...importBatches]
+    importBatches = [{ id, kind, name, at: Math.floor(Date.now() / 1000), count: copied, path: null, removable: copied, ids: rows.slice(64, 64 + copied).map((r) => r.id) }, ...importBatches]
     return id
   }
   for (let done = 0; done <= 40; done++) {
@@ -485,7 +485,7 @@ export const mock: Api = {
     return { count: 86, bytes: 640e6, already: null, free: 210e9 }
   },
   async imports() {
-    return importBatches.map(({ ids, ...b }) => ({ ...b, count: ids.length }))
+    return importBatches.map(({ ids, ...b }) => ({ ...b, count: ids.length, removable: b.removable === null ? null : ids.length }))
   },
   async renameImport(id, name) {
     importBatches = importBatches.map((b) => (b.id === id ? { ...b, name } : b))

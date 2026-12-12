@@ -453,6 +453,8 @@ export default function App() {
       } else setEta(timeLeft(m, now, s.total))
       if (!s.running) {
         refreshMeta()
+        // An import's photos are counted once the scan has reached them.
+        api.imports().then(setImportBatches, () => {})
         // Looking for Takeout albums walks every folder: once a session, and after a folder is added or imported into.
         if (!takeoutChecked.current) {
           takeoutChecked.current = true
@@ -1134,15 +1136,21 @@ export default function App() {
     await refreshImports()
   }
 
-  /** Moves an import's copies to the Trash, after asking; where they came from keeps the originals. */
+  /** Moves an import's copies to the Trash, after asking; where they came from keeps the originals. An import
+   *  from before Imports existed is only taken off the list: its copies can't be told from what was already there. */
   const removeImport = async (b: ImportBatch) => {
-    const what = b.count === 1 ? 'the photo' : `the ${b.count.toLocaleString()} photos`
+    const bin = isMac ? 'Trash' : 'Recycle Bin'
     const origin = b.kind === 'photos' ? 'in Photos' : b.kind === 'phone' ? `on ${b.name}` : `in ${b.name}`
-    if (!window.confirm(`Move ${what} from “${b.name}” to the ${isMac ? 'Trash' : 'Recycle Bin'}?\n\nThe originals ${origin} aren’t touched. Albums that came with this import go too once they’re empty.`)) return
+    const ask = b.removable
+      ? `Move ${b.removable === 1 ? 'the photo' : `the ${b.removable.toLocaleString()} photos`} from “${b.name}” to the ${bin}?\n\nThe originals ${origin} aren’t touched. Albums that came with this import go too once they’re empty.`
+      : b.removable === null
+        ? `Remove “${b.name}” from Imports?\n\nIt was imported before Opal kept a history, so Opal can’t tell its copies from photos that were already in your library. Nothing is moved to the ${bin}: open the import to see its photos and delete what you don’t want.`
+        : `Remove “${b.name}” from Imports?\n\nIts photos were moved out of the folder it imported into, so nothing is moved to the ${bin}.`
+    if (!window.confirm(ask)) return
     try {
       const n = await api.removeImport(b.id)
       if (view.kind === 'import' && view.id === b.id) goTo({ kind: 'all' })
-      toast(`Moved ${count(n)} to the ${isMac ? 'Trash' : 'Recycle Bin'}`)
+      toast(n ? `Moved ${count(n)} to the ${bin}` : `${b.name} removed from Imports`)
       await Promise.all([refreshImports(), refreshMeta(), api.albums().then(setAlbums)])
     } catch (e) {
       toast(String(e), 6000)
@@ -1569,7 +1577,7 @@ export default function App() {
               { label: 'Rename', icon: 'pencil', run: () => setRenamingImport(b.id) },
               ...(b.path ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(b.path!).catch((err) => toast(String(err))) }] : []),
               'separator',
-              { label: 'Remove Import…', icon: 'trash', danger: true, run: () => void removeImport(b) },
+              { label: b.removable ? 'Remove Import…' : 'Remove from Imports…', icon: 'trash', danger: true, run: () => void removeImport(b) },
             ],
           })
         }

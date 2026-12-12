@@ -135,3 +135,21 @@ fn a_folder_is_surveyed_before_it_is_imported() {
     let bytes = std::fs::metadata(dir.path().join("a.png")).unwrap().len() + std::fs::metadata(dir.path().join("sub/b.png")).unwrap().len();
     assert_eq!(opal_core::library::survey(dir.path()), (2, bytes));
 }
+
+#[test]
+fn photos_moved_to_the_trash_are_imported_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, card) = (dir.path().join("lib"), dir.path().join("card"));
+    write_png(&card.join("a.png"), 8, 8, 2);
+    std::fs::create_dir_all(&lib).unwrap();
+    let store = Store::open_in_memory().unwrap();
+    store.add_source("lib", &lib).unwrap();
+    let src = store.list_sources().unwrap().remove(0);
+    assert_eq!(import(&store, &card, &lib, &CancelToken::new(), &|_, _| {}).unwrap().copied, 1);
+    scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+    for f in files(&lib) {
+        std::fs::remove_file(lib.join(f)).unwrap();
+    }
+    scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
+    assert_eq!(import(&store, &card, &lib, &CancelToken::new(), &|_, _| {}).unwrap().copied, 1);
+}

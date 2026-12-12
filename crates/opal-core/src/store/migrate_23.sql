@@ -5,7 +5,10 @@ CREATE TABLE imports (
     kind TEXT NOT NULL,
     name TEXT NOT NULL,
     at INTEGER NOT NULL,
-    source_id TEXT NOT NULL
+    source_id TEXT NOT NULL,
+    -- The folder it copied into: Remove Import touches nothing outside it. NULL for imports from before this
+    -- history, whose copies can't be told from what was already there.
+    folder TEXT
 );
 CREATE TABLE import_items (
     content_hash TEXT PRIMARY KEY,
@@ -15,8 +18,8 @@ CREATE INDEX idx_import_items ON import_items(import_id);
 -- The import an album came with (Photos' albums), so removing the import takes the album along once it's empty.
 ALTER TABLE albums ADD COLUMN import_id INTEGER;
 
--- backfill: Photos and phone imports made before this history, from what they remembered. Only what sits in an
--- import's day folders (YYYY/YYYY-MM-DD/…) counts: photos_imported also lists what was already in the library.
+-- backfill: Photos and phone imports made before this history, from what they remembered, to browse (never to
+-- remove: photos_imported also lists what was already in the library). Only what sits in day folders counts.
 CREATE TEMP TABLE old_imports AS
 SELECT CASE WHEN p.local_id LIKE 'phone:%' THEN 'phone' ELSE 'photos' END AS kind, p.content_hash, i.source_id, i.added_at
 FROM photos_imported p JOIN images i ON i.content_hash = p.content_hash AND i.deleted_at IS NULL

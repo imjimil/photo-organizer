@@ -558,6 +558,11 @@ impl Store {
             .optional()?)
     }
 
+    /// Content some file in the library holds now (gone files don't count).
+    pub fn hash_present(&self, h: &ContentHash) -> Result<bool> {
+        Ok(self.conn().query_row("SELECT EXISTS(SELECT 1 FROM images WHERE content_hash = ? AND deleted_at IS NULL)", [&h.0], |r| r.get(0))?)
+    }
+
     /// Hashes that already exist in the library (any source, including deleted rows).
     pub fn hash_known(&self, h: &ContentHash) -> Result<bool> {
         Ok(self.conn().query_row("SELECT EXISTS(SELECT 1 FROM images WHERE content_hash = ?)", [&h.0], |r| r.get(0))?)

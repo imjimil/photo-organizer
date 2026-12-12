@@ -63,7 +63,8 @@ fn stem_key(rel: &str) -> String {
 /// Copies one file and returns its content; None when the library or the destination already has it.
 fn copy_in(store: &Store, e: &Entry, to: &Path, seen: &mut HashSet<ContentHash>, stills: &mut HashMap<String, PathBuf>) -> Result<Option<ContentHash>> {
     let h = ContentHash::from_file(&e.abs)?;
-    if store.hash_known(&h)? || !seen.insert(h.clone()) {
+    // What was moved to the Trash or deleted comes in again.
+    if store.hash_present(&h)? || !seen.insert(h.clone()) {
         return Ok(None);
     }
     let name = e.abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -115,10 +116,10 @@ pub fn import_label(from: &Path) -> (&'static str, String) {
     let at = if dcim { from.parent().unwrap_or(from) } else { from };
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
     // A Mac volume: /Volumes/<name>/…
-    let mut parts = from.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
-    if let (Some(root), Some(vol), Some(volume)) = (parts.next(), parts.next(), parts.next()) {
-        if root == "/" && vol == "Volumes" {
-            return ("card", volume);
+    let mut parts = from.components();
+    if let (Some(std::path::Component::RootDir), Some(vol), Some(volume)) = (parts.next(), parts.next(), parts.next()) {
+        if vol.as_os_str() == "Volumes" {
+            return ("card", volume.as_os_str().to_string_lossy().into_owned());
         }
     }
     match name(at) {
@@ -136,7 +137,8 @@ pub fn survey(from: &Path) -> (usize, u64) {
 
 /// Free space on the disk `path` is on, when it can be told.
 pub fn free_space(path: &Path) -> Option<u64> {
-    let path = path.canonicalize().ok()?;
+    // Windows canonical paths start with \\?\ and mount points don't.
+    let path = PathBuf::from(path.canonicalize().ok()?.to_string_lossy().trim_start_matches(r"\\?\"));
     let disks = sysinfo::Disks::new_with_refreshed_list();
     disks.iter().filter(|d| path.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().as_os_str().len()).map(|d| d.available_space())
 }

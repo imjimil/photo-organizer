@@ -129,6 +129,8 @@ export interface ImportBatch {
   count: number
   /** One of its photos, for Show in Finder. */
   path: string | null
+  /** How many files Remove Import moves to the Trash; null for an import from before Imports existed. */
+  removable: number | null
 }
 
 export interface Phone {

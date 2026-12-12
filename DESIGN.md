@@ -123,7 +123,8 @@ never a copy the user moved elsewhere. Albums that came with it (from Photos) go
 again brings the photos back. A photo belongs to the import that first copied it; an import that copied nothing
 leaves no row; a stopped one keeps what it copied. The result toast's Show opens the import. The info panel says
 "Imported from <name>" with the day. Imports made before this history (Photos, iPhone) are listed from what they
-remembered.
+remembered, to browse: their copies can't be told from photos that were already there, so their menu says Remove
+from Imports…, which only takes them off the list. Importing again after Remove Import copies the photos again.
 
 **Phones and cameras over USB.** With one connected, Import first shows a menu: "From <its name>" for each
 (phone icon), then "From a Folder or Card…". Its photos and videos copy into a staging folder in the cache and
