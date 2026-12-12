@@ -147,8 +147,16 @@ impl Store {
         self.set_mark(hashes, "rating", i64::from(stars.min(5)))
     }
 
+    /// A Pick in a burst becomes its cover.
     pub fn set_flag(&self, hashes: &[ContentHash], flag: Flag) -> Result<()> {
-        self.set_mark(hashes, "flag", flag.to_i64())
+        self.set_mark(hashes, "flag", flag.to_i64())?;
+        if flag == Flag::Pick {
+            let conn = self.conn();
+            for h in hashes {
+                conn.execute("UPDATE bursts SET cover = (content_hash = ?1) WHERE burst = (SELECT burst FROM bursts WHERE content_hash = ?1)", [&h.0])?;
+            }
+        }
+        Ok(())
     }
 
     /// Turns each photo by `quarters` (clockwise; negative is counter-clockwise) and queues what reads its

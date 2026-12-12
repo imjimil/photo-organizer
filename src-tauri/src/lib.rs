@@ -114,6 +114,7 @@ pub fn run() {
             commands::restore_backup,
             commands::reveal_backups,
             commands::startup_notice,
+            commands::burst_members,
             commands::set_flag,
             commands::smart_albums,
             commands::add_tags,

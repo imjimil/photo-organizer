@@ -80,6 +80,7 @@ fn row(id: i64, path: &std::path::Path) -> opal_core::store::ImageRow {
     opal_core::store::ImageRow {
         live: None,
         raw: None,
+        burst: 0,
         edit: Default::default(),
         id: opal_core::types::ImageId(id),
         file: ImageFile { source_id: SourceId("s".into()), rel_path: format!("{id}"), content_hash: ContentHash::from_bytes(b"x"), size: 1, mtime: 1, width: None, height: None },

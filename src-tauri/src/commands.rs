@@ -64,6 +64,9 @@ pub struct Card {
     /// For a JPEG a camera wrote beside its RAW: the RAW's path.
     #[serde(skip_serializing_if = "Option::is_none")]
     raw: Option<String>,
+    /// A burst's cover: how many shots it stacks (0, left out, otherwise).
+    #[serde(skip_serializing_if = "is_zero")]
+    burst: u32,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
     /// A video found by one of its moments: that moment in seconds (the viewer starts there).
@@ -115,6 +118,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         flag: r.flag,
         live: r.live.map(|p| p.to_string_lossy().into_owned()),
         raw: r.raw.map(|p| p.to_string_lossy().into_owned()),
+        burst: r.burst,
         matched: vec![],
         at: None,
     }
@@ -177,6 +181,17 @@ pub async fn page(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, offset:
 pub async fn months(engine: Eng<'_>, view: ViewArg) -> Res<Vec<(String, usize)>> {
     let e = engine.inner().clone();
     blocking(move || e.store.months(&view.into()).map_err(s)).await
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Every shot of the burst `id` is the cover of, in the order they were taken.
+#[tauri::command(async)]
+pub fn burst_members(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
+    let row = engine.store.image(ImageId(id)).map_err(s)?.ok_or("Image is no longer in the library")?;
+    Ok(engine.store.burst_members(&row.file.content_hash).map_err(s)?.into_iter().map(|r| card(&engine, r)).collect())
 }
 
 fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
@@ -1427,6 +1442,7 @@ pub struct SettingsDto {
     /// "gentle" | "balanced" | "full"
     index_speed: &'static str,
     xmp_sidecars: bool,
+    stack_bursts: bool,
 }
 
 #[tauri::command(async)]
@@ -1438,6 +1454,7 @@ pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
         use_gpu: get(crate::engine::SETTING_USE_GPU)?.as_deref() == Some("1"),
         index_speed: opal_core::runtime::speed().as_str(),
         xmp_sidecars: get(crate::engine::SETTING_XMP_SIDECARS)?.as_deref() == Some("1"),
+        stack_bursts: get(opal_core::jobs::STACK_BURSTS)?.as_deref() != Some("0"),
     })
 }
 
@@ -1452,6 +1469,10 @@ pub fn set_setting(app: AppHandle, engine: Eng<'_>, key: String, value: String) 
     match key.as_str() {
         "indexOnBattery" => engine.store.set_setting(crate::engine::SETTING_INDEX_ON_BATTERY, flag()?).map_err(s),
         "xmpSidecars" => engine.store.set_setting(crate::engine::SETTING_XMP_SIDECARS, flag()?).map_err(s),
+        "stackBursts" => {
+            engine.store.set_setting(opal_core::jobs::STACK_BURSTS, flag()?).map_err(s)?;
+            opal_core::jobs::refresh_bursts(&engine.store, &engine.config().image_model_id()).map(|_| ()).map_err(s)
+        }
         "people" => {
             let on = flag()?;
             engine.store.set_setting(crate::engine::SETTING_PEOPLE, on).map_err(s)?;

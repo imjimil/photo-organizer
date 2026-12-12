@@ -3301,3 +3301,63 @@ button.stat {
   border-radius: 50%;
   background: var(--label-3);
 }
+
+/* A burst's cover: two card edges along the top say more shots wait behind it. */
+.tile.stacked::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 5px;
+  background: linear-gradient(rgb(255 255 255 / 0.55) 0 2px, rgb(0 0 0 / 0.18) 2px 3px, rgb(255 255 255 / 0.35) 3px 5px);
+  pointer-events: none;
+}
+
+/* Its count: a glass chip that opens the burst in place, and stacks it again. */
+.tile .burst-count {
+  position: absolute;
+  left: 6px;
+  bottom: 5px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px 0 6px;
+  border: 0;
+  border-radius: 10px;
+  color: white;
+  font: 600 11px/1 inherit;
+  font-variant-numeric: tabular-nums;
+  background: rgb(0 0 0 / 0.42);
+  backdrop-filter: blur(12px) saturate(1.4);
+  cursor: default;
+  transition: background var(--t-fast);
+}
+
+.tile .burst-count:hover {
+  background: rgb(0 0 0 / 0.6);
+}
+
+.tile .burst-count.open {
+  background: var(--accent);
+}
+
+.tile .burst-count .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.tile.small .burst-count {
+  left: 3px;
+  bottom: 3px;
+  height: 17px;
+  padding: 0 5px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .tile .burst-count {
+    backdrop-filter: none;
+    background: rgb(0 0 0 / 0.72);
+  }
+}

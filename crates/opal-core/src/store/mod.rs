@@ -26,7 +26,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords. 3: notes and Opal's own values from sidecars.
 pub const META_VERSION: i64 = 4; // 4: Google Takeout sidecars
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql"), include_str!("migrate_21.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql"), include_str!("migrate_21.sql"), include_str!("migrate_22.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -63,7 +63,8 @@ fn first(scope: &str) -> String {
 
 /// Visible = image not deleted, source enabled and online, and not the motion half of a Live Photo (a .MOV
 /// beside a still of the same name: the still stands for both, see `ImageRow::live`).
-const VISIBLE: &str = concat!(
+/// Visible, bursts aside: what a burst is found among, and what it expands to.
+const UNSTACKED: &str = concat!(
     "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
     SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
     live_still!("k"),
@@ -72,6 +73,19 @@ const VISIBLE: &str = concat!(
     " AND EXISTS (SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
     live_still!("k"),
     "))"
+);
+
+/// What the library shows: a burst shows only its cover (while the cover is there).
+const VISIBLE: &str = concat!(
+    "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
+    SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
+    live_still!("k"),
+    ")) AND NOT (",
+    raw_file!("i"),
+    " AND EXISTS (SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
+    live_still!("k"),
+    ")) AND NOT EXISTS (SELECT 1 FROM bursts b WHERE b.content_hash = i.content_hash AND b.cover = 0
+      AND EXISTS (SELECT 1 FROM bursts c JOIN images ci ON ci.content_hash = c.content_hash WHERE c.burst = b.burst AND c.cover = 1 AND ci.deleted_at IS NULL))"
 );
 
 impl From<rusqlite::Error> for Error {
@@ -131,6 +145,8 @@ pub struct ImageRow {
     pub live: Option<PathBuf>,
     /// For a JPEG or HEIC a camera wrote beside its RAW: that RAW (same name, same folder), hidden behind it.
     pub raw: Option<PathBuf>,
+    /// How many shots are stacked behind this one when it is a burst's cover (0 otherwise; see `jobs::bursts`).
+    pub burst: u32,
     pub edit: Edit,
 }
 
@@ -570,6 +586,10 @@ impl Store {
     }
 
     fn image_rows(&self, filter: &str, p: &[&dyn rusqlite::ToSql]) -> Result<Vec<ImageRow>> {
+        self.image_rows_where(VISIBLE, filter, p)
+    }
+
+    fn image_rows_where(&self, visible: &str, filter: &str, p: &[&dyn rusqlite::ToSql]) -> Result<Vec<ImageRow>> {
         let conn = self.conn();
         let sql = format!(
             "SELECT i.id, i.source_id, i.rel_path, i.content_hash, i.size, i.mtime, i.width, i.height, s.path,
@@ -581,13 +601,14 @@ impl Store {
                     COALESCE(k.turns, 0), k.crop, k.adjust,
                     CASE WHEN {still}
                       THEN (SELECT v.rel_path FROM images v WHERE v.source_id = i.source_id AND v.stem = i.stem
-                            AND v.deleted_at IS NULL AND {raw} LIMIT 1) END
+                            AND v.deleted_at IS NULL AND {raw} LIMIT 1) END,
+                    (SELECT COUNT(*) FROM bursts b2 WHERE b2.burst = (SELECT b.burst FROM bursts b WHERE b.content_hash = i.content_hash))
              FROM images i JOIN sources s ON s.id = i.source_id
              LEFT JOIN marks k ON k.content_hash = i.content_hash
              LEFT JOIN media m ON m.content_hash = i.content_hash
              LEFT JOIN thumbs th ON th.content_hash = i.content_hash
              LEFT JOIN favorites f ON f.content_hash = i.content_hash
-             WHERE {VISIBLE} AND {filter}",
+             WHERE {visible} AND {filter}",
             still = live_still!("i"),
             raw = raw_file!("v")
         );
@@ -609,6 +630,7 @@ impl Store {
                 flag: Flag::from_i64(r.get(15)?),
                 live: r.get::<_, Option<String>>(16)?.map(|v| root.join(v)),
                 raw: r.get::<_, Option<String>>(20)?.map(|v| root.join(v)),
+                burst: r.get(21)?,
                 edit: Edit::from_columns(r.get(17)?, r.get(18)?, r.get(19)?),
                 file: ImageFile {
                     source_id: SourceId(r.get(1)?),
@@ -622,6 +644,40 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Photos with a capture time, bursts unstacked, one row per content, in the order they were taken: what
+    /// bursts are found among.
+    pub fn burst_candidates(&self) -> Result<Vec<ImageRow>> {
+        self.image_rows_where(UNSTACKED, &format!("i.taken_at IS NOT NULL AND {} ORDER BY i.taken_at, i.id", first("")), &[])
+    }
+
+    /// Every shot of the burst `h` is in (its cover included), in the order they were taken; empty if none.
+    pub fn burst_members(&self, h: &ContentHash) -> Result<Vec<ImageRow>> {
+        let filter = format!("i.content_hash IN (SELECT content_hash FROM bursts WHERE burst = (SELECT burst FROM bursts WHERE content_hash = ?)) AND {} ORDER BY {WHEN}, i.id", first(""));
+        self.image_rows_where(UNSTACKED, &filter, &[&h.0])
+    }
+
+    /// The camera (make and model) of every content that names one.
+    pub fn cameras(&self) -> Result<std::collections::HashMap<ContentHash, String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT content_hash, COALESCE(make, '') || '|' || COALESCE(model, '') FROM media WHERE make IS NOT NULL OR model IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((ContentHash(r.get(0)?), r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces every burst: each is its shots and which of them is the cover.
+    pub fn put_bursts(&self, bursts: &[(Vec<ContentHash>, usize)]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM bursts", [])?;
+        for (shots, cover) in bursts {
+            for (i, h) in shots.iter().enumerate() {
+                tx.execute("INSERT OR IGNORE INTO bursts (content_hash, burst, cover) VALUES (?, ?, ?)", params![h.0, shots[0].0, i == *cover])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn images_for_hash(&self, h: &ContentHash) -> Result<Vec<ImageRow>> {
@@ -643,8 +699,9 @@ impl Store {
         Ok(self.conn().query_row("SELECT width, height FROM thumbs WHERE content_hash = ?", [&h.0], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
     }
 
+    /// One row by id, also when it waits behind a burst's cover (it was opened from the burst).
     pub fn image(&self, id: ImageId) -> Result<Option<ImageRow>> {
-        Ok(self.image_rows("i.id = ?", &[&id.0])?.pop())
+        Ok(self.image_rows_where(UNSTACKED, "i.id = ?", &[&id.0])?.pop())
     }
 
     /// One page of a view: one row per distinct content (its lowest visible id; within a folder view,

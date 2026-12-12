@@ -38,7 +38,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   const crop = crops.get(r.id) ?? null
   if (crop) Object.assign(c, { width: Math.round(c.fullWidth * crop[2]), height: Math.round(c.fullHeight * crop[3]), fullWidth: Math.round(c.fullWidth * crop[2]), fullHeight: Math.round(c.fullHeight * crop[3]) })
   const adjust = adjusts.get(r.id)
-  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), ...(r.id === rows[2]?.id && { raw: '/demo/DSC_0042.NEF' }), live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
+  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), ...(r.id === rows[2]?.id && { raw: '/demo/DSC_0042.NEF' }), ...(r.id === rows[4]?.id && { burst: 4 }), live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
 let status: IndexStatus = { running: true, phase: 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }
@@ -69,7 +69,7 @@ let failed = rows.slice(100, 103).map((r, i) => ({
   stage: (['reading', 'looking', 'looking'] as const)[i],
   reason: ['The file is not a valid image', 'Image is too small (1 × 1)', 'Unsupported color format'][i],
 }))
-const settings: Settings = { indexOnBattery: true, people: true, useGpu: false, indexSpeed: 'balanced', xmpSidecars: false }
+const settings: Settings = { indexOnBattery: true, people: true, useGpu: false, indexSpeed: 'balanced', xmpSidecars: false, stackBursts: true }
 /** Who is in which photo: person p is in every row whose index is a multiple of `every`. */
 const people = [
   { id: 1, name: 'Maya' as string | null, hidden: false, every: 3 },
@@ -322,6 +322,12 @@ export const mock: Api = {
   async openDefault() {},
   async logClient(message: string) {
     console.warn(message)
+  },
+  async burstMembers(id) {
+    const at = rows.findIndex((r) => r.id === id)
+    // The demo burst: its cover and three shots that are copies of the next rows under other ids.
+    const cover = card(rows[at])
+    return [cover, ...rows.slice(at + 1, at + 4).map((r, i) => ({ ...card(r), id: 9000 + i, burst: 4, taken: cover.taken, mtime: cover.mtime }))]
   },
   async displayImage(id) {
     return rows.find((x) => x.id === id)?.thumb ?? ''

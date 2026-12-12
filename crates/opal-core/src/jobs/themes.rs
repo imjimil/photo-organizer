@@ -49,6 +49,7 @@ pub fn refresh_themes(store: &Store, look: &dyn ImageTextEmbedder, meaning: &dyn
         .collect();
     store.put_themes(&themes_basis(look.model_id(), meaning.model_id()), &themes)?;
     refresh_pets(store, look)?;
+    super::bursts::refresh_bursts(store, look.model_id())?;
     Ok(themes.len())
 }
 

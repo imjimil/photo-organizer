@@ -19,6 +19,9 @@ interface Props {
   selection: Set<number>
   hiddenId: number | null
   showWhy: boolean
+  /** The burst opened in place (its cover's id), and opening or closing one. */
+  openBurst?: number | null
+  onBurst?: (card: Card) => void
   scroller: RefObject<HTMLDivElement | null>
   onTile: (index: number, e: MouseEvent<HTMLElement>) => void
   onOpen: (index: number, el: HTMLElement) => void
@@ -303,6 +306,8 @@ export function Grid(p: Props) {
             selected={p.selection.has(c.id)}
             hidden={c.id === p.hiddenId}
             showWhy={p.showWhy}
+            burstOpen={c.id === p.openBurst}
+            onBurst={p.onBurst}
             onTile={p.onTile}
             onOpen={p.onOpen}
             onToggle={p.onToggle}
@@ -432,6 +437,8 @@ interface TileProps {
   selected: boolean
   hidden: boolean
   showWhy: boolean
+  burstOpen: boolean
+  onBurst?: Props['onBurst']
   onTile: Props['onTile']
   onOpen: Props['onOpen']
   onToggle: Props['onToggle']
@@ -439,14 +446,14 @@ interface TileProps {
   onContext: Props['onContext']
 }
 
-const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, showWhy, onTile, onOpen, onToggle, onFavorite, onContext }: TileProps) {
+const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, showWhy, burstOpen, onBurst, onTile, onOpen, onToggle, onFavorite, onContext }: TileProps) {
   const [loaded, setLoaded] = useState(false)
   // Large tiles ask for the original once the thumbnail is up: a 2× tile from a small thumbnail looks soft.
   const [sharp, setSharp] = useState(false)
   const small = box.width < 120 || box.height < 90
   return (
     <div
-      className={['tile', selected && 'selected', hidden && 'hidden', feature && 'feature', small && 'small', card.flag === 'reject' && 'rejected'].filter(Boolean).join(' ')}
+      className={['tile', selected && 'selected', hidden && 'hidden', feature && 'feature', small && 'small', card.flag === 'reject' && 'rejected', card.burst && !burstOpen && 'stacked'].filter(Boolean).join(' ')}
       style={{ top: box.top, left: box.left, width: box.width, height: box.height }}
       tabIndex={0}
       role="button"
@@ -494,6 +501,22 @@ const Tile = memo(function Tile({ card, box, index, feature, selected, hidden, s
       )}
       {small && card.favorite && <Icon name="heart" filled className="fav-mark" />}
       {!small && <Marks card={card} />}
+      {!!card.burst && onBurst && (
+        <button
+          className={burstOpen ? 'burst-count open' : 'burst-count'}
+          tabIndex={-1}
+          aria-label={burstOpen ? 'Stack the burst again' : `Show all ${card.burst} shots of this burst`}
+          title={burstOpen ? 'Stack Again' : `Burst: ${card.burst} shots`}
+          onClick={(e) => {
+            e.stopPropagation()
+            onBurst(card)
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <Icon name="album" />
+          {burstOpen ? (small ? '' : 'Stack') : card.burst}
+        </button>
+      )}
       {card.raw && !card.live && !small && (
         <span className="duration" aria-label="RAW and JPEG">
           RAW

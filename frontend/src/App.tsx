@@ -1,3 +1,4 @@
+import { expandBurst, type OpenBurst } from './lib/bursts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { api, fullPath, isMac, revealLabel, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { timeLeft } from './lib/eta'
@@ -187,9 +188,10 @@ export default function App() {
   /** The tag whose photos are showing (its query, exactly). */
   const openTagged = searching ? (tags.find(([t]) => tagQuery(t) === query.trim())?.[0] ?? null) : null
   const grouped = !searching && !similarTo && sort.kind === 'newest' && (view.kind === 'all' || view.kind === 'folder' || view.kind === 'recent')
+  const [openBurst, setOpenBurst] = useState<OpenBurst | null>(null)
   const shown = useMemo(
-    () => (similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards),
-    [similarTo, searching, result, grouped, cards],
+    () => expandBurst(similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards, openBurst),
+    [similarTo, searching, result, grouped, cards, openBurst],
   )
 
   const toggleSidebar = useCallback(() => {
@@ -248,6 +250,16 @@ export default function App() {
     setToastAction(action)
     window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
   }, [])
+  const toggleBurst = useCallback(
+    (c: Card) => {
+      if (openBurst?.id === c.id) return setOpenBurst(null)
+      api.burstMembers(c.id).then(
+        (members) => setOpenBurst(members.length > 1 ? { id: c.id, members } : null),
+        (e) => toast(String(e)),
+      )
+    },
+    [openBurst, toast],
+  )
   const copyDiagnostics = useCallback(
     () =>
       api
@@ -1883,6 +1895,8 @@ export default function App() {
               selection={selection}
               hiddenId={viewer ? (shown[viewer.index]?.id ?? null) : null}
               showWhy={searching}
+              openBurst={openBurst?.id ?? null}
+              onBurst={toggleBurst}
               scroller={scroller}
               onTile={onTile}
               onOpen={(i) => openAt(i)}
@@ -1989,10 +2003,18 @@ export default function App() {
           settings={prefs}
           onSetting={(key, value) => {
             setPrefs((x) => x && { ...x, [key]: value })
-            api.setSetting(key, value).catch((e) => {
-              toast(String(e))
-              api.settings().then(setPrefs, () => {})
-            })
+            api
+              .setSetting(key, value)
+              .then(() => {
+                if (key === 'stackBursts') {
+                  setOpenBurst(null)
+                  void load(view, true, 0, sort, Math.max(cards.length, PAGE))
+                }
+              })
+              .catch((e) => {
+                toast(String(e))
+                api.settings().then(setPrefs, () => {})
+              })
           }}
           system={system}
           downloading={download.running}

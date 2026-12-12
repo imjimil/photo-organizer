@@ -189,6 +189,20 @@ The Mac has no "Use the Neural Engine and GPU" switch. With these models, Core M
 and measures no faster than the CPU. A saved "on" from an earlier version is ignored there. Windows keeps
 DirectML.
 
+## Bursts
+
+Shots from one camera (same make and model), 2 seconds or less apart, that look alike (image cosine ≥ 0.92)
+are a burst. They stack behind one cover, found again whenever indexing finishes new photos.
+
+- **Cover:** the shot marked Pick (picking another makes it the cover at once), else the sharpest (variance of
+  the Laplacian at 512 px). If the cover is deleted, the rest show again.
+- **Grid:** the cover has two card edges along its top and a glass chip with the count. Clicking the chip opens
+  the burst in place, its shots in the order taken. The chip, now in the accent color, reads Stack and closes it.
+  To choose the best one, select two to four and Compare.
+- **Elsewhere:** hidden shots aren't counted or searched. A shot opened from an open burst can be viewed,
+  marked and exported like any other.
+- **Settings ▸ Library ▸ Stack bursts:** on by default. Off shows every shot.
+
 ## RAW+JPEG pairs
 
 A camera set to RAW+JPEG writes `DSC_0001.NEF` and `DSC_0001.JPG` side by side. They're one photo, by the same

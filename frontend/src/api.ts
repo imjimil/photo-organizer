@@ -58,6 +58,8 @@ export interface Card {
   live?: string | null
   /** For a JPEG a camera wrote beside its RAW: the RAW's path (the viewer can show it). */
   raw?: string
+  /** A burst's cover: how many shots it stacks. */
+  burst?: number
   /** A video found by one of its moments: that moment, in seconds. */
   at?: number
   /** `[x, y, w, h]` of the turned picture, when cropped. */
@@ -285,6 +287,7 @@ export interface Settings {
   indexSpeed: IndexSpeed
   /** Keep ratings, tags, notes and people in XMP sidecar files beside the photos. */
   xmpSidecars: boolean
+  stackBursts: boolean
 }
 
 export interface ModelInfo {
@@ -362,6 +365,8 @@ export interface Api {
   /** A path the web view can show for this image: the original, or a JPEG copy made on first use. */
   /** With `whole`, an edited photo comes turned but not cropped (for changing the crop). */
   displayImage(id: number, whole?: boolean, raw?: boolean): Promise<string>
+  /** Every shot of the burst `id` is the cover of, in the order they were taken. */
+  burstMembers(id: number): Promise<Card[]>
   /** Crops a photo (`[x, y, w, h]` of the turned picture) or shows it whole (`null`); returns its new card. */
   setCrop(id: number, crop: [number, number, number, number] | null): Promise<Card>
   /** Sets light and color (`[light, contrast, color, warmth]`, each −1 to 1); returns the new card. */
@@ -499,6 +504,7 @@ const tauri: Api = {
   imageDetail: (id) => invoke('image_detail', { id }),
   textLines: (id) => invoke('text_lines', { id }),
   displayImage: (id, whole, raw) => invoke('display_image', { id, whole: whole ?? false, raw: raw ?? false }),
+  burstMembers: (id) => invoke('burst_members', { id }),
   setCrop: (id, crop) => invoke('set_crop', { id, crop }),
   setAdjust: (id, adjust) => invoke('set_adjust', { id, adjust }),
   openDefault: (id) => invoke('open_default', { id }),

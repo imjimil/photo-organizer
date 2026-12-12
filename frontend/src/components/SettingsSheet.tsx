@@ -236,6 +236,7 @@ function LibraryPage(p: Props) {
         </div>
       </Group>
 
+      <BurstsGroup {...p} />
       <SidecarGroup {...p} />
       <BackupsGroup />
     </>
@@ -244,6 +245,18 @@ function LibraryPage(p: Props) {
 
 /** How often the sidecar row asks how many files are left to write. */
 const SIDECAR_POLL_MS = 700
+
+function BurstsGroup(p: Props) {
+  return (
+    <Group title="Bursts">
+      <div className="list">
+        <Row title="Stack bursts" detail="Shots from one camera a moment apart that look alike show as one photo: your Pick, else the sharpest. Click the count on it to see them all.">
+          <Switch label="Stack bursts" checked={p.settings?.stackBursts ?? true} disabled={!p.settings} onChange={(v) => p.onSetting('stackBursts', v)} />
+        </Row>
+      </div>
+    </Group>
+  )
+}
 
 function SidecarGroup(p: Props) {
   const on = p.settings?.xmpSidecars ?? false
