@@ -63,6 +63,9 @@ pub struct Card {
     live: Option<String>,
     /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
     matched: Vec<&'static str>,
+    /// A video found by one of its moments: that moment in seconds (the viewer starts there).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<f64>,
 }
 
 fn card(e: &Engine, r: ImageRow) -> Card {
@@ -109,6 +112,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         flag: r.flag,
         live: r.live.map(|p| p.to_string_lossy().into_owned()),
         matched: vec![],
+        at: None,
     }
 }
 
@@ -747,6 +751,14 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
             }
             let Some(row) = e.store.image(h.image_id).map_err(s)? else { continue };
             let mut c = card(&e, row);
+            if let Some(t) = h.at {
+                // The tile shows the moment that matched, made once beside the thumbnails.
+                let frame = e.thumbs.join(format!("{}@{:.1}.jpg", h.content_hash.0, t));
+                if frame.exists() || opal_core::library::decode::video_frame_at(std::path::Path::new(&c.path), t, Some(512)).ok().and_then(|f| f.to_rgb8().save(&frame).ok()).is_some() {
+                    c.thumb = frame.to_string_lossy().into_owned();
+                }
+                c.at = Some(t);
+            }
             let k = &h.kinds;
             c.matched = [(k.exact || k.fts, "words"), (k.text_vec, "meaning"), (k.image_vec, "look")]
                 .into_iter()

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::filters::passes;
-use super::{rrf, SearchMode, SearchPlan};
+use super::{rrf, Kind, SearchMode, SearchPlan};
 use crate::embed::{ImageTextEmbedder, TextEmbedder};
 use crate::error::{Error, Result};
 use crate::models::FusionWeights;
@@ -30,6 +30,8 @@ pub struct Hit {
     pub rel_path: String,
     pub score: f32,
     pub kinds: MatchKinds,
+    /// For a video found by one of its moments: that moment, in seconds.
+    pub at: Option<f64>,
 }
 
 pub struct SearchEngine<'a> {
@@ -51,6 +53,31 @@ impl SearchEngine<'_> {
             Err(Error::NotFound(_)) => Ok(vec![]),
             Err(e) => Err(e),
         }
+    }
+
+    /// What looks like `q`: photos by their vector, videos by their poster or their best moment, whichever is
+    /// closer; a video's winning moment goes into `moments`.
+    fn looks(&self, q: &[f32], k: usize, moments: &mut HashMap<ContentHash, f64>) -> Result<Vec<ContentHash>> {
+        let model = self.image_text.model_id();
+        let mut all: Vec<(ContentHash, f32, Option<f64>)> = match self.store.knn(VecKind::Image, model, q, k) {
+            Ok(v) => v.into_iter().map(|(h, s)| (h, s, None)).collect(),
+            Err(Error::NotFound(_)) => vec![],
+            Err(e) => return Err(e),
+        };
+        all.extend(self.store.frame_matches(model, q, k)?.into_iter().map(|(h, t, s)| (h, s, Some(t))));
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (h, _, t) in all {
+            if seen.insert(h.clone()) {
+                if let Some(t) = t {
+                    moments.insert(h.clone(), t);
+                }
+                out.push(h);
+            }
+        }
+        out.truncate(k);
+        Ok(out)
     }
 
     pub fn search(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
@@ -90,11 +117,12 @@ impl SearchEngine<'_> {
             hashes(self.store.fts(&q, exact_depth)?)
         };
         let (mut fts, mut text_vec, mut image_vec) = (vec![], vec![], vec![]);
+        let mut moments: HashMap<ContentHash, f64> = HashMap::new();
         if let Some((tq, iq)) = vectors {
             let words = plan.meaning_text.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect();
             fts = hashes(self.store.fts(&FtsQuery { words, any_word: true, ..Default::default() }, depth)?);
             text_vec = self.knn(VecKind::TextQuote, self.text.model_id(), tq, depth)?;
-            image_vec = self.knn(VecKind::Image, self.image_text.model_id(), iq, depth)?;
+            image_vec = self.looks(iq, depth, &mut moments)?;
         }
         let exhausted = exact.len() < exact_depth && [&fts, &text_vec, &image_vec].iter().all(|l| l.len() < depth);
         let w = self.weights;
@@ -114,7 +142,7 @@ impl SearchEngine<'_> {
                 passing.insert(h.clone(), rows);
             }
             for (id, rel_path) in &passing[&h] {
-                hits.push(Hit { image_id: id.clone(), content_hash: h.clone(), rel_path: rel_path.clone(), score, kinds: kinds.clone() });
+                hits.push(Hit { image_id: id.clone(), content_hash: h.clone(), rel_path: rel_path.clone(), score, kinds: kinds.clone(), at: moments.get(&h).copied() });
             }
         }
         hits.sort_by_key(|h| !h.kinds.exact); // stable: exact matches first, fused order within
@@ -127,7 +155,8 @@ impl SearchEngine<'_> {
         let facts = if plan.camera.is_some() || plan.place.is_some() { self.store.facts(h)? } else { None };
         let tags = if plan.tags.is_empty() { vec![] } else { self.store.tags_for(h)? };
         let people = if plan.people.is_empty() { vec![] } else { self.store.people_in(h)? };
-        let rows = self.store.images_for_hash(h)?.into_iter().filter(|r| passes(plan, r, &ocr, facts.as_ref(), &tags, &people));
+        let pet = plan.kinds.contains(&Kind::Pet) && self.store.pet_of(h)?.is_some();
+        let rows = self.store.images_for_hash(h)?.into_iter().filter(|r| passes(plan, r, &ocr, facts.as_ref(), &tags, &people, pet));
         Ok(rows.map(|r| (r.id, r.file.rel_path)).collect())
     }
 }
@@ -145,8 +174,9 @@ pub fn filter_only(store: &Store, plan: &SearchPlan, limit: usize) -> Result<Vec
         let facts = if plan.camera.is_some() || plan.place.is_some() { store.facts(&h)? } else { None };
         let tags = if plan.tags.is_empty() { vec![] } else { store.tags_for(&h)? };
         let people = if plan.people.is_empty() { vec![] } else { store.people_in(&h)? };
-        if passes(plan, &row, &ocr_cache[&h], facts.as_ref(), &tags, &people) {
-            hits.push(Hit { image_id: row.id, content_hash: h, rel_path: row.file.rel_path, score: 0.0, kinds: MatchKinds::default() });
+        let pet = plan.kinds.contains(&Kind::Pet) && store.pet_of(&h)?.is_some();
+        if passes(plan, &row, &ocr_cache[&h], facts.as_ref(), &tags, &people, pet) {
+            hits.push(Hit { image_id: row.id, content_hash: h, rel_path: row.file.rel_path, score: 0.0, kinds: MatchKinds::default(), at: None });
             if hits.len() == limit {
                 break;
             }

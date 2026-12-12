@@ -22,6 +22,52 @@ fn flag(name: &str) -> bool {
     std::env::args().any(|a| a == name)
 }
 
+/// Precision and recall of Pets (and of dog vs cat) at a range of margins, against `{rel_path, dog, cat}` lines.
+fn pets_report(store: &Store, look: &dyn opal_core::embed::ImageTextEmbedder, truth: &std::path::Path) -> opal_core::error::Result<()> {
+    use opal_core::pets::{classify, Pet, PROMPTS};
+    use opal_core::types::VecKind;
+    #[derive(serde::Deserialize)]
+    struct T {
+        rel_path: String,
+        dog: bool,
+        cat: bool,
+    }
+    let want: std::collections::HashMap<String, (bool, bool)> = std::fs::read_to_string(truth)?.lines().filter_map(|l| serde_json::from_str::<T>(l).ok()).map(|t| (t.rel_path, (t.dog, t.cat))).collect();
+    let prompts: Vec<Vec<f32>> = PROMPTS.iter().map(|(p, _)| look.embed_text(p)).collect::<opal_core::error::Result<_>>()?;
+    let mut photos = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = store.vectors_after(VecKind::Image, look.model_id(), after, 500)?;
+        let Some(last) = page.last() else { break };
+        after = last.0;
+        for (_, h, v) in page {
+            for r in store.images_for_hash(&h)? {
+                if let Some(&t) = want.get(&r.file.rel_path) {
+                    photos.push((v.clone(), t));
+                }
+            }
+        }
+    }
+    let pets = photos.iter().filter(|(_, (d, c))| *d || *c).count();
+    println!("pets: {} photos, {pets} with a dog or a cat", photos.len());
+    println!("{:>7} {:>9} {:>7} {:>11}", "margin", "precision", "recall", "kind right");
+    for m in [-0.02f32, -0.01, 0.0, 0.005, 0.01, 0.015, 0.02, 0.03, 0.04] {
+        let (mut tp, mut fp, mut right) = (0, 0, 0);
+        for (v, (d, c)) in &photos {
+            if let Some(p) = classify(v, &prompts, m) {
+                if *d || *c {
+                    tp += 1;
+                    right += usize::from((p == Pet::Dog && *d) || (p == Pet::Cat && *c));
+                } else {
+                    fp += 1;
+                }
+            }
+        }
+        println!("{m:>7.3} {:>9.3} {:>7.3} {:>11.3}", tp as f64 / (tp + fp).max(1) as f64, tp as f64 / pets.max(1) as f64, right as f64 / tp.max(1) as f64);
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
@@ -55,6 +101,9 @@ fn run() -> opal_core::error::Result<ExitCode> {
     drop(image); // the app frees the image tower after indexing; search needs only the text towers
     let image_text = load_image_text_embedder(&cfg, &models_dir)?;
 
+    if let Some(truth) = arg("--pets") {
+        pets_report(&store, image_text.as_ref(), &PathBuf::from(truth))?;
+    }
     let engine = SearchEngine { store: &store, text: text.as_ref(), image_text: image_text.as_ref(), weights: cfg.fusion };
     let report = run_eval(&engine, &load_queries(&eval_dir)?, &load_labels(&eval_dir)?)?;
     println!("{:<5} {:<8} {:>7} {:>8} {:>6} {:>7}", "id", "kind", "nDCG10", "Rec20", "MRR", "ms");

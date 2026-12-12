@@ -1,5 +1,5 @@
 //! Plain language that means a filter: dates ("last summer", "in march", "2019"), kinds ("videos",
-//! "screenshots", "raw photos") and cameras ("taken with the X100V"). Everything else stays search text.
+//! "screenshots", "raw photos", "pets") and cameras ("taken with the X100V"). Everything else stays search text.
 use chrono::{Datelike, Duration, NaiveDate};
 use serde::Serialize;
 
@@ -11,6 +11,8 @@ pub enum Kind {
     Video,
     Screenshot,
     Raw,
+    /// Dogs and cats (`crate::pets`).
+    Pet,
 }
 
 /// One reading, shown as a chip: `label` is what Opal understood, `text` the words it came from.
@@ -172,6 +174,7 @@ pub(crate) fn read(w: &[String], original: &[String], today: NaiveDate) -> Optio
         "screen" if matches!(at(1), Some("shot" | "shots")) => Some((2, Kind::Screenshot, "Screenshots")),
         "raw" | "raws" => Some((if matches!(at(1), Some("photo" | "photos" | "files" | "images" | "pictures")) { 2 } else { 1 }, Kind::Raw, "RAW")),
         "photo" | "photos" | "picture" | "pictures" | "pic" | "pics" => Some((1, Kind::Photo, "Photos")),
+        "pet" | "pets" => Some((1, Kind::Pet, "Pets")),
         _ => None,
     };
     if let Some((n, k, label)) = kind {

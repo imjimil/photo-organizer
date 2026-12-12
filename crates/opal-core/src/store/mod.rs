@@ -26,7 +26,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords. 3: notes and Opal's own values from sidecars.
 pub const META_VERSION: i64 = 4; // 4: Google Takeout sidecars
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -435,6 +435,12 @@ impl Store {
     }
 
     /// The path (in its source) of every visible content's first file.
+    /// How many visible photos show a pet (copies counted once, as in [`Store::visible_paths`]).
+    pub fn pet_count(&self) -> Result<usize> {
+        let sql = format!("SELECT COUNT(*) FROM images i JOIN sources s ON s.id = i.source_id JOIN pets p ON p.content_hash = i.content_hash WHERE {VISIBLE} AND {}", first(""));
+        Ok(self.conn().query_row(&sql, [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
     pub fn visible_paths(&self) -> Result<Vec<String>> {
         let conn = self.conn();
         let sql = format!("SELECT i.rel_path FROM images i JOIN sources s ON s.id = i.source_id WHERE {VISIBLE} AND {}", first(""));
@@ -844,7 +850,7 @@ impl Store {
             for t in tables {
                 tx.execute(&format!("DELETE FROM {t} WHERE rowid IN (SELECT id FROM hashes WHERE orphaned_at <= ?1)"), [cutoff])?;
             }
-            for t in ["ocr", "fts_text", "media", "thumbs", "stage_status", "faces", "theme_items"] {
+            for t in ["ocr", "fts_text", "media", "thumbs", "stage_status", "faces", "theme_items", "frames"] {
                 tx.execute(&format!("DELETE FROM {t} WHERE content_hash IN ({gone})"), [cutoff])?;
             }
             // Unnamed people left with no faces are gone (a name is kept: it is the user's).

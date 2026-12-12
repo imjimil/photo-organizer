@@ -109,6 +109,20 @@ impl Drop for Scratch {
 
 /// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
 /// Light and color are left out: the models read what is in the photo, not how it is shown.
+/// Up to `n` frames of a video written as JPEGs in `dir`, with their times; none if it can't be read.
+fn frame_files(w: &WorkItem, n: usize, max_edge: Option<u32>, dir: &std::path::Path) -> Vec<(f64, std::path::PathBuf)> {
+    let _ = std::fs::create_dir_all(dir);
+    let frames = crate::library::decode::video_frames(&w.abs_path, n, max_edge).unwrap_or_default();
+    frames
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, (t, img))| {
+            let p = dir.join(format!("{}-{i}.jpg", w.content_hash.0));
+            img.to_rgb8().save(&p).ok().map(|_| (t, p))
+        })
+        .collect()
+}
+
 fn upright(w: &WorkItem, dir: &std::path::Path) -> Result<std::path::PathBuf> {
     let edit = crate::store::Edit { adjust: [0.0; 4], ..w.edit };
     if edit.is_none() {
@@ -133,10 +147,19 @@ impl Tier1<'_> {
         let mut meter = self.meter(Stage::Ocr, work.len(), on_progress);
         for chunk in work.chunks(OCR_CHUNK) {
             self.wait(cancel, &meter)?;
-            // Text recognition reads still images; a video has no words to read here.
+            // A video's words are read from 3 of its frames (none where frames can't be taken: Windows).
             let (videos, chunk): (Vec<&WorkItem>, Vec<&WorkItem>) = chunk.iter().partition(|w| crate::library::is_video(&w.abs_path));
             for w in &videos {
-                self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), "")?;
+                let mut lines: Vec<String> = Vec::new();
+                for (_, f) in frame_files(w, 3, Some(1600), &scratch.0) {
+                    for l in self.ocr.recognize(&f).map(|t| t.text).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()) {
+                        if !lines.iter().any(|x| x == l) {
+                            lines.push(l.to_string()); // a caption on screen through the clip counts once
+                        }
+                    }
+                    let _ = std::fs::remove_file(f);
+                }
+                self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), &lines.join("\n"))?;
                 self.store.put_ocr_lines(&w.content_hash, &[])?;
                 self.store.mark_done(Stage::Ocr, &w.content_hash, self.ocr.engine_id())?;
             }
@@ -187,6 +210,9 @@ impl Tier1<'_> {
                 match r {
                     Ok(v) => {
                         self.store.put_vector(VecKind::Image, self.image.model_id(), &w.content_hash, &v)?;
+                        if crate::library::is_video(&w.abs_path) {
+                            self.embed_frames(w, &scratch.0)?;
+                        }
                         self.store.mark_done(Stage::ImageEmbed, &w.content_hash, self.image.model_id())?;
                         ok += 1;
                     }
@@ -207,6 +233,18 @@ impl Tier1<'_> {
         }
         tracing::info!(?stats, degraded_ocr = self.ocr.degraded(), "tier 1 finished");
         Ok(stats)
+    }
+
+    /// Looks at up to 8 moments of a video, so search finds it by its best one. A frame that can't be read is
+    /// skipped; the video already has its poster's vector.
+    fn embed_frames(&self, w: &WorkItem, scratch: &std::path::Path) -> Result<()> {
+        let files = frame_files(w, 8, Some(512), scratch);
+        let paths: Vec<_> = files.iter().map(|(_, p)| p.as_path()).collect();
+        let frames: Vec<(f64, Vec<f32>)> = files.iter().zip(self.image.embed_images(&paths)).filter_map(|((t, _), r)| r.ok().map(|v| (*t, v))).collect();
+        for (_, p) in &files {
+            let _ = std::fs::remove_file(p);
+        }
+        self.store.put_frames(self.image.model_id(), &w.content_hash, &frames)
     }
 
     /// Finds the faces in each photo, keeps them with a small picture of each, then groups them into people.

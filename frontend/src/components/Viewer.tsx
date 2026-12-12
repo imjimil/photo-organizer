@@ -485,7 +485,7 @@ export function Viewer(p: Props) {
             <video
               key={card.id}
               className="viewer-img viewer-video"
-              src={api.src(card.path)}
+              src={api.src(card.path) + (card.at ? `#t=${card.at.toFixed(1)}` : '')}
               poster={api.src(card.thumb)}
               controls
               autoPlay

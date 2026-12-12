@@ -54,6 +54,8 @@ export interface Card {
   matched: Matched[]
   /** For a Live Photo's still, its motion (a .MOV beside it). */
   live?: string | null
+  /** A video found by one of its moments: that moment, in seconds. */
+  at?: number
   /** `[x, y, w, h]` of the turned picture, when cropped. */
   crop?: [number, number, number, number] | null
   /** `[light, contrast, color, warmth]`, each −1 to 1; absent when as taken. */
@@ -86,7 +88,7 @@ export type View =
   | { kind: 'themes' }
   | { kind: 'people' }
 
-export type MediaType = 'video' | 'screenshot' | 'raw'
+export type MediaType = 'video' | 'screenshot' | 'raw' | 'pet'
 
 export interface ImportReport {
   copied: number

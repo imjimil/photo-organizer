@@ -11,17 +11,16 @@ fn is_kind(rel: &str, kind: Kind) -> bool {
         Kind::Raw => path.extension().and_then(|e| e.to_str()).is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())),
         // macOS "Screenshot 2024-…", Windows "Screenshot 2024-…", Android "Screenshot_2024…", "Screen Shot" (older macOS).
         Kind::Screenshot => name.contains("screenshot") || name.contains("screen shot"),
+        Kind::Pet => false, // read from the photo, not its name: see `passes`
     }
 }
 
 /// How many photos of each media type besides plain photos the library holds; types it has none of are left out.
 pub fn kind_counts(store: &crate::store::Store) -> crate::error::Result<Vec<(Kind, usize)>> {
     let paths = store.visible_paths()?;
-    Ok([Kind::Video, Kind::Screenshot, Kind::Raw]
-        .into_iter()
-        .map(|k| (k, paths.iter().filter(|p| is_kind(p, k)).count()))
-        .filter(|(_, n)| *n > 0)
-        .collect())
+    let mut out: Vec<(Kind, usize)> = [Kind::Video, Kind::Screenshot, Kind::Raw].into_iter().map(|k| (k, paths.iter().filter(|p| is_kind(p, k)).count())).collect();
+    out.push((Kind::Pet, store.pet_count()?));
+    Ok(out.into_iter().filter(|(_, n)| *n > 0).collect())
 }
 
 fn in_folder(rel: &str, folder: &str) -> bool {
@@ -39,8 +38,8 @@ pub(crate) fn has_text(ocr: &str) -> bool {
 }
 
 /// Every non-ranking constraint of the plan, applied to one image row, its OCR text and (when the plan needs
-/// them) its facts, tags and the names of the people in it.
-pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>, tags: &[String], people: &[String]) -> bool {
+/// them) its facts, tags, the names of the people in it and whether it shows a pet.
+pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>, tags: &[String], people: &[String], pet: bool) -> bool {
     let rel = &row.file.rel_path;
     if !plan.tags.iter().all(|t| tags.iter().any(|have| have.to_lowercase() == t.to_lowercase())) {
         return false;
@@ -51,7 +50,7 @@ pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option
     if plan.min_rating.is_some_and(|n| row.rating < n) || plan.flag.is_some_and(|f| row.flag != f) {
         return false;
     }
-    if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| is_kind(rel, k)) {
+    if !plan.kinds.is_empty() && !plan.kinds.iter().any(|&k| if k == Kind::Pet { pet } else { is_kind(rel, k) }) {
         return false;
     }
     if let Some(want) = &plan.place {

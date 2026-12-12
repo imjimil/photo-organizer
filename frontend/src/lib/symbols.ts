@@ -46,6 +46,7 @@ const SF: Record<IconName, string> = {
   print: 'printer',
   compare: 'rectangle.split.2x1',
   shuffle: 'shuffle',
+  paw: 'pawprint',
   person: 'person',
   pin: 'mappin.and.ellipse',
   sort: 'arrow.up.arrow.down',

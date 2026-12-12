@@ -71,6 +71,38 @@ impl Store {
         Ok(blob.as_deref().map(from_blob))
     }
 
+    /// Replaces `h`'s frames (any model's) with `frames`: `(seconds, L2-normalized vector)`.
+    pub fn put_frames(&self, model_id: &str, h: &ContentHash, frames: &[(f64, Vec<f32>)]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM frames WHERE content_hash = ?", [&h.0])?;
+        for (t, v) in frames {
+            tx.execute("INSERT OR REPLACE INTO frames (content_hash, model_id, t, vector) VALUES (?, ?, ?, ?)", params![h.0, model_id, t, to_blob(v)])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Videos by their best frame for `q` (L2-normalized): `(hash, seconds, cosine similarity)`, best first.
+    // shortcut: scans every frame per search (fine to a few thousand videos), move to a vec0 table if libraries hold more.
+    pub fn frame_matches(&self, model_id: &str, q: &[f32], k: usize) -> Result<Vec<(ContentHash, f64, f32)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT content_hash, t, vector FROM frames WHERE model_id = ?")?;
+        let mut best: std::collections::HashMap<String, (f64, f32)> = std::collections::HashMap::new();
+        for row in stmt.query_map([model_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, Vec<u8>>(2)?)))? {
+            let (h, t, blob) = row?;
+            let sim: f32 = from_blob(&blob).iter().zip(q).map(|(a, b)| a * b).sum();
+            let e = best.entry(h).or_insert((t, f32::NEG_INFINITY));
+            if sim > e.1 {
+                *e = (t, sim);
+            }
+        }
+        let mut out: Vec<_> = best.into_iter().map(|(h, (t, s))| (ContentHash(h), t, s)).collect();
+        out.sort_by(|a, b| b.2.total_cmp(&a.2));
+        out.truncate(k);
+        Ok(out)
+    }
+
     /// Nearest neighbours as `(hash, cosine similarity)`, most similar first.
     pub fn knn(&self, kind: VecKind, model_id: &str, q: &[f32], k: usize) -> Result<Vec<(ContentHash, f32)>> {
         let table = self.vec_table(kind, model_id)?;

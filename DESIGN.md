@@ -167,6 +167,20 @@ The sidebar's Media Types section lists Videos, Screenshots and RAW with counts,
 holds. Each opens the plain-language search for it ("videos", "screenshots", "raw"), so the same rules apply
 (a screenshot is a file named like one) and the result can be refined or saved.
 
+**Pets.** A fourth type, "Pets" (paw icon), lists photos of dogs and cats; "pets" in a search is the same
+filter (chip "Pets"). Each photo is read on its own, so it works in a library of any size: its image vector is
+compared with "a photo of a dog / puppy / cat / kitten" and with what else photos usually are (people, food,
+landscapes, streets, rooms, vehicles, horses, birds, wild animals, stuffed toys, screens, text). It's a pet when a
+pet prompt beats every other by 0.01 (`pets::MARGIN`). On COCO's 2,000 photos (146 with a dog or cat) that
+finds 90% of pets with 95% of the list right, and never mistakes a dog for a cat; 0.02 would be 98% right but
+find only 84%. Read again whenever themes are. Not this round: telling one pet from another.
+
+**Video moments.** On the Mac, indexing looks at up to 8 frames of each video (the middles of 8 equal spans,
+at most one per half second) and reads words from 3 of them, so a video is found by what happens in it, not
+only its first second. A search result for a video found by a moment shows that frame on its tile and opens
+the viewer playing from there. Windows reads one frame per video (its system thumbnail) until it gets a
+decoder that can seek.
+
 ## Tags
 
 Keywords per content, one spelling per tag (the first used). The info panel lists them as chips (click opens

@@ -107,6 +107,30 @@ fn os_video(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage> {
     os::video_frame(path, max_edge).map_err(|e| image_err(path, e))
 }
 
+/// The upright frame at `t` seconds (the Mac); elsewhere the poster frame.
+pub fn video_frame_at(path: &Path, t: f64, max_edge: Option<u32>) -> Result<DynamicImage> {
+    #[cfg(target_os = "macos")]
+    return macos::video_frame_at(path, t, max_edge).map_err(|e| image_err(path, e));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = t;
+        os_video(path, max_edge)
+    }
+}
+
+/// Up to `n` upright frames spread evenly through a video, each with its time in seconds, longest edge at most
+/// `max_edge`. A clip too short for `n` gives fewer. Only the Mac can seek; elsewhere this gives none and a video
+/// keeps its one poster frame.
+pub fn video_frames(path: &Path, n: usize, max_edge: Option<u32>) -> Result<Vec<(f64, DynamicImage)>> {
+    #[cfg(target_os = "macos")]
+    return macos::video_frames(path, n, max_edge).map_err(|e| image_err(path, e));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, n, max_edge);
+        Ok(Vec::new())
+    }
+}
+
 #[cfg(any(target_os = "macos", windows))]
 fn os_video_size(path: &Path) -> Result<(u32, u32)> {
     os::video_size(path).map_err(|e| image_err(path, e))

@@ -6,4 +6,5 @@ export const MEDIA: Record<MediaType, { label: string; icon: IconName; query: st
   video: { label: 'Videos', icon: 'play', query: 'videos' },
   screenshot: { label: 'Screenshots', icon: 'image', query: 'screenshots' },
   raw: { label: 'RAW', icon: 'camera', query: 'raw' },
+  pet: { label: 'Pets', icon: 'paw', query: 'pets' },
 }

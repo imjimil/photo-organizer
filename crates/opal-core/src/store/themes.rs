@@ -72,6 +72,23 @@ impl Store {
     }
 
     /// Replaces every theme with `themes` (strongest first), found with the models `basis` names.
+    /// Replaces every pet reading with `pets`.
+    pub fn put_pets(&self, pets: &[(ContentHash, crate::pets::Pet)]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM pets", [])?;
+        for (h, p) in pets {
+            tx.execute("INSERT OR REPLACE INTO pets (content_hash, kind) VALUES (?, ?)", params![h.0, p.as_str()])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn pet_of(&self, h: &ContentHash) -> Result<Option<crate::pets::Pet>> {
+        let kind: Option<String> = self.conn().query_row("SELECT kind FROM pets WHERE content_hash = ?", [&h.0], |r| r.get(0)).ok();
+        Ok(kind.as_deref().and_then(crate::pets::Pet::parse))
+    }
+
     pub fn put_themes(&self, basis: &str, themes: &[StoredTheme]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;

@@ -77,7 +77,7 @@ fn videos_are_scanned_and_indexed_without_reading_text() {
     assert_eq!(row.duration_ms, Some(1000));
     assert!(row.thumb.is_some());
 
-    // Text recognition is for still images: it must not be asked (this fake would fail) and must not block.
+    // Words are read from frames, never from the video file itself (this fake would fail on it).
     let ocr = FakeOcr(HashMap::from([(clip, None)]));
     let (text, image) = (FakeTextEmbedder { dim: 8 }, FakeImageEmbedder { dim: 8 });
     Tier1 { store: &store, ocr: &ocr, text: &text, image: &image, faces: None, gate: &|| Gate::Go }.run(&CancelToken::new(), &|_| {}).unwrap();
@@ -85,6 +85,9 @@ fn videos_are_scanned_and_indexed_without_reading_text() {
     for (stage, model) in [(Stage::Ocr, "fake"), (Stage::TextEmbed, "fake-text"), (Stage::ImageEmbed, "fake-image")] {
         assert!(store.pending(stage, model, 10).unwrap().is_empty(), "{stage:?} still pending");
     }
+    // On the Mac, its moments are looked at too, so it can be found by any of them.
+    #[cfg(target_os = "macos")]
+    assert!(!store.frame_matches("fake-image", &[1.0; 8], 5).unwrap().is_empty(), "frames stored");
 }
 
 #[test]
@@ -107,4 +110,32 @@ fn a_live_photo_is_one_item_with_its_motion_beside_it() {
         [("IMG_0001.MOV".into(), None), ("trip/IMG_0001.JPG".into(), Some(root.join("trip/IMG_0001.MOV"))), ("trip/IMG_0002.MOV".into(), None)]
     );
     assert_eq!(store.stats("txt", "img").unwrap().images, 3, "the motion half is not counted");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn frames_are_spread_through_the_clip() {
+    let clip = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/clip.mp4"));
+    let frames = opal_core::library::decode::video_frames(clip, 8, Some(256)).unwrap();
+    assert!(frames.len() >= 2 && frames.len() <= 8, "{} frames", frames.len());
+    let times: Vec<f64> = frames.iter().map(|f| f.0).collect();
+    assert!(times.windows(2).all(|w| w[0] < w[1]), "in order: {times:?}");
+    assert!(frames.iter().all(|(_, img)| img.width().max(img.height()) <= 256));
+}
+
+#[test]
+fn a_video_is_found_by_its_best_frame() {
+    let (store, src) = common::store_with_source(std::path::Path::new("/lib"));
+    let clip = common::seed(&store, &src, "clip.mov", b"clip");
+    let other = common::seed(&store, &src, "other.mov", b"other");
+    let unit = |i: usize| (0..4).map(|d| if d == i { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
+    store.put_frames("m", &clip, &[(0.5, unit(0)), (2.5, unit(1))]).unwrap();
+    store.put_frames("m", &other, &[(1.0, unit(2))]).unwrap();
+    let found = store.frame_matches("m", &unit(1), 10).unwrap();
+    assert_eq!(found[0].0, clip, "the clip, by its frame at 2.5 s");
+    assert_eq!(found[0].1, 2.5);
+    assert_eq!(found.iter().filter(|f| f.0 == clip).count(), 1, "one entry per video: its best moment");
+    // Read again: the new frames replace the old.
+    store.put_frames("m", &clip, &[(1.0, unit(3))]).unwrap();
+    assert!(store.frame_matches("m", &unit(1), 10).unwrap().iter().all(|f| f.0 != clip || f.2 < 0.5));
 }

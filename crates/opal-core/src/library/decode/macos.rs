@@ -97,6 +97,57 @@ pub fn video_frame(path: &Path, max_edge: Option<u32>) -> Result<DynamicImage, S
     })
 }
 
+/// The upright frame at `t` seconds.
+pub fn video_frame_at(path: &Path, t: f64, max_edge: Option<u32>) -> Result<DynamicImage, String> {
+    autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        // SAFETY: a file URL and no options; the generator only reads the asset.
+        let image = unsafe {
+            let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&AVURLAsset::URLAssetWithURL_options(&url, None));
+            generator.setAppliesPreferredTrackTransform(true);
+            if let Some(m) = max_edge {
+                generator.setMaximumSize(CGSize { width: f64::from(m), height: f64::from(m) });
+            }
+            #[allow(deprecated)]
+            generator.copyCGImageAtTime_actualTime_error(CMTime::with_seconds(t, 600), std::ptr::null_mut()).map_err(|e| format!("cannot read video: {}", e.localizedDescription()))?
+        };
+        draw(&image)
+    })
+}
+
+/// Up to `n` frames at the middles of `n` equal spans of the clip (a frame every 0.5 s at most).
+pub fn video_frames(path: &Path, n: usize, max_edge: Option<u32>) -> Result<Vec<(f64, DynamicImage)>, String> {
+    autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        // SAFETY: a file URL and no options; the generator only reads the asset.
+        unsafe {
+            let asset = AVURLAsset::URLAssetWithURL_options(&url, None);
+            let length = asset.duration().seconds();
+            if !length.is_finite() || length <= 0.0 {
+                return Err("cannot read the video's length".into());
+            }
+            let n = n.min((length / 0.5).ceil() as usize).max(1);
+            let generator = AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset);
+            generator.setAppliesPreferredTrackTransform(true);
+            if let Some(m) = max_edge {
+                generator.setMaximumSize(CGSize { width: f64::from(m), height: f64::from(m) });
+            }
+            let mut out = Vec::with_capacity(n);
+            for i in 0..n {
+                let t = length * (i as f64 + 0.5) / n as f64;
+                #[allow(deprecated)]
+                if let Ok(image) = generator.copyCGImageAtTime_actualTime_error(CMTime::with_seconds(t, 600), std::ptr::null_mut()) {
+                    out.push((t, draw(&image)?));
+                }
+            }
+            if out.is_empty() {
+                return Err("cannot read any frame".into());
+            }
+            Ok(out)
+        }
+    })
+}
+
 /// A video's upright frame size.
 pub fn video_size(path: &Path) -> Result<(u32, u32), String> {
     video_frame(path, None).map(|f| (f.width(), f.height()))

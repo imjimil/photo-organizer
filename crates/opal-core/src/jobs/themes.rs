@@ -48,7 +48,30 @@ pub fn refresh_themes(store: &Store, look: &dyn ImageTextEmbedder, meaning: &dyn
         .map(|t| StoredTheme { title: t.title, score: t.score, members: t.members.into_iter().map(|(i, z)| (library[i].clone(), z)).collect() })
         .collect();
     store.put_themes(&themes_basis(look.model_id(), meaning.model_id()), &themes)?;
+    refresh_pets(store, look)?;
     Ok(themes.len())
+}
+
+/// Reads every photo for a dog or a cat ([`crate::pets`]) and replaces the stored answers.
+pub fn refresh_pets(store: &Store, look: &dyn ImageTextEmbedder) -> Result<usize> {
+    use crate::pets::{classify, MARGIN, PROMPTS};
+    let mut cached = store.phrase_vectors(look.model_id())?;
+    let missing: Vec<(&str, Vec<f32>)> = PROMPTS.iter().filter(|(t, _)| !cached.contains_key(*t)).map(|(t, _)| Ok((*t, look.embed_text(t)?))).collect::<Result<_>>()?;
+    if !missing.is_empty() {
+        store.put_phrase_vectors(look.model_id(), &missing)?;
+        cached.extend(missing.into_iter().map(|(t, v)| (t.to_string(), v)));
+    }
+    let prompts: Vec<Vec<f32>> = PROMPTS.iter().map(|(t, _)| cached[*t].clone()).collect();
+    let mut pets = Vec::new();
+    let mut after = 0;
+    loop {
+        let page = store.vectors_after(VecKind::Image, look.model_id(), after, PAGE)?;
+        let Some(last) = page.last() else { break };
+        after = last.0;
+        pets.extend(page.into_iter().filter_map(|(_, h, v)| classify(&v, &prompts, MARGIN).map(|p| (h, p))));
+    }
+    store.put_pets(&pets)?;
+    Ok(pets.len())
 }
 
 /// Every vocabulary phrase's vector as `model` reads the form `form` picks (`None` where it has none),

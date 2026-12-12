@@ -424,7 +424,7 @@ export const mock: Api = {
     return ids.map((id) => rows.find((r) => r.id === id)).filter((r) => r !== undefined).map((r) => card(r))
   },
   async mediaTypes() {
-    return [['video', 3], ['screenshot', 41]]
+    return [['video', 3], ['screenshot', 41], ['pet', 12]]
   },
   async importFolder() {
     importStop = false
