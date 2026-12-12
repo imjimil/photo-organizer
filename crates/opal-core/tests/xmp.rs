@@ -1,7 +1,8 @@
 //! XMP sidecars: what Opal writes, read back, and what it keeps of what other apps wrote.
+mod common;
 use std::path::Path;
 
-use opal_core::library::xmp::{parse, render, sidecar_for, OpalProps, Props, Region};
+use opal_core::library::xmp::{parse, region_in_file, render, sidecar_for, OpalProps, Props, Region};
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xmp").join(name)).unwrap()
@@ -14,7 +15,7 @@ fn full() -> Props {
         note: Some("line one\nline \"two\"".into()),
         regions: vec![Region { name: "Maya".into(), rect: [0.1, 0.2, 0.3, 0.4] }],
         size: Some((4032, 3024)),
-        opal: OpalProps { favorite: true, flag: 1, turns: 3, crop: Some([0.1, 0.1, 0.8, 0.8]), adjust: Some([0.2, -0.1, 0.0, 0.5]) },
+        opal: OpalProps { favorite: true, flag: 1, stars: 0, turns: 3, crop: Some([0.1, 0.1, 0.8, 0.8]), adjust: Some([0.2, -0.1, 0.0, 0.5]) },
     }
 }
 
@@ -76,9 +77,18 @@ fn replaces_not_duplicates() {
 #[test]
 fn empty_props_remove_only_opals_properties() {
     let out = render(Some(&fixture("digikam.JPG.xmp")), &Props::default());
-    assert!(!out.contains("xmp:Rating") && !out.contains("dc:description") && !out.contains("mwg-rs:Regions"), "{out}");
+    assert!(!out.contains("xmp:Rating") && !out.contains("dc:description"), "{out}");
     assert!(out.contains("<digiKam:TagsList>"));
-    assert_same(&parse(&out), &Props::default());
+    assert_eq!(parse(&out).regions.len(), 1, "faces digiKam tagged are kept while Opal has none");
+}
+
+#[test]
+fn regions_opal_wrote_go_when_the_names_do() {
+    let mine = render(Some(&fixture("lightroom.xmp")), &full());
+    let gone = render(Some(&mine), &Props { regions: vec![], ..full() });
+    assert!(!gone.contains("mwg-rs:Regions") && !gone.contains("opal:Regions"), "{gone}");
+    let theirs = render(Some(&fixture("digikam.JPG.xmp")), &full());
+    assert_same(&parse(&theirs), &full()); // Opal's names replace another app's when it has some
 }
 
 #[test]
@@ -109,3 +119,49 @@ fn sidecar_naming() {
     assert_eq!(sidecar_for(&d.join("e.JPG")), d.join("e.JPG.xmp"), "a RAW+JPEG pair's e.xmp belongs to the RAW");
 }
 
+
+/// MWG regions are measured on the stored pixels, before EXIF orientation (exiftool's reading of the MWG
+/// guidelines). Checked against the engine's own decoding for all eight orientations: a white block at a known
+/// stored place is found upright, then mapped back.
+#[test]
+fn regions_map_to_stored_pixels_for_every_orientation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sw, sh) = (60u32, 40u32);
+    let stored = [0.1f32, 0.1, 0.2, 0.3];
+    let mut img = image::RgbImage::new(sw, sh);
+    for y in 4..16 {
+        for x in 6..18 {
+            img.put_pixel(x, y, image::Rgb([255, 255, 255]));
+        }
+    }
+    for o in 1..=8u16 {
+        let p = dir.path().join(format!("o{o}.jpg"));
+        common::write_image_with_exif(&p, &img, &[common::short(exif::Tag::Orientation, o)]);
+        let up = opal_core::library::decode::open(&p).unwrap().to_luma8();
+        let (w, h) = up.dimensions();
+        let bright: Vec<(u32, u32)> = up.enumerate_pixels().filter(|(_, _, px)| px.0[0] > 128).map(|(x, y, _)| (x, y)).collect();
+        let (x0, x1) = (bright.iter().map(|b| b.0).min().unwrap(), bright.iter().map(|b| b.0).max().unwrap() + 1);
+        let (y0, y1) = (bright.iter().map(|b| b.1).min().unwrap(), bright.iter().map(|b| b.1).max().unwrap() + 1);
+        let upright = [x0 as f32 / w as f32, y0 as f32 / h as f32, (x1 - x0) as f32 / w as f32, (y1 - y0) as f32 / h as f32];
+        let back = region_in_file(upright, 0, None, o as u8);
+        assert!(back.iter().zip(stored).all(|(a, b)| (a - b).abs() < 0.04), "orientation {o}: {back:?}, want {stored:?}");
+    }
+}
+
+/// A face found in the edited picture (turned, then cropped) maps back through the crop and the turns. The
+/// forward turn is `Store::turn`'s: a quarter clockwise maps (x, y, w, h) to (1 - y - h, x, h, w).
+#[test]
+fn regions_map_back_through_crop_and_turns() {
+    let original = [0.2f32, 0.1, 0.3, 0.2];
+    for turns in 0..4u8 {
+        let mut t = original;
+        for _ in 0..turns {
+            let [x, y, w, h] = t;
+            t = [1.0 - y - h, x, h, w];
+        }
+        let c = [0.1f32, 0.05, 0.8, 0.9];
+        let edited = [(t[0] - c[0]) / c[2], (t[1] - c[1]) / c[3], t[2] / c[2], t[3] / c[3]];
+        let back = region_in_file(edited, turns, Some(c), 1);
+        assert!(back.iter().zip(original).all(|(a, b)| (a - b).abs() < 1e-5), "turns {turns}: {back:?}");
+    }
+}

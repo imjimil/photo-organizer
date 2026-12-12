@@ -72,3 +72,18 @@ fn change_pending_when_watcher_stops_is_not_lost() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn sidecar_writes_do_not_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (n, cb) = counter();
+    let _w = Watcher::start(vec![root.clone()], Duration::from_millis(300), cb).unwrap();
+    settle();
+    for side in ["a.png.xmp", "a.xmp"] {
+        std::fs::write(root.join(format!("{side}.opal-part")), b"<x/>").unwrap();
+        std::fs::rename(root.join(format!("{side}.opal-part")), root.join(side)).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(n.load(Ordering::SeqCst), 0);
+}

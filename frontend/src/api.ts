@@ -222,7 +222,7 @@ export interface Failure {
   name: string
   path: string
   thumb: string | null
-  stage: 'reading' | 'understanding' | 'looking' | 'people'
+  stage: 'reading' | 'understanding' | 'looking' | 'people' | 'saving'
   reason: string
 }
 
@@ -234,6 +234,8 @@ export interface Settings {
   people: boolean
   useGpu: boolean
   indexSpeed: IndexSpeed
+  /** Keep ratings, tags, notes and people in XMP sidecar files beside the photos. */
+  xmpSidecars: boolean
 }
 
 export interface ModelInfo {
@@ -313,6 +315,8 @@ export interface Api {
   similar(id: number, limit: number): Promise<Card[]>
   duplicates(): Promise<DupGroup[]>
   failures(): Promise<Failure[]>
+  /** Queues every photo's sidecar files to be written; resolves with how many photos. */
+  writeAllSidecars(): Promise<number>
   retryFailed(ids?: number[]): Promise<void>
   diagnostics(): Promise<string>
   settings(): Promise<Settings>
@@ -408,6 +412,7 @@ const tauri: Api = {
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),
   failures: () => invoke('failures'),
+  writeAllSidecars: () => invoke('write_all_sidecars'),
   retryFailed: (ids) => invoke('retry_failed', { ids }),
   diagnostics: () => invoke('diagnostics'),
   settings: () => invoke('settings'),

@@ -180,6 +180,12 @@ pub fn set_favorite(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
     engine.store.set_favorite(&hashes(&engine, &ids)?, on).map_err(s)
 }
 
+/// Queues every photo's sidecars to be written (Settings ▸ Library ▸ Write Files); returns how many photos.
+#[tauri::command(async)]
+pub fn write_all_sidecars(engine: Eng<'_>) -> Res<usize> {
+    engine.store.mark_all_xmp_dirty().map_err(s)
+}
+
 #[tauri::command(async)]
 pub fn set_rating(engine: Eng<'_>, ids: Vec<i64>, stars: u8) -> Res<()> {
     engine.store.set_rating(&hashes(&engine, &ids)?, stars).map_err(s)
@@ -1013,6 +1019,19 @@ pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
                 reason: f.reason,
             });
         }
+        let sidecars: Vec<(String, (ImageId, String))> = e.sidecar_failures.lock().unwrap_or_else(|p| p.into_inner()).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (side, (id, reason)) in sidecars {
+            let Some(row) = e.store.image(id).map_err(s)? else { continue };
+            let thumb = thumbnail_path(&e.thumbs, &row.file.content_hash);
+            out.push(FailureDto {
+                id: row.id.0,
+                name: side.rsplit(['/', '\\']).next().unwrap_or(&side).to_string(),
+                path: side.clone(),
+                thumb: thumb.exists().then(|| thumb.to_string_lossy().into_owned()),
+                stage: "saving",
+                reason,
+            });
+        }
         Ok(out)
     })
     .await
@@ -1021,6 +1040,14 @@ pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
 /// Clears failures (all, or only `ids`) and starts indexing so they are tried again.
 #[tauri::command(async)]
 pub fn retry_failed(app: AppHandle, engine: Eng<'_>, ids: Option<Vec<i64>>) -> Res<()> {
+    // Sidecars that could not be written are tried again by the writer; they come back here if they still fail.
+    let retry: Vec<ImageId> = {
+        let mut failures = engine.sidecar_failures.lock().unwrap_or_else(|p| p.into_inner());
+        let picked: Vec<String> = failures.iter().filter(|(_, (id, _))| ids.as_ref().is_none_or(|ids| ids.contains(&id.0))).map(|(k, _)| k.clone()).collect();
+        picked.iter().filter_map(|k| failures.remove(k)).map(|(id, _)| id).collect()
+    };
+    let hashes: Vec<ContentHash> = retry.into_iter().filter_map(|id| engine.store.image(id).ok().flatten()).map(|r| r.file.content_hash).collect();
+    engine.store.mark_xmp_dirty(&hashes).map_err(s)?;
     match ids {
         None => {
             engine.store.retry_failed().map_err(s)?;
@@ -1078,6 +1105,7 @@ pub struct SettingsDto {
     use_gpu: bool,
     /// "gentle" | "balanced" | "full"
     index_speed: &'static str,
+    xmp_sidecars: bool,
 }
 
 #[tauri::command(async)]
@@ -1088,6 +1116,7 @@ pub fn settings(engine: Eng<'_>) -> Res<SettingsDto> {
         people: engine.people_enabled(),
         use_gpu: get(crate::engine::SETTING_USE_GPU)?.as_deref() == Some("1"),
         index_speed: opal_core::runtime::speed().as_str(),
+        xmp_sidecars: get(crate::engine::SETTING_XMP_SIDECARS)?.as_deref() == Some("1"),
     })
 }
 
@@ -1101,6 +1130,7 @@ pub fn set_setting(app: AppHandle, engine: Eng<'_>, key: String, value: String) 
     };
     match key.as_str() {
         "indexOnBattery" => engine.store.set_setting(crate::engine::SETTING_INDEX_ON_BATTERY, flag()?).map_err(s),
+        "xmpSidecars" => engine.store.set_setting(crate::engine::SETTING_XMP_SIDECARS, flag()?).map_err(s),
         "people" => {
             let on = flag()?;
             engine.store.set_setting(crate::engine::SETTING_PEOPLE, on).map_err(s)?;

@@ -23,6 +23,8 @@ pub struct OpalProps {
     pub favorite: bool,
     /// 1 pick, -1 reject, 0 none.
     pub flag: i8,
+    /// Stars of a rejected photo, which `xmp:Rating` (-1) cannot carry.
+    pub stars: u8,
     pub turns: u8,
     pub crop: Option<[f32; 4]>,
     pub adjust: Option<[f32; 4]>,
@@ -66,6 +68,39 @@ pub fn sidecar_for(photo: &Path) -> PathBuf {
         long
     } else {
         short
+    }
+}
+
+/// A quarter turn counter-clockwise of a rect (fractions): undoes one of `Store::turn`'s clockwise quarters.
+fn ccw([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [y, 1.0 - x - w, h, w]
+}
+
+fn cw([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [1.0 - y - h, x, h, w]
+}
+
+/// Where a face found in the edited picture (turned `turns` quarters clockwise, then cut to `crop`) is in the
+/// file's stored pixels, as MWG regions are measured: before the EXIF `orientation` is applied.
+pub fn region_in_file(rect: [f32; 4], turns: u8, crop: Option<[f32; 4]>, orientation: u8) -> [f32; 4] {
+    let [x, y, w, h] = rect;
+    let mut r = match crop {
+        Some([cx, cy, cw, ch]) => [cx + x * cw, cy + y * ch, w * cw, h * ch],
+        None => rect,
+    };
+    for _ in 0..turns % 4 {
+        r = ccw(r);
+    }
+    let [x, y, w, h] = r;
+    match orientation {
+        2 => [1.0 - x - w, y, w, h],
+        3 => [1.0 - x - w, 1.0 - y - h, w, h],
+        4 => [x, 1.0 - y - h, w, h],
+        5 => [y, x, h, w],
+        6 => ccw(r),
+        7 => [1.0 - y - h, 1.0 - x - w, h, w],
+        8 => cw(r),
+        _ => r,
     }
 }
 
@@ -116,6 +151,7 @@ fn body(p: &Props) -> String {
                 )
             })
             .collect();
+        line("<opal:Regions>True</opal:Regions>".into());
         line(format!("<mwg-rs:Regions rdf:parseType=\"Resource\">{dims}<mwg-rs:RegionList><rdf:Bag>{items}</rdf:Bag></mwg-rs:RegionList></mwg-rs:Regions>"));
     }
     let o = &p.opal;
@@ -124,6 +160,9 @@ fn body(p: &Props) -> String {
     }
     if o.flag != 0 {
         line(format!("<opal:Flag>{}</opal:Flag>", o.flag));
+    }
+    if o.stars > 0 {
+        line(format!("<opal:Stars>{}</opal:Stars>", o.stars.min(5)));
     }
     if !o.turns.is_multiple_of(4) {
         line(format!("<opal:Turns>{}</opal:Turns>", o.turns % 4));
@@ -148,7 +187,7 @@ const NAMESPACES: &[(&str, &str)] = &[
 ];
 
 /// Elements Opal owns, removed wherever they are before its own are written.
-const OWNED_ELEMENTS: &[&str] = &["xmp:Rating", "dc:subject", "dc:description", "mwg-rs:Regions"];
+const OWNED_ELEMENTS: &[&str] = &["xmp:Rating", "dc:subject", "dc:description"];
 
 /// A new packet with `p`, or `existing` with Opal's properties replaced by `p` and everything else kept.
 pub fn render(existing: Option<&str>, p: &Props) -> String {
@@ -160,6 +199,10 @@ pub fn render(existing: Option<&str>, p: &Props) -> String {
         );
     };
     let mut text = text.to_string();
+    // Faces another app tagged are kept unless Opal has its own to write, or wrote these itself.
+    if !p.regions.is_empty() || value(&text, "opal:Regions").is_some() {
+        text = remove_elements(&text, "mwg-rs:Regions");
+    }
     for name in OWNED_ELEMENTS {
         text = remove_elements(&text, name);
     }
@@ -422,6 +465,7 @@ pub fn parse(xmp: &str) -> Props {
     let opal = OpalProps {
         favorite: value(xmp, "opal:Favorite").is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
         flag: value(xmp, "opal:Flag").and_then(|v| v.trim().parse().ok()).filter(|f: &i8| (-1..=1).contains(f)).unwrap_or(0),
+        stars: value(xmp, "opal:Stars").and_then(|v| v.trim().parse::<u8>().ok()).map_or(0, |s| s.min(5)),
         turns: value(xmp, "opal:Turns").and_then(|v| v.trim().parse::<u8>().ok()).map_or(0, |t| t % 4),
         crop: value(xmp, "opal:Crop").and_then(|v| four(&v)),
         adjust: value(xmp, "opal:Adjust").and_then(|v| four(&v)),

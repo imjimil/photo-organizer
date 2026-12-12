@@ -388,13 +388,34 @@ impl Store {
             params![m.taken_at, m.taken_from.map(|t| t.as_str()), META_VERSION, source.0, rel_path],
         )?;
         let f = &m.facts;
-        // A rating from the file (Lightroom, darktable…) is taken only while Opal has none: edits here win.
-        if let Some(r) = m.xmp_rating {
-            let flag = if r < 0 { Flag::Reject } else { Flag::None };
-            tx.execute(
-                "INSERT OR IGNORE INTO marks (content_hash, rating, flag, updated_at) VALUES (?, ?, ?, ?)",
-                params![h.0, r.max(0), flag.to_i64(), now()],
-            )?;
+        // Marks from the file (Lightroom, darktable…, or a sidecar Opal wrote) are taken only while Opal has none
+        // for this content: edits here win.
+        let marked: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM marks WHERE content_hash = ?1) OR EXISTS (SELECT 1 FROM favorites WHERE content_hash = ?1)",
+            [&h.0],
+            |r| r.get(0),
+        )?;
+        if !marked {
+            let o = m.xmp_opal.clone().unwrap_or_default();
+            let reject = m.xmp_rating.is_some_and(|r| r < 0) || o.flag < 0;
+            let stars = if reject { i64::from(o.stars) } else { i64::from(m.xmp_rating.unwrap_or(0).max(0)) };
+            let flag = if reject { Flag::Reject } else { Flag::from_i64(i64::from(o.flag)) };
+            if m.xmp_rating.is_some() || m.xmp_opal.is_some() {
+                tx.execute(
+                    "INSERT INTO marks (content_hash, rating, flag, turns, crop, adjust, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    params![h.0, stars.min(5), flag.to_i64(), i64::from(o.turns % 4), Edit::crop_column(o.crop), o.adjust.map(|[a, b, c, d]| format!("{a} {b} {c} {d}")), now()],
+                )?;
+            }
+            if o.favorite {
+                tx.execute("INSERT INTO favorites (content_hash, added_at) VALUES (?, ?)", params![h.0, now()])?;
+            }
+        }
+        if let Some(n) = m.xmp_note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            let noted: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM notes WHERE content_hash = ?)", [&h.0], |r| r.get(0))?;
+            if !noted {
+                tx.execute("INSERT INTO notes (content_hash, note, updated_at) VALUES (?, ?, ?)", params![h.0, n, now()])?;
+                tx.execute("INSERT INTO fts_notes (content_hash, text) VALUES (?, ?)", params![h.0, fts::squash(n)])?;
+            }
         }
         // Keywords likewise, only for content with no tags yet.
         let tagged: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM tags WHERE content_hash = ?)", [&h.0], |r| r.get(0))?;

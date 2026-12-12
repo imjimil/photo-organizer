@@ -7,6 +7,7 @@ const WHAT: Record<Failure['stage'], string> = {
   understanding: 'Couldn’t learn the meaning',
   looking: 'Couldn’t analyze the image',
   people: 'Couldn’t look for faces',
+  saving: 'Couldn’t save its sidecar file',
 }
 
 interface Props {
@@ -47,7 +48,7 @@ export function AttentionSheet({ failures, onRetry, onClose, toast }: Props) {
             </p>
             <div className="list">
               {failures.map((f) => (
-                <div className="list-row" key={`${f.id}-${f.stage}`}>
+                <div className="list-row" key={`${f.id}-${f.stage}-${f.path}`}>
                   {f.thumb ? <img className="attention-thumb" src={api.src(f.thumb)} alt="" /> : <Icon name="image" className="attention-thumb" />}
                   <div className="main" title={f.reason}>
                     <div>{f.name}</div>

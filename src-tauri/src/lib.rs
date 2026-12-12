@@ -60,6 +60,7 @@ pub fn run() {
             app.set_menu(menu::build(app.handle())?)?;
             let engine = Arc::new(engine);
             engine.start_idle_ticker();
+            engine.start_sidecar_writer();
             engine.rewatch(app.handle().clone());
             app.manage(engine);
             Ok(())
@@ -91,6 +92,7 @@ pub fn run() {
             commands::remove_model_pack,
             commands::use_custom_models,
             commands::set_rating,
+            commands::write_all_sidecars,
             commands::set_flag,
             commands::smart_albums,
             commands::add_tags,

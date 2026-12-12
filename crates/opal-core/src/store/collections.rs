@@ -51,6 +51,62 @@ impl Store {
         Ok(hashes.into_iter().map(ContentHash).collect())
     }
 
+    /// Queues these contents' sidecars to be written again (a retry after a failure).
+    pub fn mark_xmp_dirty(&self, hashes: &[ContentHash]) -> Result<()> {
+        let conn = self.conn();
+        for h in hashes {
+            conn.execute("INSERT OR IGNORE INTO xmp_dirty (content_hash) VALUES (?)", [&h.0])?;
+        }
+        Ok(())
+    }
+
+    /// Every visible content, queued to have its sidecars written ("write for all photos").
+    pub fn mark_all_xmp_dirty(&self) -> Result<usize> {
+        let sql = format!(
+            "INSERT INTO xmp_dirty SELECT DISTINCT i.content_hash FROM images i JOIN sources s ON s.id = i.source_id
+             WHERE {} AND NOT EXISTS (SELECT 1 FROM xmp_dirty d WHERE d.content_hash = i.content_hash)",
+            super::VISIBLE
+        );
+        self.conn().execute(&sql, [])?;
+        self.xmp_dirty_count()
+    }
+
+    /// What this content's sidecars should say (see `library::xmp`).
+    pub fn xmp_props(&self, h: &ContentHash) -> Result<crate::library::xmp::Props> {
+        use crate::library::xmp::{region_in_file, OpalProps, Props, Region};
+        let (rating, flag, turns, crop, adjust): (i64, i64, i64, Option<String>, Option<String>) = self
+            .conn()
+            .query_row("SELECT rating, flag, turns, crop, adjust FROM marks WHERE content_hash = ?", [&h.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .optional()?
+            .unwrap_or_default();
+        let edit = super::Edit::from_columns(turns, crop, adjust);
+        let orientation = self.facts(h)?.map_or(1, |f| f.orientation);
+        let regions: Vec<Region> = self
+            .faces_in(h)?
+            .into_iter()
+            .filter(|f| !f.hidden)
+            .filter_map(|f| Some(Region { name: f.name?, rect: region_in_file(f.rect, edit.turns, edit.crop, orientation) }))
+            .collect();
+        // Regions are measured on the stored pixels; the store keeps the upright size.
+        let size = self.images_for_hash(h)?.into_iter().find_map(|r| Some((r.file.width?, r.file.height?))).map(|(w, h)| if orientation >= 5 { (h, w) } else { (w, h) });
+        let reject = flag == Flag::Reject.to_i64();
+        Ok(Props {
+            rating: if reject { Some(-1) } else { (rating > 0).then_some(rating.min(5) as i8) },
+            tags: self.tags_for(h)?,
+            note: self.note(h)?,
+            size: size.filter(|_| !regions.is_empty()),
+            regions,
+            opal: OpalProps {
+                favorite: self.is_favorite(h)?,
+                flag: flag.clamp(-1, 1) as i8,
+                stars: if reject { rating.clamp(0, 5) as u8 } else { 0 },
+                turns: edit.turns,
+                crop: edit.crop,
+                adjust: (edit.adjust != [0.0; 4]).then_some(edit.adjust),
+            },
+        })
+    }
+
     pub fn set_favorite(&self, hashes: &[ContentHash], on: bool) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
