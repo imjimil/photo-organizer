@@ -70,9 +70,9 @@ mod win {
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     use windows::core::HSTRING;
-    use windows::Foundation::AsyncOperationProgressHandler;
     use windows::Media::Import::{PhotoImportContentTypeFilter, PhotoImportItemSelectionMode, PhotoImportManager, PhotoImportSource, PhotoImportSubfolderCreationMode};
     use windows::Storage::StorageFolder;
+    use windows_future::AsyncOperationProgressHandler;
 
     use super::Phone;
     use opal_core::library::CancelToken;
@@ -97,7 +97,6 @@ mod win {
         session.SetDestinationFolder(&folder).map_err(e)?;
         session.SetAppendSessionDateToDestinationFolder(false).map_err(e)?;
         session.SetSubfolderCreationMode(PhotoImportSubfolderCreationMode::DoNotCreateSubfolders).map_err(e)?;
-        session.SetDeleteImportedItemsFromSource(false).map_err(e)?;
         // Everything: Opal's own import skips what the library holds, by content.
         let found = session.FindItemsAsync(PhotoImportContentTypeFilter::ImagesAndVideos, PhotoImportItemSelectionMode::SelectAll).and_then(|op| op.get()).map_err(e)?;
         let total = found.SelectedTotalCount().map_err(e)? as usize;
