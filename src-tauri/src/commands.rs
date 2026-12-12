@@ -1726,3 +1726,10 @@ pub async fn share(app: AppHandle, window: tauri::WebviewWindow, engine: Eng<'_>
     };
     crate::share::show(&window, files, anchor)
 }
+
+/// The web view's errors go into Opal's log beside the engine's, so a report shows both.
+#[tauri::command]
+pub fn log_client(message: String) {
+    let message: String = message.chars().take(2000).collect(); // the web view is trusted, but a log line has a size
+    tracing::warn!(target: "opal::web", "{message}");
+}

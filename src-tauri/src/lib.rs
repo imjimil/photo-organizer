@@ -74,6 +74,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::log_client,
             commands::page,
             commands::set_favorite,
             commands::albums,

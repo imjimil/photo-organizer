@@ -3225,3 +3225,43 @@ button.stat {
     padding: 0 10px;
   }
 }
+
+/* Shown only if the window itself fails: calm, centered, one way out. */
+.crashed {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+  color: var(--label);
+  background: var(--window);
+}
+
+.crashed h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.crashed p {
+  margin: 0 0 8px;
+  max-width: 36ch;
+  color: var(--label-2);
+  font-size: 13px;
+}
+
+.crashed details {
+  margin-top: 16px;
+  color: var(--label-2);
+  font-size: 12px;
+}
+
+.crashed pre {
+  max-width: 60ch;
+  white-space: pre-wrap;
+  text-align: left;
+}

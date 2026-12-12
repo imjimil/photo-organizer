@@ -116,6 +116,7 @@ function clampZoom(z: Zoom, box: DOMRect, panel: boolean, shrink = false): Zoom 
 export function Viewer(p: Props) {
   const card = p.cards[p.index]
   const img = useRef<HTMLImageElement>(null)
+  const video = useRef<HTMLVideoElement>(null)
   const [open, setOpen] = useState(false)
   /** React styles the photo's transform only while 'open'; opening and closing animate it directly. */
   const [phase, setPhase] = useState<'opening' | 'open' | 'closing'>('opening')
@@ -161,7 +162,9 @@ export function Viewer(p: Props) {
   }
 
   useLayoutEffect(() => {
-    const el = img.current!
+    // A photo or a video flies in from its tile.
+    const el = img.current ?? video.current
+    if (!el) return
     el.style.transition = 'none'
     el.style.transform = delta(p.origin, fit(p.cards[p.index], p.infoOpen))
     void el.getBoundingClientRect()
@@ -236,7 +239,8 @@ export function Viewer(p: Props) {
   // Runs after React has dropped its own transform, so the hand-set animation back to the tile sticks.
   useLayoutEffect(() => {
     if (phase !== 'closing') return
-    const el = img.current!
+    const el = img.current ?? video.current
+    if (!el) return
     const tile = pictureRect(document.querySelector<HTMLElement>(`.tile[data-id="${card.id}"]`))
     if (tile) {
       el.style.transition = ZOOM_T
@@ -484,13 +488,18 @@ export function Viewer(p: Props) {
           <>
             <video
               key={card.id}
+              ref={video}
               className="viewer-img viewer-video"
               src={api.src(card.path) + (card.at ? `#t=${card.at.toFixed(1)}` : '')}
               poster={api.src(card.thumb)}
               controls
               autoPlay
               playsInline
-              onError={() => setVideoFailed(card.id)}
+              onError={(e) => {
+                const err = e.currentTarget.error
+                void api.logClient(`video ${card.name} failed: ${err?.code ?? '?'} ${err?.message ?? ''}`).catch(() => {})
+                setVideoFailed(card.id)
+              }}
               style={{ left: target.x, top: target.y, width: target.width, height: target.height }}
             />
             {videoFailed === card.id && (

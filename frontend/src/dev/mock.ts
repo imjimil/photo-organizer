@@ -29,6 +29,8 @@ let albums: (Album & { ids: number[] })[] = [
 const turns = new Map<number, number>()
 const crops = new Map<number, [number, number, number, number] | null>()
 const adjusts = new Map<number, [number, number, number, number]>()
+// Three of the demo rows stand in for videos (the sidebar counts 3), so the viewer's video path can be previewed.
+const videos = new Set([rows[3]?.id, rows[7]?.id, rows[9]?.id])
 const card = (r: Row, matched: Card['matched'] = []): Card => {
   const { text, ...c } = r
   void text
@@ -36,7 +38,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   const crop = crops.get(r.id) ?? null
   if (crop) Object.assign(c, { width: Math.round(c.fullWidth * crop[2]), height: Math.round(c.fullHeight * crop[3]), fullWidth: Math.round(c.fullWidth * crop[2]), fullHeight: Math.round(c.fullHeight * crop[3]) })
   const adjust = adjusts.get(r.id)
-  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
+  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
 let status: IndexStatus = { running: true, phase: 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }
@@ -283,6 +285,7 @@ export const mock: Api = {
     await wait(220)
     const named = /^person:"([^"]+)"$/.exec(query.trim())?.[1]
     const who = named && people.find((p) => p.name?.toLowerCase() === named.toLowerCase())
+    if (query.trim().toLowerCase() === 'videos') return { cards: rows.filter((r) => videos.has(r.id)).map((r) => card(r)), exact: [], understood: [{ what: 'kind' as const, label: 'Videos', text: 'videos' }], elapsedMs: 3 }
     if (who) return { cards: rows.filter((_, i) => personIn(who, i)).slice(0, limit).map((r) => card(r)), exact: [], understood: [], elapsedMs: 3 }
     const exact = [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1])
     const words = query
@@ -312,6 +315,9 @@ export const mock: Api = {
     }
   },
   async openDefault() {},
+  async logClient(message: string) {
+    console.warn(message)
+  },
   async displayImage(id) {
     return rows.find((x) => x.id === id)?.thumb ?? ''
   },

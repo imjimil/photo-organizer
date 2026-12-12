@@ -358,6 +358,8 @@ export interface Api {
   setAdjust(id: number, adjust: [number, number, number, number]): Promise<Card>
   /** Opens the item in the system's default app. */
   openDefault(id: number): Promise<void>
+  /** Writes a web view error into Opal's log. */
+  logClient(message: string): Promise<void>
   similar(id: number, limit: number): Promise<Card[]>
   duplicates(): Promise<DupGroup[]>
   failures(): Promise<Failure[]>
@@ -487,6 +489,7 @@ const tauri: Api = {
   setCrop: (id, crop) => invoke('set_crop', { id, crop }),
   setAdjust: (id, adjust) => invoke('set_adjust', { id, adjust }),
   openDefault: (id) => invoke('open_default', { id }),
+  logClient: (message) => invoke('log_client', { message }),
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),
   failures: () => invoke('failures'),
