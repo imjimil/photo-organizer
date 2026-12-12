@@ -92,27 +92,29 @@ thread_local! {
 fn on_main<R: Send + 'static>(app: &AppHandle, f: impl FnOnce(&mut Main) -> R + Send + 'static) -> Result<R, String> {
     let (tx, rx) = mpsc::channel();
     app.run_on_main_thread(move || {
-        MAIN.with(|m| {
-            let mut m = m.borrow_mut();
-            let main = m.get_or_insert_with(|| {
-                let delegate = Delegate::new();
-                // SAFETY: plain ImageCaptureCore calls on the main thread; the delegate is kept alive in MAIN.
-                let browser = unsafe {
-                    let b = ICDeviceBrowser::new();
-                    b.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-                    b.setBrowsedDeviceTypeMask(ICDeviceTypeMask(ICDeviceTypeMask::Camera.0 | ICDeviceLocationTypeMask::Local.0));
-                    // macOS asks once whether Opal may see what's on connected phones and cameras.
-                    b.requestContentsAuthorizationWithCompletion(&RcBlock::new(|_| {}));
-                    b.start();
-                    b
-                };
-                Main { browser, delegate, files: Vec::new() }
-            });
-            let _ = tx.send(f(main));
-        })
+        // A panic here would abort the app (the main thread can't unwind into the event loop): it's an error instead.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            MAIN.with(|m| {
+                let mut m = m.borrow_mut();
+                let main = m.get_or_insert_with(|| {
+                    let delegate = Delegate::new();
+                    // SAFETY: plain ImageCaptureCore calls on the main thread; the delegate is kept alive in MAIN.
+                    let browser = unsafe {
+                        let b = ICDeviceBrowser::new();
+                        b.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                        b.setBrowsedDeviceTypeMask(ICDeviceTypeMask(ICDeviceTypeMask::Camera.0 | ICDeviceLocationTypeMask::Local.0));
+                        b.start();
+                        b
+                    };
+                    Main { browser, delegate, files: Vec::new() }
+                });
+                f(main)
+            })
+        }));
+        let _ = tx.send(r.map_err(|_| "Opal couldn't talk to the phone. Try again.".to_string()));
     })
     .map_err(|e| e.to_string())?;
-    rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "The Mac didn't answer in time. Try again.".to_string())
+    rx.recv_timeout(Duration::from_secs(30)).map_err(|_| "The Mac didn't answer in time. Try again.".to_string())?
 }
 
 fn camera(m: &Main, id: &str) -> Option<Retained<ICCameraDevice>> {
