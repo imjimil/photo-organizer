@@ -68,6 +68,14 @@ export interface Card {
   adjust?: [number, number, number, number]
 }
 
+/** A city to set as a photo's place. */
+export interface Spot {
+  city: string
+  country: string
+  lat: number
+  lon: number
+}
+
 /** What a photo file says about itself. */
 export interface Facts {
   make: string | null
@@ -89,6 +97,7 @@ export type View =
   | { kind: 'album'; id: number }
   | { kind: 'folder'; id: string }
   | { kind: 'import'; id: number }
+  | { kind: 'hidden' }
   | { kind: 'duplicates' }
   | { kind: 'places' }
   | { kind: 'memories' }
@@ -232,6 +241,8 @@ export interface Detail {
   copies: string[]
   albums: number[]
   facts?: Facts | null
+  /** "Paris, France", from the place in `facts`. */
+  place?: string | null
   tags: string[]
   /** The people in it, left to right; unnamed ones have no name. */
   people: { id: number; name: string | null }[]
@@ -298,6 +309,8 @@ export interface Overview {
   understood: number
   seen: number
   failed: number
+  /** Hidden photos: the sidebar lists the Hidden album while there are some. */
+  hidden: number
 }
 
 export interface ModelStatus {
@@ -447,6 +460,11 @@ export interface Api {
   diagnostics(): Promise<string>
   /** The first line of the last crash, if Opal quit unexpectedly since it was last shown. */
   crashNotice(): Promise<string | null>
+  /** GitHub builds: the version downloaded and waiting for a restart, else null (always null in store builds). */
+  updateReady(): Promise<string | null>
+  /** Installs it and starts the new version. */
+  installUpdate(): Promise<void>
+  onUpdateReady(cb: (version: string) => void): () => void
   forgetCrash(): Promise<void>
   settings(): Promise<Settings>
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
@@ -457,10 +475,18 @@ export interface Api {
   window: NativeWindow
   trashDuplicates(groups: number[][]): Promise<number>
   setFavorite(ids: number[], on: boolean): Promise<void>
+  /** Hides photos from everything but the Hidden album (`on`), or shows them again. */
+  setHidden(ids: number[], on: boolean): Promise<void>
   setRating(ids: number[], stars: number): Promise<void>
   /** Turns photos a quarter at a time (positive is clockwise); returns their new cards. Videos stay as they are. */
   rotate(ids: number[], quarters: number): Promise<Card[]>
   setFlag(ids: number[], flag: Flag): Promise<void>
+  /** Moves capture times by `by` seconds (several keep their order); returns the new cards. Survives a rescan. */
+  shiftDates(ids: number[], by: number): Promise<Card[]>
+  /** Sets where photos were taken (`null`: no location); returns where each was before, for Undo. */
+  setPlaces(items: [number, [number, number] | null][]): Promise<[number, [number, number] | null][]>
+  /** Cities whose name starts with `query`, most populous first. */
+  findPlaces(query: string): Promise<Spot[]>
   albums(): Promise<Album[]>
   createAlbum(name: string): Promise<number>
   renameAlbum(id: number, name: string): Promise<void>
@@ -582,6 +608,9 @@ const tauri: Api = {
   openDefault: (id) => invoke('open_default', { id }),
   logClient: (message) => invoke('log_client', { message }),
   crashNotice: () => invoke('crash_notice'),
+  // Store builds have no updater commands: the call fails, and that means no update.
+  updateReady: () => invoke<string | null>('update_ready').catch(() => null),
+  installUpdate: () => invoke('install_update'),
   forgetCrash: () => invoke('forget_crash'),
   similar: (id, limit) => invoke('similar', { id, limit }),
   duplicates: () => invoke('duplicates'),
@@ -616,9 +645,13 @@ const tauri: Api = {
   },
   trashDuplicates: (groups) => invoke('trash_duplicates', { groups }),
   setFavorite: (ids, on) => invoke('set_favorite', { ids, on }),
+  setHidden: (ids, on) => invoke('set_hidden', { ids, on }),
   setRating: (ids, stars) => invoke('set_rating', { ids, stars }),
   rotate: (ids, quarters) => invoke('rotate', { ids, quarters }),
   setFlag: (ids, flag) => invoke('set_flag', { ids, flag }),
+  shiftDates: (ids, by) => invoke('shift_dates', { ids, by }),
+  setPlaces: (items) => invoke('set_places', { items }),
+  findPlaces: (query) => invoke('find_places', { query }),
   albums: () => invoke('albums'),
   createAlbum: (name) => invoke('create_album', { name }),
   renameAlbum: (id, name) => invoke('rename_album', { id, name }),
@@ -709,6 +742,10 @@ const tauri: Api = {
   },
   onMenu(cb) {
     const off = listen<string>('menu', (e) => cb(e.payload))
+    return () => void off.then((f) => f())
+  },
+  onUpdateReady(cb) {
+    const off = listen<string>('update-ready', (e) => cb(e.payload))
     return () => void off.then((f) => f())
   },
   onDrop(cb) {

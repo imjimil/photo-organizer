@@ -35,6 +35,8 @@ let importTo: ImportTarget = { path: '/Users/me/Pictures/Opal', label: 'Pictures
 const turns = new Map<number, number>()
 const crops = new Map<number, [number, number, number, number] | null>()
 const adjusts = new Map<number, [number, number, number, number]>()
+const places = new Map<number, [number, number] | null>()
+const hidden = new Set<number>()
 // Three of the demo rows stand in for videos (the sidebar counts 3), so the viewer's video path can be previewed.
 const videos = new Set([rows[3]?.id, rows[7]?.id, rows[9]?.id])
 const card = (r: Row, matched: Card['matched'] = []): Card => {
@@ -189,6 +191,10 @@ export const mock: Api = {
     failed = ids ? failed.filter((f) => !ids.includes(f.id)) : []
   },
   // `?crashed` previews the notice after Opal quit unexpectedly.
+  // `?update` previews the sidebar's Update ready.
+  updateReady: async () => (location.search.includes('update') ? '0.3.4' : null),
+  installUpdate: async () => location.reload(),
+  onUpdateReady: () => () => {},
   async crashNotice() {
     return location.search.includes('crashed') ? 'Opal 0.3.0 panicked: index out of bounds' : null
   },
@@ -299,13 +305,15 @@ export const mock: Api = {
   },
   async page(view, offset, limit, sort) {
     await wait(40)
-    let list = rows
-    if (sort?.kind === 'oldest') list = [...rows].reverse()
+    const shownRows = rows.filter((r) => !hidden.has(r.id))
+    let list = shownRows
+    if (sort?.kind === 'oldest') list = [...shownRows].reverse()
     if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
-    if (view.kind === 'favorites') list = rows.filter((r) => favs.has(r.id))
-    if (view.kind === 'album') list = rows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
-    if (view.kind === 'import') list = rows.filter((r) => importBatches.find((b) => b.id === view.id)?.ids.includes(r.id))
-    if (view.kind === 'recent') list = rows.slice(0, 60)
+    if (view.kind === 'favorites') list = shownRows.filter((r) => favs.has(r.id))
+    if (view.kind === 'album') list = shownRows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
+    if (view.kind === 'import') list = shownRows.filter((r) => importBatches.find((b) => b.id === view.id)?.ids.includes(r.id))
+    if (view.kind === 'recent') list = shownRows.slice(0, 60)
+    if (view.kind === 'hidden') list = rows.filter((r) => hidden.has(r.id))
     return list.slice(offset, offset + limit).map((r) => card(r))
   },
   async search(query, limit) {
@@ -356,12 +364,15 @@ export const mock: Api = {
   },
   async imageDetail(id) {
     const r = rows.find((x) => x.id === id)!
-    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], people: peopleIn(id), note: notes.get(id) ?? '', imported: importBatches.find((b) => b.ids.includes(id)) ?? null }
+    return { card: card(r), text: r.text, source: 'demo_photos', size: 248_000, copies: [], albums: albums.filter((a) => a.ids.includes(id)).map((a) => a.id), tags: tags.get(id) ?? [], ...(places.get(id) && { facts: { make: null, model: null, lens: null, fNumber: null, exposure: null, iso: null, focalMm: null, lat: places.get(id)![0], lon: places.get(id)![1], orientation: 1 } }), people: peopleIn(id), note: notes.get(id) ?? '', imported: importBatches.find((b) => b.ids.includes(id)) ?? null }
   },
   async textLines(id) {
     // Mock lines stacked down the middle, enough to preview selecting text.
     const lines = (rows.find((x) => x.id === id)?.text ?? '').split(/(?<=[.!?,])\s+/).filter(Boolean).slice(0, 8)
     return lines.map((text, i) => ({ text, x: 0.08, y: 0.18 + i * 0.09, w: 0.84, h: 0.06 }))
+  },
+  async setHidden(ids, on) {
+    ids.forEach((id) => (on ? hidden.add(id) : hidden.delete(id)))
   },
   async setFavorite(ids, on) {
     ids.forEach((id) => (on ? favs.add(id) : favs.delete(id)))
@@ -384,6 +395,30 @@ export const mock: Api = {
   async rotate(ids, quarters) {
     ids.forEach((id) => turns.set(id, (((turns.get(id) ?? 0) + quarters) % 4 + 4) % 4))
     return ids.map((id) => card(rows.find((r) => r.id === id)!))
+  },
+  async shiftDates(ids, by) {
+    return ids.map((id) => {
+      const r = rows.find((x) => x.id === id)!
+      r.taken = (r.taken ?? r.mtime) + by
+      return card(r)
+    })
+  },
+  async setPlaces(items) {
+    return items.map(([id, at]) => {
+      const was = places.get(id) ?? null
+      places.set(id, at)
+      return [id, was]
+    })
+  },
+  async findPlaces(query) {
+    const q = query.trim().toLowerCase()
+    const cities = [
+      { city: 'Paris', country: 'France', lat: 48.8534, lon: 2.3488 },
+      { city: 'Tokyo', country: 'Japan', lat: 35.6895, lon: 139.6917 },
+      { city: 'Toronto', country: 'Canada', lat: 43.7001, lon: -79.4163 },
+      { city: 'Lisbon', country: 'Portugal', lat: 38.7167, lon: -9.1333 },
+    ]
+    return q ? cities.filter((c) => c.city.toLowerCase().startsWith(q)) : []
   },
   async setFlag(ids, flag) {
     ids.forEach((id) => flags.set(id, flag))
@@ -626,7 +661,7 @@ export const mock: Api = {
   addSource: async () => {},
   removeSource: async () => {},
   async overview() {
-    return { status, images: rows.length, read: 244, understood: 241, seen: status.done, failed: failed.length }
+    return { status, images: rows.length - hidden.size, read: 244, understood: 241, seen: status.done, failed: failed.length, hidden: hidden.size }
   },
   startIndex: async () => {},
   cancelIndex: async () => {},

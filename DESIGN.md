@@ -174,6 +174,29 @@ name per edit (`<hash>-e<edit key>.jpg`) so the web view never shows a stale cac
 width and height. Text, its meaning and the look are queued again and read from a turned copy (a scratch folder
 removed when the run ends), so search and the selectable-text overlay match what is shown.
 
+## Date and location
+
+For scans, Takeout exports and cameras with the wrong clock. View ▸ Adjust Date and Time… and Adjust Location…,
+the right-click menu, the viewer's ⋯ menu and the palette (with a selection) act on the selection or the open
+photo. In the info panel the date under the name and the location row open the same sheets.
+
+- **Date:** a sheet with the system's date and time fields, set to the earliest target. Several photos all move by
+  as much as it does, so they keep their order. Adjust stays off until something changes.
+- **Location:** a field that lists cities as you type (the bundled GeoNames list, most populous first), or takes
+  "48.85, 2.35". Enter takes the first. Remove Location clears it.
+- **Kept:** per content in `fixes`, apart from what files say, and put back whenever a file is read again, so a
+  rescan never undoes them. Files are never written. Timeline, search, Places, Memories and Export follow at once.
+  Both go through Undo.
+
+## Hidden
+
+Photos someone would rather not see while browsing or showing the screen. Hide (⌘L, Ctrl+L on Windows; the
+right-click and ⋯ menus; the palette) takes the selection or the open photo out of the library, favorites,
+albums, search, Memories, Places, People and Themes at once. The toast offers Undo. A Hidden row appears in the
+sidebar's Library section, with its count, only while something is hidden. In Hidden the same commands read
+Unhide. Kept per content in `hidden`, so every copy hides together, and files are never touched. No lock: Opal has
+no accounts, and a lock it can't enforce would promise more than it keeps.
+
 ## People
 
 Faces are found and grouped on the computer, as the last indexing stage (search comes first). YuNet (MIT)

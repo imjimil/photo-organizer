@@ -21,6 +21,7 @@ import { GooglePhotosSheet } from './components/GooglePhotosSheet'
 import { importedOn } from './lib/importCopy'
 import { Slideshow } from './components/Slideshow'
 import { Compare } from './components/Compare'
+import { DateSheet, PlaceSheet } from './components/AdjustSheets'
 import { PrintSheet } from './components/PrintSheet'
 import { shareTip } from './lib/exporting'
 import { Welcome } from './components/Welcome'
@@ -141,6 +142,8 @@ export default function App() {
   const [comparing, setComparing] = useState<number[] | null>(null)
   /** Photos in the print sheet. */
   const [printFor, setPrintFor] = useState<Card[] | null>(null)
+  const [dateFor, setDateFor] = useState<Card[] | null>(null)
+  const [placeFor, setPlaceFor] = useState<Card[] | null>(null)
   const undo = useMemo(() => createUndo(), [])
   /** Goes up after each undo or redo, so open views read what they show again. */
   const [rev, setRev] = useState(0)
@@ -279,6 +282,12 @@ export default function App() {
         .then(() => toast('Diagnostics copied'), (e) => toast(String(e))),
     [toast],
   )
+  // GitHub builds: a newer Opal downloaded quietly waits for a restart at the foot of the sidebar.
+  const [update, setUpdate] = useState<string | null>(null)
+  useEffect(() => {
+    api.updateReady().then(setUpdate, () => {})
+    return api.onUpdateReady(setUpdate)
+  }, [])
   // After a crash: one quiet message with the report a click away, shown once. Nothing is sent anywhere.
   useEffect(() => {
     api.crashNotice().then((line) => {
@@ -732,6 +741,30 @@ export default function App() {
     )
   }
 
+  /** Hide (or, in the Hidden album, unhide): the photos leave what's showing at once. */
+  const setHidden = async (ids: number[], on: boolean) => {
+    if (!ids.length) return
+    try {
+      await api.setHidden(ids, on)
+    } catch (e) {
+      return toast(`Couldn’t ${on ? 'hide' : 'unhide'} that: ${String(e)}`, 4000)
+    }
+    const gone = new Set(ids)
+    const drop = (cs: Card[]) => cs.filter((c) => !gone.has(c.id))
+    setViewer(null)
+    setSelection(new Set())
+    setCards(drop)
+    setResult((r) => r && { ...r, cards: drop(r.cards) })
+    setSimilarTo((x) => x && { ...x, cards: drop(x.cards) })
+    void refreshMeta()
+    const flip = (v: boolean) => async () => {
+      await api.setHidden(ids, v)
+      void refreshMeta()
+    }
+    const n = ids.length === 1 ? '1 item' : `${ids.length.toLocaleString()} items`
+    record({ label: on ? 'Hide' : 'Unhide', undo: flip(!on), redo: flip(on) }, on ? `${n} hidden` : `${n} unhidden`, Math.max(2, ids.length))
+  }
+
   /** What a mark key applies to: the selection, else the focused tile. */
   const markTarget = (): Card[] => {
     if (selection.size) return shown.filter((c) => selection.has(c.id))
@@ -749,6 +782,36 @@ export default function App() {
     setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
     record({ label: 'Rotate', undo: async () => void (await api.rotate(ids, -quarters)), redo: async () => void (await api.rotate(ids, quarters)) }, ids.length > 1 ? `${ids.length} items rotated` : undefined, ids.length)
   }
+
+  /** Adjust Date and Time: every target moves by `by` seconds, so the view is read again in its new order. */
+  const shiftDates = async (targets: Card[], by: number) => {
+    const ids = targets.map((c) => c.id)
+    setDateFor(null)
+    try {
+      await api.shiftDates(ids, by)
+    } catch (e) {
+      return toast(`Couldn’t change the date: ${String(e)}`, 4000)
+    }
+    await refreshShown()
+    record({ label: 'Adjust Date', undo: async () => void (await api.shiftDates(ids, -by)), redo: async () => void (await api.shiftDates(ids, by)) }, ids.length > 1 ? `${ids.length.toLocaleString()} dates changed` : 'Date changed', ids.length)
+  }
+
+  const setPlace = async (targets: Card[], at: [number, number] | null) => {
+    const ids = targets.map((c) => c.id)
+    setPlaceFor(null)
+    let was: [number, [number, number] | null][]
+    try {
+      was = await api.setPlaces(ids.map((id) => [id, at]))
+    } catch (e) {
+      return toast(`Couldn’t change the location: ${String(e)}`, 4000)
+    }
+    await refreshShown()
+    const label = at ? 'Location changed' : 'Location removed'
+    record({ label: 'Adjust Location', undo: async () => void (await api.setPlaces(was)), redo: async () => void (await api.setPlaces(ids.map((id) => [id, at]))) }, ids.length > 1 ? `${label} for ${ids.length.toLocaleString()} items` : label, ids.length)
+  }
+
+  /** What Adjust Date and Location act on: the selection, else the photo open in the viewer. */
+  const adjustTargets = () => (selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : markTarget())
 
   const mark = async (ids: number[], m: Mark) => {
     if (!ids.length) return
@@ -1243,6 +1306,9 @@ export default function App() {
               { label: 'Rotate Right', icon: 'turnRight' as const, run: () => void rotate(shown.filter((x) => ids.includes(x.id)), 1) },
             ]
           : []),
+        { label: 'Adjust Date and Time…', icon: 'calendar', run: () => setDateFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: 'Adjust Location…', icon: 'pin', run: () => setPlaceFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: view.kind === 'hidden' ? 'Unhide' : 'Hide', icon: 'hidden', run: () => void setHidden(ids, view.kind !== 'hidden') },
         ...(view.kind === 'album' && !searching ? [{ label: 'Remove from Album', icon: 'minus' as const, run: () => void removeFromAlbum(ids) }] : []),
         ...(openPersonId !== null ? [{ label: 'Not This Person', icon: 'minus' as const, run: () => void removeFromPerson(ids) }] : []),
         ...(similarTo?.theme ? [{ label: 'Remove from Theme', icon: 'minus' as const, run: () => void removeFromTheme(ids) }] : []),
@@ -1346,6 +1412,16 @@ export default function App() {
       case 'print':
         openPrint()
         break
+      case 'hide':
+        void setHidden(adjustTargets().map((c) => c.id), view.kind !== 'hidden')
+        break
+      case 'adjust-date':
+      case 'adjust-place': {
+        const t = adjustTargets()
+        if (!t.length) toast('Select the photos to adjust')
+        else (id === 'adjust-date' ? setDateFor : setPlaceFor)(t)
+        break
+      }
       case 'undo':
       case 'redo':
         void step(id)
@@ -1362,6 +1438,7 @@ export default function App() {
   }
 
   /** Everything the command palette offers, in the order it lists them before you type. */
+  const inHidden = view.kind === 'hidden'
   const paletteCommands = (): Command[] => {
     const keys = (id: MenuId) => {
       const s = SHORTCUTS.find((x) => x.menu === id)
@@ -1402,6 +1479,7 @@ export default function App() {
       ...(selection.size ? [act(selection.size === 1 ? 'Print…' : `Print ${selection.size.toLocaleString()} Photos…`, 'print', 'print')] : []),
       ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing([...selection]) }] : []),
       ...(shown.length ? [{ label: selection.size > 1 ? `Play Slideshow of ${selection.size.toLocaleString()} Items` : 'Play Slideshow', group: 'Library', icon: 'play' as const, run: () => playSlideshow() }] : []),
+      ...(selection.size ? [act('Adjust Date and Time…', 'calendar', 'adjust-date'), act('Adjust Location…', 'pin', 'adjust-place'), act(inHidden ? 'Unhide' : 'Hide', 'hidden', 'hide')] : []),
       ...(selection.size ? [act(selection.size === 1 ? 'Export Photo…' : `Export ${selection.size.toLocaleString()} Items…`, 'export', 'export')] : []),
       ...(models && !models.ready && !download.running ? [{ label: 'Download Search Models', group: 'Library', icon: 'download' as const, run: startDownload }] : []),
       { ...act('Settings', 'gear', 'settings'), group: 'Opal' },
@@ -1417,7 +1495,7 @@ export default function App() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (viewer || menu || settings || shortcuts || palette || exportFor || printFor || slideshow || comparing || attention !== false) return
+      if (viewer || menu || settings || shortcuts || palette || exportFor || printFor || dateFor || placeFor || slideshow || comparing || attention !== false) return
       const cmd = e.metaKey || e.ctrlKey
       const typing = e.target instanceof HTMLInputElement
       const id = cmd ? KEY_COMMANDS[e.key] : undefined
@@ -1460,6 +1538,8 @@ export default function App() {
           ? 'Recently Added'
           : view.kind === 'duplicates'
             ? 'Duplicates'
+            : view.kind === 'hidden'
+            ? 'Hidden'
             : view.kind === 'places'
             ? 'Places'
             : view.kind === 'memories'
@@ -1542,6 +1622,8 @@ export default function App() {
         </TitleBar>
       )}
       <Sidebar
+        update={update}
+        onUpdate={() => void api.installUpdate().catch((e) => toast(`Couldn’t update: ${String(e)}`, 5000))}
         compact={!isMac && !side.open}
         onSettings={isMac ? undefined : () => setSettings(true)}
         view={view}
@@ -2068,6 +2150,10 @@ export default function App() {
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
           onRotate={(c, q) => void rotate([c], q)}
+          onAdjustDate={(c) => setDateFor([c])}
+          onAdjustPlace={(c) => setPlaceFor([c])}
+          hiddenView={view.kind === 'hidden'}
+          onHide={(c) => void setHidden([c.id], view.kind !== 'hidden')}
           onEdit={(c, crop, adjust) => {
             const was = { crop: c.crop ?? null, adjust: c.adjust ?? ([0, 0, 0, 0] as [number, number, number, number]) }
             const cropped = JSON.stringify(was.crop) !== JSON.stringify(crop)
@@ -2256,6 +2342,8 @@ export default function App() {
       {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
 
       <Exit>{printFor && <PrintSheet cards={printFor} onClose={() => setPrintFor(null)} />}</Exit>
+      <Exit>{dateFor && <DateSheet cards={dateFor} onDone={(by) => void shiftDates(dateFor, by)} onClose={() => setDateFor(null)} />}</Exit>
+      <Exit>{placeFor && <PlaceSheet cards={placeFor} onDone={(at) => void setPlace(placeFor, at)} onClose={() => setPlaceFor(null)} />}</Exit>
       <Exit>{googlePhotos && <GooglePhotosSheet onClose={() => setGooglePhotos(false)} onAddFolder={() => (setGooglePhotos(false), void addFolder())} />}</Exit>
       <Exit>{importAsk && <ImportSheet from={importAsk.from} name={importAsk.name} icon={importAsk.icon} onClose={() => setImportAsk(null)} onImport={() => void runImport(importAsk.run)} />}</Exit>
       <Exit>{exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}</Exit>

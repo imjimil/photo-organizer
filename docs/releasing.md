@@ -37,6 +37,21 @@ until the user allows it in System Settings ▸ Privacy & Security).
 
 The API key does the notarization here and the upload in the store workflow.
 
+## GitHub release: updates
+
+GitHub builds check `releases/latest/download/latest.json` at launch and every 24 h, download a newer version
+quietly and offer **Update ready · Restart** in the sidebar (`src-tauri/src/updates.rs`, feature `updater`).
+Store builds leave updating to their store and never carry the feature. A draft release isn't "latest", so
+nobody is offered it until you publish it.
+
+| Secret | What |
+|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | The contents of `~/.tauri/opal-updater.key` on the Mac that made it (`cat ~/.tauri/opal-updater.key \| pbcopy`). No password. |
+
+Its public half is in `src-tauri/tauri.updater.conf.json`. Without the secret the builds still work but never
+update themselves. **Keep a copy of the key somewhere safe:** without it, the copies people already have can't
+be updated, and a new key needs everyone to download Opal again by hand.
+
 Windows installers are not signed. To sign them, get a code-signing certificate (or Azure Trusted Signing) and
 follow [Tauri's Windows signing guide](https://tauri.app/distribute/sign/windows/).
 

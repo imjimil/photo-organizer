@@ -133,6 +133,7 @@ pub enum ViewArg {
     Album { id: i64 },
     Folder { id: String },
     Import { id: i64 },
+    Hidden,
 }
 
 impl From<ViewArg> for View {
@@ -144,6 +145,7 @@ impl From<ViewArg> for View {
             ViewArg::Album { id } => View::Album(id),
             ViewArg::Folder { id } => View::Folder(SourceId(id)),
             ViewArg::Import { id } => View::Import(id),
+            ViewArg::Hidden => View::Hidden,
         }
     }
 }
@@ -292,6 +294,12 @@ pub fn write_all_sidecars(engine: Eng<'_>) -> Res<usize> {
     engine.store.mark_all_xmp_dirty().map_err(s)
 }
 
+/// Hides photos from everything but the Hidden album (`on`), or shows them again.
+#[tauri::command(async)]
+pub fn set_hidden(engine: Eng<'_>, ids: Vec<i64>, on: bool) -> Res<()> {
+    engine.store.set_hidden(&hashes(&engine, &ids)?, on).map_err(s)
+}
+
 #[tauri::command(async)]
 pub fn set_rating(engine: Eng<'_>, ids: Vec<i64>, stars: u8) -> Res<()> {
     engine.store.set_rating(&hashes(&engine, &ids)?, stars).map_err(s)
@@ -320,6 +328,38 @@ pub async fn rotate(app: AppHandle, engine: Eng<'_>, ids: Vec<i64>, quarters: i8
     .await?;
     e.nudge(app);
     Ok(cards)
+}
+
+/// Moves photos' capture times by `by` seconds (Adjust Date and Time; several keep their order) and returns their
+/// new cards. What a file says is kept apart, so a rescan doesn't undo it.
+#[tauri::command(async)]
+pub fn shift_dates(engine: Eng<'_>, ids: Vec<i64>, by: i64) -> Res<Vec<Card>> {
+    engine.store.shift_dates(&hashes(&engine, &ids)?, by).map_err(s)?;
+    let rows = ids.iter().filter_map(|&id| engine.store.image(ImageId(id)).transpose());
+    rows.map(|r| r.map(|r| card(&engine, r)).map_err(s)).collect()
+}
+
+/// Sets where photos were taken (`None`: no location) and returns where each was before, for Undo.
+#[tauri::command(async)]
+pub fn set_places(engine: Eng<'_>, items: Vec<(i64, Option<[f64; 2]>)>) -> Res<Vec<(i64, Option<[f64; 2]>)>> {
+    let ids: Vec<i64> = items.iter().map(|i| i.0).collect();
+    let hs = hashes(&engine, &ids)?;
+    if hs.len() != items.len() {
+        return Err("A photo is no longer in the library.".into());
+    }
+    let valid = |[lat, lon]: [f64; 2]| (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon);
+    if items.iter().any(|i| i.1.is_some_and(|a| !valid(a))) {
+        return Err("That place is outside the map.".into());
+    }
+    let set: Vec<_> = hs.into_iter().zip(&items).map(|(h, i)| (h, i.1.map(|[a, b]| (a, b)))).collect();
+    let before = engine.store.set_places(&set).map_err(s)?;
+    Ok(ids.into_iter().zip(before.into_iter().map(|b| b.map(|(a, b)| [a, b]))).collect())
+}
+
+/// Cities to choose from while typing a place, most populous first.
+#[tauri::command]
+pub fn find_places(query: String) -> Vec<opal_core::geo::Spot> {
+    opal_core::geo::search(&query, 8)
 }
 
 /// Crops a photo to `crop` (`[x, y, w, h]`, fractions of the turned picture), or shows it whole with `None`;
@@ -1114,6 +1154,8 @@ pub struct Detail {
     people: Vec<PersonRef>,
     /// Camera, exposure and place, when the file carries them.
     facts: Option<opal_core::library::meta::Facts>,
+    /// "Paris, France", from the place in `facts`.
+    place: Option<String>,
     /// The user's note, "" when none.
     note: String,
     /// The import that brought it in.
@@ -1147,12 +1189,14 @@ pub async fn image_detail(engine: Eng<'_>, id: i64) -> Res<Detail> {
                 people.push(PersonRef { id, name: f.name });
             }
         }
+        let place = facts.as_ref().and_then(|f| opal_core::geo::nearest(f.lat?, f.lon?)).map(|p| format!("{}, {}", p.city, p.country));
         Ok(Detail {
             imported,
             note,
             tags,
             people,
             facts,
+            place,
             copies: copies.into_iter().filter(|c| c.id != row.id).map(|c| c.abs_path.to_string_lossy().into_owned()).collect(),
             card: card(&e, row),
             text,
@@ -1274,13 +1318,16 @@ pub struct Overview {
     understood: usize,
     seen: usize,
     failed: usize,
+    /// Hidden photos: the sidebar lists the Hidden album while there are some.
+    hidden: usize,
 }
 
 #[tauri::command(async)]
 pub fn overview(engine: Eng<'_>) -> Res<Overview> {
     let LibraryStats { images, ocr_done, text_done, image_done, failed } = engine.stats()?;
     let status = engine.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    Ok(Overview { status, images, read: ocr_done, understood: text_done, seen: image_done, failed })
+    let hidden = engine.store.hidden_count().map_err(s)?;
+    Ok(Overview { status, images, read: ocr_done, understood: text_done, seen: image_done, failed, hidden })
 }
 
 #[tauri::command]

@@ -12,6 +12,8 @@ mod phone;
 #[cfg(target_os = "macos")]
 mod phone_mac;
 mod look;
+#[cfg(feature = "updater")]
+mod updates;
 #[cfg(target_os = "macos")]
 mod menu;
 
@@ -73,10 +75,19 @@ pub fn run() {
             let cache = app.path().app_cache_dir()?;
             std::thread::spawn(move || share::sweep(&cache, share::now()));
             engine.rewatch(app.handle().clone());
+            #[cfg(feature = "updater")]
+            {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                updates::start(app.handle());
+            }
             app.manage(engine);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(feature = "updater")]
+            updates::update_ready,
+            #[cfg(feature = "updater")]
+            updates::install_update,
             commands::log_client,
             commands::crash_notice,
             commands::forget_crash,
@@ -136,6 +147,10 @@ pub fn run() {
             commands::import_phone,
             commands::cancel_import,
             commands::rotate,
+            commands::shift_dates,
+            commands::set_hidden,
+            commands::set_places,
+            commands::find_places,
             commands::set_crop,
             commands::set_adjust,
             commands::auto_adjust,

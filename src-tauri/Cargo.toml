@@ -26,6 +26,7 @@ tauri-plugin-window-state = "2.5.0"
 tauri-plugin-single-instance = "2.5.5"
 # Native Windows 11 Snap Layouts on our own maximize button (frameless window). Audited 1.0.9; no-op elsewhere.
 tauri-plugin-snap-layout = "=1.0.9"
+tauri-plugin-updater = { version = "2.14.1", optional = true }
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -49,3 +50,7 @@ windows-future = "0.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[features]
+# GitHub builds update themselves; store builds leave it to their store.
+updater = ["dep:tauri-plugin-updater"]
