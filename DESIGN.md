@@ -35,6 +35,9 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 
 - **Toolbar**: view title + dates in view (left); zoom; View Options (sort, layout, grouping); settings;
   search (⌘F). Selection mode swaps it for `✕  3 selected   ♡ Favorite  ＋ Add to Album  ⧉ Copy Text`.
+- **Selecting**: a selected tile keeps its picture at full size inside a 3 px accent ring (a white hairline
+  inside it on Mac). Dragging on empty space draws a band (accent 12 % fill, 1 px accent edge, radius 4); while
+  it's drawn only the band and the rings show, with no scrims, empty circles or hearts.
 - **Sidebar**: Library (Library, Favorites, Recently Added, Duplicates), Albums, Folders. The foot shows
   indexing (phase, %, Pause), or, until the search models are downloaded, "Smart search · Download". Browsing
   never waits for models; searching before they exist shows the download in place of results.
