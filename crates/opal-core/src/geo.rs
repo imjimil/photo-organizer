@@ -190,3 +190,23 @@ pub fn places(store: &crate::store::Store) -> crate::error::Result<Vec<CountryPh
     out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.country.cmp(&b.country)));
     Ok(out)
 }
+
+/// A city to set as a photo's place.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Spot {
+    pub city: &'static str,
+    pub country: &'static str,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Cities whose name starts with what was typed (accents optional), most populous first.
+pub fn search(q: &str, limit: usize) -> Vec<Spot> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut hits: Vec<&City> = index().cities.iter().filter(|c| c.name.to_lowercase().starts_with(&q) || c.ascii.to_lowercase().starts_with(&q)).collect();
+    hits.sort_by_key(|c| std::cmp::Reverse(c.pop));
+    hits.into_iter().take(limit).map(|c| Spot { city: c.name, country: country_name(c.cc).unwrap_or(c.cc), lat: c.lat, lon: c.lon }).collect()
+}

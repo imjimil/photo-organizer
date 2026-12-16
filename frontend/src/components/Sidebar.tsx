@@ -54,6 +54,9 @@ interface Props {
   onResume: () => void
   /** Opens the list of photos that couldn't be read. */
   onAttention: () => void
+  /** A downloaded update's version, waiting for a restart. */
+  update?: string | null
+  onUpdate?: () => void
   /** Windows: Settings sits at the foot of the navigation pane. */
   onSettings?: () => void
   /** Windows: the collapsed pane is a rail of icons. */
@@ -140,6 +143,7 @@ export function Sidebar(p: Props) {
               {row({ kind: 'people' }, 'person', 'People')}
               {row({ kind: 'places' }, 'pin', 'Places')}
               {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
+              {(o?.hidden ?? 0) > 0 && row({ kind: 'hidden' }, 'hidden', 'Hidden', o?.hidden)}
             </>
           )}
         </div>
@@ -276,6 +280,15 @@ export function Sidebar(p: Props) {
             <Icon name="gear" />
             <span className="label">Settings</span>
           </button>
+        </div>
+      )}
+      {p.update && !p.compact && (
+        <div className="status" aria-live="polite">
+          <div className="status-row">
+            <span>Update ready</span>
+            <button onClick={p.onUpdate}>Restart</button>
+          </div>
+          <p className="status-note">Opal {p.update}</p>
         </div>
       )}
       {p.compact ? null : p.models?.downloading ? (

@@ -10,6 +10,9 @@ export type MenuId =
   | 'info'
   | 'rotate-left'
   | 'rotate-right'
+  | 'adjust-date'
+  | 'adjust-place'
+  | 'hide'
   | 'view-all'
   | 'view-favorites'
   | 'view-recent'
@@ -80,6 +83,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Viewer', keys: 'Mod+I', label: 'Show Details', menu: 'info' },
   { context: 'Library', keys: 'Mod+[', label: 'Rotate Left', menu: 'rotate-left' },
   { context: 'Library', keys: 'Mod+]', label: 'Rotate Right', menu: 'rotate-right' },
+  { context: 'Library', keys: 'Mod+L', label: 'Hide, or in Hidden unhide', menu: 'hide' },
   { context: 'Viewer', keys: '+ −', label: 'Zoom in or out (or pinch, or double-click)' },
   { context: 'Viewer', keys: '0', label: 'Fit to window' },
   { context: 'Viewer', keys: 'Esc', label: 'Zoom out, or close' },
@@ -113,4 +117,5 @@ export const KEY_COMMANDS: Record<string, MenuId> = {
   '/': 'shortcuts',
   '[': 'rotate-left',
   ']': 'rotate-right',
+  l: 'hide',
 }

@@ -1291,6 +1291,21 @@ mark {
   padding: 6px 12px;
 }
 
+.place-hits .list-row {
+  width: 100%;
+  text-align: start;
+}
+
+.place-hits .list-row:hover,
+.place-hits .list-row:focus-visible {
+  background: var(--fill-2);
+}
+
+.date-fields {
+  display: flex;
+  gap: 8px;
+}
+
 .list-row + .list-row {
   border-top: 0.5px solid var(--sep);
 }

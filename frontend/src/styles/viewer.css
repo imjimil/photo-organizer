@@ -331,6 +331,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The date opens Adjust Date and Time, as in Photos' Info. */
+.date-link {
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.date-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .details-card {
   border-radius: 12px;
   background: var(--viewer-card);

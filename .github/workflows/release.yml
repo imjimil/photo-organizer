@@ -53,6 +53,16 @@ jobs:
           printf '%s\n' "$APPLE_API_PRIVATE_KEY" > "$key"
           { echo "APPLE_API_KEY=$APPLE_API_KEY"; echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"; echo "APPLE_API_KEY_PATH=$key"; } >> "$GITHUB_ENV"
 
+      # Builds that update themselves once the update-signing key is a secret (docs/releasing.md). Without it they
+      # still build, and stay on the version people download.
+      - name: Updater (when the signing key is set)
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: this build won't update itself"; exit 0; fi
+          { echo "TAURI_SIGNING_PRIVATE_KEY=$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '\n')"; echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD="; echo "UPDATER_ARGS=--features updater --config src-tauri/tauri.updater.conf.json"; } >> "$GITHUB_ENV"
+
       # ONNX Runtime's DirectML build needs its own DirectML.dll beside Opal.exe (Windows' copy is older).
       - name: DirectML.dll for the installer
         if: runner.os == 'Windows'
@@ -75,7 +85,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tauriScript: npx tauri
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ env.UPDATER_ARGS }}
           tagName: v__VERSION__
           releaseName: Opal __VERSION__
           releaseDraft: true
@@ -90,4 +100,4 @@ jobs:
             **Windows** (10 or 11, 64-bit): download the `-setup.exe` (or the `.msi`) and run it. Until the installer is code-signed, Windows SmartScreen may say it is unrecognized: choose More info ▸ Run anyway.
             **Linux** (experimental, x86-64): the `.AppImage` or the `.deb`. Text in photos is read in Latin script; install heif-dec, dcraw and ffmpeg for HEIC, RAW and video.
 
-            On first launch Opal downloads its search models once (2.8 or 6.4 GB); after that it never goes online.
+            On first launch Opal downloads its search models once (1.5 or 1.9 GB). After that it goes online only to ask GitHub whether a newer Opal is out; your photos never leave your computer.

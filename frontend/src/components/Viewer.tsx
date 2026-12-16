@@ -33,6 +33,12 @@ interface Props {
   onMark: (card: Card, mark: Mark) => void
   /** Turn the photo a quarter (positive is clockwise). */
   onRotate: (card: Card, quarters: number) => void
+  /** Adjust Date and Time, Adjust Location: open their sheets for this photo. */
+  onAdjustDate: (card: Card) => void
+  onAdjustPlace: (card: Card) => void
+  /** Hide the photo, or in the Hidden album (`hiddenView`) unhide it. */
+  onHide: (card: Card) => void
+  hiddenView: boolean
   /** Keep an edit: the crop (`null`: show it whole) and the light and color. */
   onEdit: (card: Card, crop: [number, number, number, number] | null, adjust: [number, number, number, number]) => void
   /** Every tag in the library, for suggestions. */
@@ -440,6 +446,9 @@ export function Viewer(p: Props) {
             { label: 'Rotate Left', icon: 'turnLeft' as const, run: () => p.onRotate(card, -1) },
             { label: 'Rotate Right', icon: 'turnRight' as const, run: () => p.onRotate(card, 1) },
           ]),
+      { label: 'Adjust Date and Time…', icon: 'calendar', run: () => p.onAdjustDate(card) },
+      { label: 'Adjust Location…', icon: 'pin', run: () => p.onAdjustPlace(card) },
+      { label: p.hiddenView ? 'Unhide' : 'Hide', icon: 'hidden', run: () => p.onHide(card) },
       'separator',
       { label: revealLabel, icon: 'reveal', run: () => api.reveal(card.path).catch((err) => p.toast(String(err))) },
     ])
@@ -618,8 +627,10 @@ export function Viewer(p: Props) {
           <header className="details-head">
             <h2 title={card.path}>{card.name}</h2>
             <p>
-              {longDate(date)}
-              {card.taken != null && <> · {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</>}
+              <button className="date-link" onClick={() => p.onAdjustDate(card)} title="Adjust Date and Time…">
+                {longDate(date)}
+                {card.taken != null && <> · {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</>}
+              </button>
             </p>
           </header>
 
@@ -763,14 +774,13 @@ export function Viewer(p: Props) {
                   <small>{[card.name.includes('.') ? card.name.split('.').pop()!.toUpperCase() : null, size, megapixels(card)].filter(Boolean).join(' · ')}</small>
                 </div>
               </li>
-              {place && (
-                <li>
-                  <Icon name="pin" />
-                  <div>
-                    <span>{place}</span>
-                  </div>
-                </li>
-              )}
+              <li>
+                <Icon name="pin" />
+                <button className="fact-link" onClick={() => p.onAdjustPlace(card)} title={place ? `${place} · Adjust Location…` : 'Add a Location…'}>
+                  <span className="clip">{detail?.place ?? place ?? 'No location'}</span>
+                  <small>{place ? 'Adjust Location' : 'Add a Location'}</small>
+                </button>
+              </li>
               <li>
                 <Icon name="folder" />
                 <button className="fact-link" onClick={reveal} title={`${revealLabel}: ${card.path}`}>

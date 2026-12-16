@@ -142,6 +142,27 @@ impl Store {
         Ok(())
     }
 
+    /// Hides contents from everything but the Hidden album, or shows them again.
+    pub fn set_hidden(&self, hashes: &[ContentHash], on: bool) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for h in hashes {
+            if on {
+                tx.execute("INSERT OR IGNORE INTO hidden (content_hash, hidden_at) VALUES (?, ?)", params![h.0, now()])?;
+            } else {
+                tx.execute("DELETE FROM hidden WHERE content_hash = ?", [&h.0])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// How many hidden contents some visible-but-for-hiding file still holds.
+    pub fn hidden_count(&self) -> Result<usize> {
+        let sql = format!("SELECT COUNT(DISTINCT i.content_hash) FROM images i JOIN sources s ON s.id = i.source_id JOIN hidden h ON h.content_hash = i.content_hash WHERE {}", super::SHOWN);
+        Ok(self.conn().query_row(&sql, [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
     /// Stars for every copy of these contents; above 5 counts as 5.
     pub fn set_rating(&self, hashes: &[ContentHash], stars: u8) -> Result<()> {
         self.set_mark(hashes, "rating", i64::from(stars.min(5)))

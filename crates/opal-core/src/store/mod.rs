@@ -3,6 +3,7 @@
 pub mod backup;
 mod collections;
 mod faces;
+mod fixes;
 mod fts;
 mod imports;
 mod themes;
@@ -28,7 +29,7 @@ use crate::types::{ContentHash, ImageId, SourceId, Stage};
 /// 1: EXIF orientation, camera and place. 2: XMP ratings and keywords. 3: notes and Opal's own values from sidecars.
 pub const META_VERSION: i64 = 4; // 4: Google Takeout sidecars
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql"), include_str!("migrate_21.sql"), include_str!("migrate_22.sql"), include_str!("migrate_23.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migrate_2.sql"), include_str!("migrate_3.sql"), include_str!("migrate_4.sql"), include_str!("migrate_5.sql"), include_str!("migrate_6.sql"), include_str!("migrate_7.sql"), include_str!("migrate_8.sql"), include_str!("migrate_9.sql"), include_str!("migrate_10.sql"), include_str!("migrate_11.sql"), include_str!("migrate_12.sql"), include_str!("migrate_13.sql"), include_str!("migrate_14.sql"), include_str!("migrate_15.sql"), include_str!("migrate_16.sql"), include_str!("migrate_17.sql"), include_str!("migrate_18.sql"), include_str!("migrate_19.sql"), include_str!("migrate_20.sql"), include_str!("migrate_21.sql"), include_str!("migrate_22.sql"), include_str!("migrate_23.sql"), include_str!("migrate_24.sql")];
 
 /// When a photo happened: its capture time, else its file's modified time (matches `idx_images_when`).
 pub(crate) const WHEN: &str = "COALESCE(i.taken_at, i.mtime)";
@@ -77,9 +78,10 @@ const UNSTACKED: &str = concat!(
     "))"
 );
 
-/// What the library shows: a burst shows only its cover (while the cover is there), and any shot of it the user
-/// favorited or put in an album.
-const VISIBLE: &str = concat!(
+/// What the library shows, hidden photos aside: a burst shows only its cover (while the cover is there), and any
+/// shot of it the user favorited or put in an album.
+macro_rules! shown {
+    () => { concat!(
     "i.deleted_at IS NULL AND s.enabled = 1 AND s.online = 1 AND NOT (i.rel_path LIKE '%.mov' AND EXISTS (
     SELECT 1 FROM images k WHERE k.source_id = i.source_id AND k.stem = i.stem AND k.deleted_at IS NULL AND ",
     live_still!("k"),
@@ -91,7 +93,12 @@ const VISIBLE: &str = concat!(
       AND EXISTS (SELECT 1 FROM bursts c JOIN images ci ON ci.content_hash = c.content_hash WHERE c.burst = b.burst AND c.cover = 1 AND ci.deleted_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM favorites f WHERE f.content_hash = i.content_hash)
       AND NOT EXISTS (SELECT 1 FROM album_items a WHERE a.content_hash = i.content_hash))"
-);
+    ) };
+}
+/// What the Hidden album shows from (with its own filter).
+const SHOWN: &str = shown!();
+/// What everything else shows: [`SHOWN`] without hidden photos.
+const VISIBLE: &str = concat!(shown!(), " AND NOT EXISTS (SELECT 1 FROM hidden hd WHERE hd.content_hash = i.content_hash)");
 
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
@@ -233,6 +240,8 @@ pub enum View {
     Folder(SourceId),
     /// What one import brought in.
     Import(i64),
+    /// Photos the user hid, and only those.
+    Hidden,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -473,6 +482,7 @@ impl Store {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![h.0, f.make, f.model, f.lens, f.f_number, f.exposure, f.iso, f.focal_mm, f.lat, f.lon, f.orientation, f.duration_ms.map(|d| d as i64)],
         )?;
+        fixes::apply(&tx, &h.0)?;
         tx.commit()?;
         Ok(())
     }
@@ -731,6 +741,7 @@ impl Store {
             View::Album(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?2)", first("")), album_added),
             View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), WHEN),
             View::Import(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM import_items WHERE import_id = ?2)", first("")), "i.added_at"),
+            View::Hidden => (format!("{} AND i.content_hash IN (SELECT content_hash FROM hidden)", first("")), "(SELECT hidden_at FROM hidden WHERE content_hash = i.content_hash)"),
         };
         let order = match sort {
             Sort::Newest => format!("{key} DESC, i.id DESC"),
@@ -752,7 +763,8 @@ impl Store {
             View::Album(id) | View::Import(id) => *id,
             _ => 0,
         };
-        self.image_rows(&format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &lim, &off])
+        let visible = if *view == View::Hidden { SHOWN } else { VISIBLE };
+        self.image_rows_where(visible, &format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &lim, &off])
     }
 
     /// How many items each month holds (`"2024-11"`, local time), newest first, for the library or a folder in

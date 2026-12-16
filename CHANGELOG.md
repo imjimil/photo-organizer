@@ -3,6 +3,19 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
+## 0.3.4
+
+- **Fix a photo's date and place.** Adjust Date and Time and Adjust Location (in the right-click menu, the ⋯ menu
+  and View) correct scans, Google Takeout exports and cameras with the wrong clock. Several photos move together
+  and keep their order. Places lists cities as you type, or takes coordinates. Click the date or place in a
+  photo's info to change it. Your files aren't changed, and a rescan keeps what you set.
+- **Hidden.** Hide photos (⌘L, Ctrl+L on Windows) to keep them out of the library, albums, search, Memories,
+  Places, People and Themes. They wait in Hidden in the sidebar until you unhide them.
+- **Updates on their own.** Opal from GitHub now checks once a day for a newer version, downloads it quietly and
+  offers Update ready · Restart at the foot of the sidebar. App Store and Microsoft Store copies update through
+  their store. Your photos never leave your computer.
+- A photo's info now names its place ("Paris, France").
+
 ## 0.3.3
 
 - **One place to edit.** Edit (E) opens Adjust and Crop as two tabs of one edit mode, as in Photos: Cancel,
