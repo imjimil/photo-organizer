@@ -29,11 +29,13 @@ export function Menu({ x, y, entries, onClose }: Props) {
   }, [x, y])
 
   useEffect(() => {
+    // A closed menu still on screen while it fades out (Exit) takes no clicks or keys.
+    const gone = () => !!ref.current?.closest('.leaving')
     const down = (e: MouseEvent) => {
-      if (!(e.target as Element).closest('.menu')) onClose()
+      if (!gone() && !(e.target as Element).closest('.menu')) onClose()
     }
     const key = (e: KeyboardEvent) => {
-      if (sub) return
+      if (sub || gone()) return
       const n = items.length
       if (e.key === 'Escape') onClose()
       else if (e.key === 'ArrowDown') setActive((a) => (a + 1) % n)

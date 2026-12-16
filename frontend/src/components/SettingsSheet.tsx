@@ -86,7 +86,7 @@ export function SettingsSheet(p: Props) {
   const box = useRef<HTMLDivElement>(null)
   useFocusTrap(box)
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && !box.current?.closest('.leaving') && onClose()
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [onClose])

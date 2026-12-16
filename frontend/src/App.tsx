@@ -14,6 +14,7 @@ import { TitleBar } from './components/TitleBar'
 import { WindowControls } from './components/WindowControls'
 import { SearchField } from './components/SearchField'
 import { Viewer } from './components/Viewer'
+import { Exit } from './components/Exit'
 import { ExportSheet } from './components/ExportSheet'
 import { ImportSheet } from './components/ImportSheet'
 import { GooglePhotosSheet } from './components/GooglePhotosSheet'
@@ -2104,7 +2105,7 @@ export default function App() {
         />
       )}
 
-      {palette && (
+      <Exit>{palette && (
         <Palette
           commands={paletteCommands}
           onSearch={(q) => {
@@ -2113,9 +2114,9 @@ export default function App() {
           }}
           onClose={() => setPalette(false)}
         />
-      )}
+      )}</Exit>
 
-      {settings && attention === false && (
+      <Exit>{settings && attention === false && (
         <SettingsSheet
           page={settingsPage}
           onPage={setSettingsPage}
@@ -2204,8 +2205,8 @@ export default function App() {
           onCopyDiagnostics={copyDiagnostics}
           onClose={() => setSettings(false)}
         />
-      )}
-      {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
+      )}</Exit>
+      <Exit>{shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}</Exit>
       {(welcomeAgain || (!welcomed && sources?.length === 0)) && (
         <WelcomeSheet
           missingBytes={models?.missingBytes ?? 0}
@@ -2217,7 +2218,7 @@ export default function App() {
           }}
         />
       )}
-      {attention !== false && (
+      <Exit>{attention !== false && (
         <AttentionSheet
           failures={attention}
           toast={toast}
@@ -2233,9 +2234,9 @@ export default function App() {
             )
           }}
         />
-      )}
+      )}</Exit>
 
-      {menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
+      <Exit>{menu && <Menu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}</Exit>
 
       {!isMac && <WindowControls />}
 
@@ -2254,10 +2255,10 @@ export default function App() {
 
       {slideshow && <Slideshow cards={slideshow.cards} start={slideshow.start} onEnd={endSlideshow} />}
 
-      {printFor && <PrintSheet cards={printFor} onClose={() => setPrintFor(null)} />}
-      {googlePhotos && <GooglePhotosSheet onClose={() => setGooglePhotos(false)} onAddFolder={() => (setGooglePhotos(false), void addFolder())} />}
-      {importAsk && <ImportSheet from={importAsk.from} name={importAsk.name} icon={importAsk.icon} onClose={() => setImportAsk(null)} onImport={() => void runImport(importAsk.run)} />}
-      {exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}
+      <Exit>{printFor && <PrintSheet cards={printFor} onClose={() => setPrintFor(null)} />}</Exit>
+      <Exit>{googlePhotos && <GooglePhotosSheet onClose={() => setGooglePhotos(false)} onAddFolder={() => (setGooglePhotos(false), void addFolder())} />}</Exit>
+      <Exit>{importAsk && <ImportSheet from={importAsk.from} name={importAsk.name} icon={importAsk.icon} onClose={() => setImportAsk(null)} onImport={() => void runImport(importAsk.run)} />}</Exit>
+      <Exit>{exportFor && <ExportSheet cards={exportFor} onClose={() => setExportFor(null)} onExport={(o, dest) => void runExport(exportFor, o, dest)} />}</Exit>
 
       {exporting && (
         <div className="import-bar" role="status">

@@ -642,9 +642,12 @@ Each page has its name and a line saying what it holds; changing page crossfades
 
 ## Motion
 
-Answers actions only. Curves: `--ease`, `--spring-*` in tokens. Viewer zoom 380ms; selection 120ms; popovers
+Answers actions only. Curves: `--ease`, `--spring-*` in tokens. Viewer zoom 580ms (Windows 333ms); selection 120ms; popovers
 and the palette scale .98→1 + fade 160ms; layout changes move tiles (FLIP) ~260ms; scrubber thumb 120ms.
-Reduced motion: fades only.
+Exits are quicker than entrances: the viewer flies back to its tile in 440ms (Mac; 250ms on Windows, where
+its zoom is quicker too), and sheets, Settings, menus and the palette scale to .97 and fade in 160ms
+(`components/Exit.tsx` keeps them on screen meanwhile, inert: a closing menu takes no keys). Settings pages
+crossfade up 6px; the editor's picture zooms between Adjust and Crop. Reduced motion: fades only, shorter.
 
 ## Voice
 

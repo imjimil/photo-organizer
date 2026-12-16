@@ -1103,6 +1103,46 @@ mark {
 
 /* ---------------- menus, sheets, buttons ---------------- */
 
+/* Leaving (components/Exit.tsx): what opened with a scale and fade closes the same way, faster (exits are
+   quicker than entrances). The backdrop fades with it. */
+.exit {
+  display: contents;
+}
+
+.leaving .sheet-backdrop {
+  animation: fade-out var(--t-exit) ease-in forwards;
+}
+
+.leaving .sheet,
+.leaving .prefs,
+.leaving .palette,
+.leaving .menu {
+  animation: leave var(--t-exit) ease-in forwards;
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .leaving .sheet,
+  .leaving .prefs,
+  .leaving .palette,
+  .leaving .menu {
+    animation-name: fade-out;
+  }
+}
+
+
 .menu {
   position: fixed;
   z-index: 60;
