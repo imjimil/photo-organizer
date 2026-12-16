@@ -196,13 +196,26 @@ after a confirm (and cancels a run in progress so nothing is written after).
 ## Crop
 
 Non-destructive like rotate: `marks.crop` holds `x y w h`, fractions of the turned picture, and turning a photo
-turns its crop with it. In the viewer, C or ⋯ ▸ Crop… opens the editor over the photo: the whole turned picture
-(`display_image` with `whole`), the crop lit and the rest dimmed, eight handles and a thirds grid while dragging.
-Shapes (Free, Original, Square, 4:3, 3:2, 16:9) keep proportions and turn to match the crop's orientation.
-Enter or Done keeps it, Escape or Cancel leaves the photo as it was, Reset shows it whole. All edits share one
+turns its crop with it. Crop is a tab of edit mode (below): the whole turned picture (`display_image` with
+`whole`), the crop lit and the rest dimmed, bracket corners and edge handles, a thirds grid while dragging. The
+Aspect list (Freeform, Original, Square, 4:3, 3:2, 16:9, each with its shape drawn) keeps proportions and turns
+to match the crop; Landscape / Portrait swaps a shape. Reset shows it whole. All edits share one
 copy per edit (`<hash>-e<edit key>.jpg`) for the thumbnail and display copy, read larger before cutting so a
 crop stays sharp; the card takes the cropped shape, and text and look are read again from the cropped picture.
 The rectangle is validated at the command (finite, on the picture, at least 1% a side); a near-whole crop is none.
+
+## Edit mode
+
+E, C, the viewer's Edit button (sliders) or ⋯ ▸ Adjust Light & Color… / Crop… open one editor, as in Photos:
+the viewer's chrome gives way to `Cancel   [ Adjust | Crop ]   Revert to Original  Done` over a dark stage
+(whatever the appearance, so colors are judged on neutral ground), the tools docked in a 300 px panel on the
+right, Hold to Compare (or M) at its foot. E and C switch tabs. One picture element serves both: Crop shows it
+whole, Adjust zooms and clips it so the crop fills the stage, so switching tabs moves the picture (the smooth
+spring) instead of swapping it. Done or Enter keeps both changes as one Undo step ("Edit"; "Crop" or "Adjust"
+when only one changed), saved one after the other so the card that comes back carries both. Escape or Cancel
+leaves the photo as it was. The editor fades in, its bar drops in and its panel slides from the right; it fades
+out faster than it came. Windows: the same layout with Fluent corners, the dark-mode accent, and the bar clear
+of the window buttons.
 
 ## Light and color
 
@@ -211,15 +224,15 @@ Four sliders, each −100 to 100 and stored as `marks.adjust` (`light contrast c
 Color mixes each channel with Rec. 709 luminance (all the way down is black and white). E or ⋯ ▸ Adjust Light &
 Color… opens the editor: the photo as cropped, previewed live by an SVG filter (`feComponentTransfer` tables, then
 `feColorMatrix`, in sRGB) built from the same formulas as `library::adjust`, which renders the saved copies, and
-both test suites check the same numbers. Hold Compare or M for the original; double-click a slider to zero it.
+both test suites check the same numbers. Hold Compare or M for the original; double-click a slider to zero it, or
+Reset beside "Light & Color" zeroes all four.
 Sliders fill from their middle (0) toward their value, and the value reads signed ("+12") in the accent color
 once changed. Auto (`auto_adjust`, `library::adjust::auto`) reads the photo's unedited thumbnail and sets all
 four as a modest nudge: the middle tones toward mid grey without clipping highlights, contrast for flat
 pictures only, half the warmth that evens red and blue, a little color for a flat picture. Looks (Original,
 Vivid, Warm, Cool, Dramatic, Soft, Mono, Noir; `LOOKS` in `lib/adjust.ts`) are preset slider values shown as
-small previews of this photo, so a look saves, undoes and exports like any adjustment. On Windows the panel
-and the crop bar sit on a flyout surface and the sliders take Fluent's ringed thumb.
-The crop editor shows the adjustment too. Adjusting redoes no indexing: the models read the photo without it.
+small previews of this photo, so a look saves, undoes and exports like any adjustment. On Windows the sliders take Fluent's ringed thumb.
+The Crop tab shows the adjustment too. Adjusting redoes no indexing: the models read the photo without it.
 
 ## Live Photos
 

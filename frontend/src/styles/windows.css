@@ -860,54 +860,75 @@
   color: var(--win-on-accent);
 }
 
-/* The viewer's editors: a flyout surface (`.glass` is clear on Windows, which left their labels on black). */
-.win .adjust-panel.glass,
-.win .crop-bar.glass {
-  border-radius: 8px;
-  background: var(--win-flyout);
-  -webkit-backdrop-filter: blur(30px) saturate(1.25);
-  backdrop-filter: blur(30px) saturate(1.25);
-  box-shadow: var(--win-flyout-shadow);
+.win .editor {
+  --accent: var(--sys-accent-dark, #60cdff);
+  --win-on-accent: #000000;
+  --label: #ffffff;
+  --label-2: rgb(255 255 255 / 0.79);
+  --label-3: rgb(255 255 255 / 0.54);
+  --sep: rgb(255 255 255 / 0.08);
+  --fill: rgb(255 255 255 / 0.06);
+  --fill-2: rgb(255 255 255 / 0.084);
+  --win-control: rgb(255 255 255 / 0.06);
+  --win-control-hover: rgb(255 255 255 / 0.084);
+  --win-stroke: rgb(255 255 255 / 0.07);
+  --win-stroke-strong: rgb(255 255 255 / 0.14);
+  --win-layer-solid: #272727;
+  --ed-bg: #1c1c1c;
+  --ed-panel: #202020;
+  --ed-card: rgb(255 255 255 / 0.05);
+  --ed-on: rgb(255 255 255 / 0.1);
 }
 
-.win .crop-bar.glass {
-  padding: 4px;
+/* The window's own buttons sit over the bar's right end. */
+.win .editor-bar {
+  padding: 0 146px 0 8px;
 }
 
-.win .crop-bar button,
-.win .adjust-auto,
-.win .adjust-compare,
-.win .adjust-actions button {
-  height: 32px;
+.win .editor-btn,
+.win .editor-auto,
+.win .editor-compare,
+.win .editor-turn button {
   border-radius: 4px;
   font-weight: 400;
-}
-
-.win .adjust-auto,
-.win .adjust-compare,
-.win .adjust-actions button:not(.primary) {
   background: var(--win-control);
   box-shadow: inset 0 0 0 1px var(--win-stroke);
 }
 
-.win .adjust-auto:hover:not(:disabled, [aria-pressed='true']),
-.win .adjust-compare:hover,
-.win .adjust-actions button:not(.primary):hover:not(:disabled) {
+.win .editor-btn:hover:not(:disabled),
+.win .editor-auto:hover:not(:disabled, [aria-pressed='true']),
+.win .editor-compare:hover {
   background: var(--win-control-hover);
 }
 
-.win .adjust-auto[aria-pressed='true'] {
+.win .editor-btn.primary,
+.win .editor-auto[aria-pressed='true'] {
   color: var(--win-on-accent);
   background: var(--accent);
   box-shadow: none;
 }
 
-.win .crop-bar .primary,
-.win .adjust-actions .primary {
-  color: var(--win-on-accent);
+.win .editor-tabs {
+  border-radius: 6px;
 }
 
-.win .adjust-look-pic {
+.win .editor-tabs button {
+  border-radius: 4px;
+  font-weight: 400;
+}
+
+.win .editor-tabs button[aria-selected='true'] {
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--win-stroke);
+}
+
+.win .editor-shapes,
+.win .editor-shapes button {
+  border-radius: 4px;
+}
+
+.win .editor-look-pic {
   border-radius: 4px;
 }
 

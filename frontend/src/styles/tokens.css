@@ -57,6 +57,8 @@
   --t-zoom: 580ms;
   /* Going back is quicker than coming in, so closing feels answered. */
   --t-zoom-out: 440ms;
+  /* Leaving: sheets, menus and editors go quicker than they come. */
+  --t-exit: 160ms;
 
   --toolbar: 52px;
   --sidebar: 236px;
@@ -145,6 +147,7 @@
   :root .win {
     --t-zoom: 140ms;
     --t-zoom-out: 120ms;
+    --t-exit: 100ms;
     --spring-smooth: ease-out;
     --t-smooth: 140ms;
     --ease-zoom: ease-out;

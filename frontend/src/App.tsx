@@ -2067,19 +2067,22 @@ export default function App() {
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
           onRotate={(c, q) => void rotate([c], q)}
-          onCrop={(c, crop) => {
-            const was = c.crop ?? null
-            void api.setCrop(c.id, crop).then((next) => {
-              replaceCard(next)
-              undo.push({ label: 'Crop', undo: async () => void (await api.setCrop(c.id, was)), redo: async () => void (await api.setCrop(c.id, crop)) })
-            }, (e) => toast(String(e)))
-          }}
-          onAdjust={(c, adjust) => {
-            const was = c.adjust ?? [0, 0, 0, 0]
-            void api.setAdjust(c.id, adjust).then((next) => {
-              replaceCard(next)
-              undo.push({ label: 'Adjust', undo: async () => void (await api.setAdjust(c.id, was)), redo: async () => void (await api.setAdjust(c.id, adjust)) })
-            }, (e) => toast(String(e)))
+          onEdit={(c, crop, adjust) => {
+            const was = { crop: c.crop ?? null, adjust: c.adjust ?? ([0, 0, 0, 0] as [number, number, number, number]) }
+            const cropped = JSON.stringify(was.crop) !== JSON.stringify(crop)
+            const adjusted = JSON.stringify(was.adjust) !== JSON.stringify(adjust)
+            if (!cropped && !adjusted) return
+            // One after the other, so the card that comes back carries both.
+            const apply = async (to: { crop: typeof crop; adjust: typeof adjust }) => {
+              let next: Card | null = null
+              if (cropped) next = await api.setCrop(c.id, to.crop)
+              if (adjusted) next = await api.setAdjust(c.id, to.adjust)
+              if (next) replaceCard(next)
+            }
+            apply({ crop, adjust }).then(
+              () => undo.push({ label: cropped && adjusted ? 'Edit' : cropped ? 'Crop' : 'Adjust', undo: () => apply(was), redo: () => apply({ crop, adjust }) }),
+              (e) => toast(String(e)),
+            )
           }}
           knownTags={tags.map(([t]) => t)}
           onTagsChanged={() => void api.allTags().then(setTags)}

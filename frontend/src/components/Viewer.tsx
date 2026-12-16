@@ -4,8 +4,7 @@ import { Note } from './Note'
 import { shareTip as tip } from '../lib/exporting'
 import type { UndoEntry } from '../lib/undo'
 import { Tags } from './Tags'
-import { CropEditor } from './CropEditor'
-import { AdjustEditor } from './AdjustEditor'
+import { Editor, type EditTab } from './Editor'
 import { api, fullPath, isMac, mod, revealLabel, type Album, type Card, type Detail, type TextLine } from '../api'
 import { dateOf, longDate } from '../lib/dates'
 import { cameraLine, exposureLine, placeLine } from '../lib/facts'
@@ -34,10 +33,8 @@ interface Props {
   onMark: (card: Card, mark: Mark) => void
   /** Turn the photo a quarter (positive is clockwise). */
   onRotate: (card: Card, quarters: number) => void
-  /** Crop the photo (`null`: show it whole). */
-  onCrop: (card: Card, crop: [number, number, number, number] | null) => void
-  /** Set the photo's light and color. */
-  onAdjust: (card: Card, adjust: [number, number, number, number]) => void
+  /** Keep an edit: the crop (`null`: show it whole) and the light and color. */
+  onEdit: (card: Card, crop: [number, number, number, number] | null, adjust: [number, number, number, number]) => void
   /** Every tag in the library, for suggestions. */
   knownTags: string[]
   /** A tag was added or removed (the library's tag list may have changed). */
@@ -138,10 +135,9 @@ export function Viewer(p: Props) {
   const [videoFailed, setVideoFailed] = useState<number | null>(null)
   /** The Live Photo whose motion is playing. */
   const [liveFor, setLiveFor] = useState<number | null>(null)
-  /** The photo being cropped. */
-  const [cropping, setCropping] = useState<number | null>(null)
-  /** The photo whose light and color are being adjusted. */
-  const [adjusting, setAdjusting] = useState<number | null>(null)
+  /** The photo being edited, and the tool it opened on. */
+  const [editing, setEditing] = useState<{ id: number; tab: EditTab } | null>(null)
+  const edit = (c: Card, tab: EditTab) => !c.video && !c.unreadable && setEditing({ id: c.id, tab })
   useEffect(() => {
     if (card.video || card.unreadable) return // videos play from the original; unreadable files have no pixels
     let live = true
@@ -324,9 +320,9 @@ export function Viewer(p: Props) {
       else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
       else if (e.key === 'i' && cmd) onInfo(!infoOpen)
       else if ((e.key === '[' || e.key === ']') && cmd) onRotate(cards[index], e.key === '[' ? -1 : 1)
-      else if (e.key === 'c' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) setCropping(cards[index].id)
+      else if (e.key === 'c' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) edit(cards[index], 'crop')
       else if (e.key === 'r' && !cmd && !e.altKey && cards[index].raw) toggleRaw(cards[index])
-      else if (e.key === 'e' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) setAdjusting(cards[index].id)
+      else if (e.key === 'e' && !cmd && !e.altKey && !cards[index].video && !cards[index].unreadable) edit(cards[index], 'adjust')
       else if (e.key === 'c' && cmd && !window.getSelection()?.toString()) onCopyText([cards[index].id])
       else if ((e.key === '.' || e.key === 'f') && !cmd) onFavorite(cards[index])
       else if (!cmd && !e.altKey && markFor(e.key, cards[index].rating ?? 0)) onMark(cards[index], markFor(e.key, cards[index].rating ?? 0)!)
@@ -438,8 +434,8 @@ export function Viewer(p: Props) {
       ...(card.video || card.unreadable
         ? []
         : [
-            { label: 'Adjust Light & Color…', icon: 'sliders' as const, run: () => setAdjusting(card.id) },
-            { label: 'Crop…', icon: 'crop' as const, run: () => setCropping(card.id) },
+            { label: 'Adjust Light & Color…', icon: 'sliders' as const, run: () => edit(card, 'adjust') },
+            { label: 'Crop…', icon: 'crop' as const, run: () => edit(card, 'crop') },
             { label: 'Rotate Left', icon: 'turnLeft' as const, run: () => p.onRotate(card, -1) },
             { label: 'Rotate Right', icon: 'turnRight' as const, run: () => p.onRotate(card, 1) },
           ]),
@@ -493,6 +489,11 @@ export function Viewer(p: Props) {
           <button onClick={(e) => p.onShare(card, e.currentTarget, isMac ? e.altKey : e.shiftKey)} title={tip(isMac)} aria-label="Share">
             <Icon name="share" />
           </button>
+          {!card.video && !card.unreadable && (
+            <button onClick={() => edit(card, 'adjust')} title="Edit (E)" aria-label="Edit">
+              <Icon name="sliders" />
+            </button>
+          )}
           <button onClick={() => p.onCopyText([card.id])} disabled={detail ? !detail.text.trim() : false} title={`Copy text (${mod}C)`} aria-label="Copy text">
             <Icon name="copy" />
           </button>
@@ -593,26 +594,6 @@ export function Viewer(p: Props) {
           )}
           {fullId !== card.id && full?.id === card.id && <img hidden src={api.src(full.path)} alt="" onLoad={() => setFullId(card.id)} />}
           </>
-        )}
-        {cropping === card.id && (
-          <CropEditor
-            card={card}
-            onCancel={() => setCropping(null)}
-            onDone={(crop) => {
-              setCropping(null)
-              p.onCrop(card, crop)
-            }}
-          />
-        )}
-        {adjusting === card.id && (
-          <AdjustEditor
-            card={card}
-            onCancel={() => setAdjusting(null)}
-            onDone={(adjust) => {
-              setAdjusting(null)
-              p.onAdjust(card, adjust)
-            }}
-          />
         )}
         {p.index > 0 && !zoomed && (
           <button className="viewer-nav glass circle prev" onClick={() => p.onIndex(p.index - 1)} aria-label="Previous" title="Previous (←)">
@@ -849,6 +830,18 @@ export function Viewer(p: Props) {
           )}
         </div>
       </aside>
+
+      {editing?.id === card.id && (
+        <Editor
+          card={card}
+          tab={editing.tab}
+          onCancel={() => setEditing(null)}
+          onDone={(crop, adjust) => {
+            setEditing(null)
+            p.onEdit(card, crop, adjust)
+          }}
+        />
+      )}
     </div>
   )
 }

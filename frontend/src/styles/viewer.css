@@ -927,28 +927,461 @@
   pointer-events: none;
 }
 
-/* Crop: the whole picture with the crop lit, the rest dimmed; handles at the corners and edges. */
-.crop-editor {
+/* Edit mode: a dark stage whatever the appearance, so colors are judged against neutral ground (Photos,
+   Lightroom). The bar holds Cancel · Adjust | Crop · Done; the tools dock on the right. */
+.editor {
+  --label: rgb(255 255 255 / 0.9);
+  --label-2: rgb(235 235 245 / 0.6);
+  --label-3: rgb(235 235 245 / 0.3);
+  --sep: rgb(255 255 255 / 0.1);
+  --fill: rgb(255 255 255 / 0.07);
+  --fill-2: rgb(255 255 255 / 0.12);
+  --ed-bg: #111113;
+  --ed-panel: #1c1c1e;
+  --ed-card: #2c2c2e;
+  --ed-on: rgb(255 255 255 / 0.16);
+  color-scheme: dark;
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: 20;
   display: flex;
   flex-direction: column;
-  background: var(--viewer-bg, #000);
+  color: var(--label);
+  background: var(--ed-bg);
+  animation: fade-in var(--t) var(--ease);
 }
 
-.crop-frame {
+.editor.leaving {
+  pointer-events: none;
+  animation: editor-out var(--t-exit) var(--ease) forwards;
+}
+
+@keyframes editor-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.editor-bar {
+  flex: none;
+  height: 52px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  animation: editor-bar-in var(--t-smooth) var(--spring-smooth);
+}
+
+@keyframes editor-bar-in {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+
+.mac .editor-bar {
+  padding-left: 84px;
+}
+
+.editor-bar-side {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.editor-bar-side.end {
+  justify-content: flex-end;
+}
+
+.editor-btn {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--label);
+  background: var(--fill);
+  transition:
+    background var(--t-fast),
+    opacity var(--t-fast);
+}
+
+.editor-btn:hover:not(:disabled) {
+  background: var(--fill-2);
+}
+
+.editor-btn:disabled {
+  opacity: 0.4;
+}
+
+.editor-btn.primary {
+  min-width: 76px;
+  color: #fff;
+  background: var(--accent);
+}
+
+.editor-btn.primary:hover {
+  background: color-mix(in srgb, var(--accent) 86%, #fff);
+}
+
+.editor-tabs {
+  display: flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--fill);
+}
+
+.editor-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 16px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--label-2);
+  transition:
+    background var(--t-fast),
+    color var(--t-fast),
+    box-shadow var(--t-fast);
+}
+
+.editor-tabs button:hover {
+  color: var(--label);
+}
+
+.editor-tabs button[aria-selected='true'] {
+  color: var(--label);
+  background: var(--ed-on);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+}
+
+.editor-tabs .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.editor-main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.editor-stage {
   position: relative;
   flex: 1;
-  margin: 24px 32px 12px;
+  min-width: 0;
   overflow: hidden;
 }
 
-.crop-frame img {
+/* One picture for both tools: Adjust zooms it so the crop fills the stage and clips the rest, so switching
+   tools moves the picture rather than swapping it. */
+.editor-pic {
   position: absolute;
+  max-width: none;
+  transform-origin: 0 0;
+  user-select: none;
+  transition:
+    transform var(--t-smooth) var(--spring-smooth),
+    clip-path var(--t-smooth) var(--spring-smooth);
+}
+
+.editor-stage .crop-rect {
+  transition: opacity var(--t) var(--ease);
+}
+
+.editor-stage.adjust .crop-rect {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.editor-original {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  translate: -50% 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #fff;
+  background: rgb(0 0 0 / 0.6);
+  pointer-events: none;
+}
+
+.editor-panel {
+  flex: none;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  background: var(--ed-panel);
+  border-left: 0.5px solid var(--sep);
+  animation: editor-panel-in var(--t-smooth) var(--spring-smooth);
+}
+
+@keyframes editor-panel-in {
+  from {
+    translate: 40px 0;
+  }
+}
+
+.editor-panel-scroll {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 16px;
+  scrollbar-width: thin;
+  animation: details-swap var(--t) var(--ease);
+}
+
+.editor-panel-foot {
+  padding: 12px 16px 16px;
+  border-top: 0.5px solid var(--sep);
+}
+
+.editor-auto,
+.editor-compare {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--label);
+  background: var(--fill);
+  transition: background var(--t-fast);
+}
+
+.editor-auto .icon,
+.editor-compare .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.editor-auto:hover:not(:disabled, [aria-pressed='true']),
+.editor-compare:hover,
+.editor-compare[aria-pressed='true'] {
+  background: var(--fill-2);
+}
+
+.editor-auto[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.editor-auto:disabled {
+  opacity: 0.45;
+}
+
+.editor-sec h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.editor-link {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.editor-link:disabled {
+  color: var(--label-3);
+}
+
+/* Looks: this photo, small, as each look would make it. */
+.editor-looks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 8px;
+}
+
+.editor-look {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.editor-look-pic {
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--fill);
+  box-shadow: 0 0 0 0.5px var(--sep);
+  transition:
+    box-shadow var(--t-fast) var(--ease),
+    scale var(--t-snappy) var(--spring-snappy);
+}
+
+.editor-look-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
   user-select: none;
 }
 
+.editor-look:hover .editor-look-pic {
+  box-shadow: 0 0 0 1px var(--label-3);
+}
+
+.editor-look:active .editor-look-pic {
+  scale: 0.94;
+}
+
+.editor-look[aria-checked='true'] .editor-look-pic {
+  box-shadow:
+    0 0 0 2px var(--ed-panel),
+    0 0 0 4px var(--accent);
+}
+
+.editor-look-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--label-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-look[aria-checked='true'] .editor-look-name {
+  color: var(--label);
+  font-weight: 500;
+}
+
+.editor-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Aspect: a list, each with its shape drawn the way round the crop is. */
+.editor-shapes {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--ed-card);
+}
+
+.editor-shapes button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--label);
+  transition: background var(--t-fast);
+}
+
+.editor-shapes button:hover {
+  background: var(--fill);
+}
+
+.editor-shapes .icon {
+  width: 13px;
+  height: 13px;
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.shape {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  color: var(--label-2);
+}
+
+.shape::before {
+  content: '';
+  width: min(15px, 15px * var(--r, 1));
+  height: min(15px, 15px / var(--r, 1));
+  border: 1.5px solid currentColor;
+  border-radius: 2.5px;
+  box-sizing: border-box;
+  transition:
+    width var(--t-snappy) var(--spring-snappy),
+    height var(--t-snappy) var(--spring-snappy);
+}
+
+.shape.free::before {
+  width: 15px;
+  height: 12px;
+  border-style: dashed;
+}
+
+.editor-turn {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.editor-turn button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-2);
+  background: var(--fill);
+  transition:
+    background var(--t-fast),
+    color var(--t-fast);
+}
+
+.editor-turn button[aria-pressed='true'] {
+  color: var(--label);
+  background: var(--ed-on);
+}
+
+.editor-turn .shape {
+  color: inherit;
+}
+
+.editor-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--label-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-pic {
+    transition: none;
+  }
+
+  .editor-bar,
+  .editor-panel,
+  .editor-panel-scroll {
+    animation: none;
+  }
+}
+
+/* Crop: the crop lit, the rest dimmed; handles at the corners and edges. */
 .crop-rect {
   position: absolute;
   cursor: move;
@@ -977,11 +1410,30 @@
 .crop-handle::after {
   content: '';
   position: absolute;
-  inset: 7px;
-  border-radius: 2px;
+  inset: 8px;
+  border-radius: 1.5px;
   background: #fff;
-  box-shadow: 0 0 2px rgb(0 0 0 / 0.6);
+  box-shadow: 0 0 2px rgb(0 0 0 / 0.5);
 }
+
+/* Corners are brackets, as in Photos: heavier than the edge so they read as the place to grab. */
+.crop-handle:is(.nw, .ne, .se, .sw)::after {
+  inset: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  border: 0 solid #fff;
+  filter: drop-shadow(0 0 1.5px rgb(0 0 0 / 0.5));
+}
+
+.crop-handle.nw::after { left: 8px; top: 8px; border-width: 3px 0 0 3px; }
+.crop-handle.ne::after { left: -4px; top: 8px; border-width: 3px 3px 0 0; }
+.crop-handle.se::after { left: -4px; top: -4px; border-width: 0 3px 3px 0; }
+.crop-handle.sw::after { left: 8px; top: -4px; border-width: 0 0 3px 3px; }
+.crop-handle:is(.n, .s)::after { inset: 9.5px 1px; }
+.crop-handle:is(.e, .w)::after { inset: 1px 9.5px; }
 
 .crop-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
 .crop-handle.n { left: 50%; top: 0; cursor: ns-resize; }
@@ -992,178 +1444,10 @@
 .crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
 .crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }
 
-.crop-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 auto 20px;
-  padding: 6px;
-  border-radius: 14px;
-}
-
-.crop-bar button {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 13px;
-}
-
-.crop-bar button:hover,
-.crop-shapes button.on {
-  background: var(--fill-2);
-}
-
-.crop-bar .primary {
-  color: #fff;
-  background: var(--accent);
-}
-
-.crop-bar .primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, #000);
-}
-
-.crop-shapes {
-  display: flex;
-  gap: 2px;
-  margin-right: 8px;
-  padding-right: 8px;
-  border-right: 0.5px solid var(--sep);
-}
-
-/* Light and color: the photo as cropped, sliders beside it. */
 .adjust-defs {
   position: absolute;
   width: 0;
   height: 0;
-}
-
-.adjust-editor {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  gap: 16px;
-  padding: 24px 20px 20px 32px;
-  background: var(--viewer-bg, #000);
-}
-
-.adjust-frame {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-}
-
-.adjust-view {
-  position: relative;
-  overflow: hidden;
-}
-
-.adjust-view img {
-  position: absolute;
-  max-width: none;
-  user-select: none;
-}
-
-.adjust-panel.glass {
-  align-self: center;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 16px;
-  width: 280px;
-  max-height: 100%;
-  overflow-y: auto;
-  padding: 14px;
-  border-radius: 14px;
-}
-
-.adjust-auto,
-.adjust-compare,
-.adjust-actions button {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  background: var(--fill);
-}
-
-.adjust-auto {
-  font-weight: 600;
-}
-
-.adjust-auto[aria-pressed='true'] {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-
-.adjust-auto:disabled {
-  opacity: 0.45;
-}
-
-/* Looks: this photo, small, as each look would make it. */
-.adjust-looks {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px 8px;
-}
-
-.adjust-look {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  padding: 0;
-  background: none;
-}
-
-.adjust-look-pic {
-  width: 100%;
-  aspect-ratio: 1;
-  overflow: hidden;
-  border-radius: 7px;
-  background: var(--fill);
-  box-shadow: 0 0 0 0.5px var(--sep);
-  transition: box-shadow 120ms var(--ease);
-}
-
-.adjust-look-pic img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  user-select: none;
-}
-
-.adjust-look:hover .adjust-look-pic {
-  box-shadow: 0 0 0 1px var(--label-3);
-}
-
-.adjust-look[aria-checked='true'] .adjust-look-pic {
-  box-shadow: 0 0 0 2px var(--accent);
-}
-
-.adjust-look-name {
-  max-width: 100%;
-  overflow: hidden;
-  font-size: 11px;
-  color: var(--label-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.adjust-look[aria-checked='true'] .adjust-look-name {
-  color: var(--label);
-  font-weight: 500;
-}
-
-.adjust-sliders {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 14px;
-  border-top: 0.5px solid var(--sep);
 }
 
 .adjust-row {
@@ -1224,36 +1508,6 @@
 
 .adjust-row input:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent), 0 0.5px 2px rgb(0 0 0 / 0.35);
-}
-
-.adjust-compare[aria-pressed='true'],
-.adjust-auto:hover:not(:disabled, [aria-pressed='true']),
-.adjust-compare:hover,
-.adjust-actions button:hover:not(:disabled) {
-  background: var(--fill-2);
-}
-
-.adjust-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.adjust-actions button {
-  flex: 1;
-  padding: 0;
-}
-
-.adjust-actions button:disabled {
-  opacity: 0.45;
-}
-
-.adjust-actions .primary {
-  color: #fff;
-  background: var(--accent);
-}
-
-.adjust-actions .primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, #000);
 }
 
 /* Which file is showing when a JPEG has its RAW behind it: a quiet chip on the photo's corner. */
