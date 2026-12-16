@@ -13,7 +13,6 @@ export function Tags({ tags, known, onAdd, onRemove, onOpen }: { tags: string[];
   }
   return (
     <div className="tags" role="group" aria-label="Tags">
-      <Icon name="tag" />
       {tags.map((t) => (
         <span key={t} className="tag-chip">
           <button className="tag-name" onClick={() => onOpen(t)} title={`Show photos tagged “${t}”`}>
@@ -28,7 +27,7 @@ export function Tags({ tags, known, onAdd, onRemove, onOpen }: { tags: string[];
         className="tag-input"
         value={draft}
         list={list}
-        placeholder={tags.length ? 'Add' : 'Add a tag'}
+        placeholder={tags.length ? 'Add…' : 'Add a tag…'}
         aria-label="Add a tag"
         onChange={(e) => (e.target.value.endsWith(',') ? commit(e.target.value) : setDraft(e.target.value))}
         onKeyDown={(e) => {

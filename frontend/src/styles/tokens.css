@@ -24,6 +24,9 @@
   --viewer-label-2: rgb(60 60 67 / 0.62);
   --viewer-fill: rgb(0 0 0 / 0.05);
   --viewer-sep: rgb(0 0 0 / 0.08);
+  /* Grouped cards in the info panel and editor, and the chosen segment of a control on them. */
+  --viewer-card: #ffffff;
+  --viewer-seg-on: #ffffff;
   --viewer-words: rgb(0 0 0 / 0.84);
   --viewer-photo-shadow: 0 10px 40px rgb(0 0 0 / 0.12), 0 0 0 0.5px rgb(0 0 0 / 0.06);
 
@@ -52,6 +55,8 @@
   /* The photo zoom: smooth spring, no overshoot (Photos). */
   --ease-zoom: var(--spring-smooth);
   --t-zoom: 580ms;
+  /* Going back is quicker than coming in, so closing feels answered. */
+  --t-zoom-out: 440ms;
 
   --toolbar: 52px;
   --sidebar: 236px;
@@ -86,6 +91,8 @@
     --viewer-label-2: rgb(235 235 245 / 0.55);
     --viewer-fill: rgb(255 255 255 / 0.08);
     --viewer-sep: rgb(255 255 255 / 0.08);
+    --viewer-card: #2c2c2e;
+    --viewer-seg-on: rgb(255 255 255 / 0.16);
     --viewer-words: rgb(255 255 255 / 0.9);
     --viewer-photo-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
     --glass: rgb(44 44 48 / 0.58);
@@ -119,6 +126,8 @@
   --viewer-label-2: rgb(235 235 245 / 0.55);
   --viewer-fill: rgb(255 255 255 / 0.08);
   --viewer-sep: rgb(255 255 255 / 0.08);
+  --viewer-card: #2c2c2e;
+  --viewer-seg-on: rgb(255 255 255 / 0.16);
   --viewer-words: rgb(255 255 255 / 0.9);
   --viewer-photo-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
   --glass: rgb(44 44 48 / 0.58);
@@ -131,8 +140,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root {
+  /* .win too: Windows sets its own motion on body, which would otherwise win over :root. */
+  :root,
+  :root .win {
     --t-zoom: 140ms;
+    --t-zoom-out: 120ms;
+    --spring-smooth: ease-out;
+    --t-smooth: 140ms;
     --ease-zoom: ease-out;
     --spring-snappy: ease-out;
     --spring-bouncy: ease-out;

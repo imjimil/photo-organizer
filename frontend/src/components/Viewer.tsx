@@ -79,7 +79,7 @@ const PINCH_CLOSE = 0.86
 /** Horizontal two-finger travel that turns the page. */
 const SWIPE = 70
 /** Quote text taller than this is folded behind "Show more". */
-const FOLD = 360
+const FOLD = 240
 
 /** Where the photo sits when not zoomed: as large as fits below the bar and beside the panel. */
 function fit(card: Card, panel: boolean): DOMRect {
@@ -89,6 +89,12 @@ function fit(card: Card, panel: boolean): DOMRect {
   const iw = card.fullWidth * s
   const ih = card.fullHeight * s
   return new DOMRect(PAD + (w - iw) / 2, BAR + (h - ih) / 2, iw, ih)
+}
+
+/** "12 MP" for photos of a megapixel or more. */
+const megapixels = (c: Card) => {
+  const mp = (c.fullWidth * c.fullHeight) / 1e6
+  return mp >= 1 ? `${mp >= 10 ? Math.round(mp) : mp.toFixed(1)} MP` : null
 }
 
 const delta = (from: DOMRect, to: DOMRect) =>
@@ -253,8 +259,7 @@ export function Viewer(p: Props) {
     if (phase === 'closing') return
     setOpen(false)
     setPhase('closing')
-    const ms = cssMs('--t-zoom', 580)
-    setTimeout(onClosed, ms)
+    setTimeout(onClosed, cssMs('--t-zoom-out', 440))
   }, [phase, onClosed])
 
   // Runs after React has dropped its own transform, so the hand-set animation back to the tile sticks.
@@ -460,7 +465,7 @@ export function Viewer(p: Props) {
   const size = detail ? (detail.size >= 1_048_576 ? `${(detail.size / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(detail.size / 1024))} KB`) : null
 
   return (
-    <div className={['viewer', open && 'open', p.infoOpen && 'with-details'].filter(Boolean).join(' ')} role="dialog" aria-modal="true" aria-label={card.name}>
+    <div className={['viewer', open && 'open', phase === 'closing' && 'closing', p.infoOpen && 'with-details'].filter(Boolean).join(' ')} role="dialog" aria-modal="true" aria-label={card.name}>
       {/* Pinching the photo smaller lets the library show through: letting go goes back to it. */}
       <div className="viewer-bg" style={zoom.s < 1 ? { opacity: Math.max(0.2, 0.2 + ((zoom.s - 0.6) / 0.4) * 0.8) } : undefined} />
       <header className="viewer-bar" data-tauri-drag-region>
@@ -627,192 +632,212 @@ export function Viewer(p: Props) {
       </div>
 
       <aside className="details" aria-label="Details" aria-hidden={!p.infoOpen} inert={!p.infoOpen}>
-        <div className="details-scroll">
-          <section className={['words', detail && !paras.length && 'none', folded && 'folded'].filter(Boolean).join(' ')} aria-label="Text in this image">
-            {!detail ? null : paras.length ? (
-              <>
-                <div className="words-body" style={folded ? { maxHeight: FOLD } : undefined} ref={words}>
-                  {paras.map((para, i) =>
-                    para.by ? (
-                      <p key={i} className="by">
-                        {highlight(para.text, p.terms)}
-                      </p>
-                    ) : (
-                      <p key={i}>{highlight(para.text, p.terms)}</p>
-                    ),
-                  )}
-                </div>
-                <div className="words-foot">
-                  {folded && (
-                    <button className="link" onClick={() => setUnfolded(card.id)}>
-                      Show more
-                    </button>
-                  )}
-                  <button className="pill" onClick={() => p.onCopyText([card.id])}>
-                    <Icon name="copy" />
-                    Copy text
+        <div className="details-scroll" key={card.id}>
+          <header className="details-head">
+            <h2 title={card.path}>{card.name}</h2>
+            <p>
+              {longDate(date)}
+              {card.taken != null && <> · {date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</>}
+            </p>
+          </header>
+
+          <section className="details-card marks" aria-label="Rating, flag and note">
+            <div className="rate" role="group" aria-label="Rating and flag">
+              <div className="stars">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    className={n <= (card.rating ?? 0) ? 'star on' : 'star'}
+                    aria-label={`${n} ${n === 1 ? 'star' : 'stars'}`}
+                    aria-pressed={card.rating === n}
+                    title={`${n} ${n === 1 ? 'star' : 'stars'} (${n})`}
+                    onClick={(e) => {
+                      if (card.rating !== n) pop(e.currentTarget)
+                      p.onMark(card, { rating: card.rating === n ? 0 : n })
+                    }}
+                  >
+                    <Icon name="star" filled={n <= (card.rating ?? 0)} />
                   </button>
-                </div>
-              </>
-            ) : (
-              <p className="words-empty">No words in this image.</p>
+                ))}
+              </div>
+              <div className="flags">
+                <button className={card.flag === 'pick' ? 'flag on' : 'flag'} aria-pressed={card.flag === 'pick'} title="Pick (P)" onClick={() => p.onMark(card, { flag: card.flag === 'pick' ? 'none' : 'pick' })}>
+                  <Icon name="flag" filled={card.flag === 'pick'} />
+                  Pick
+                </button>
+                <button className={card.flag === 'reject' ? 'flag reject on' : 'flag reject'} aria-pressed={card.flag === 'reject'} title="Reject (X)" onClick={() => p.onMark(card, { flag: card.flag === 'reject' ? 'none' : 'reject' })}>
+                  <Icon name="reject" />
+                  Reject
+                </button>
+              </div>
+            </div>
+            {detail && (
+              <Note
+                key={`${card.id}:${p.rev}`}
+                id={card.id}
+                initial={detail.note}
+                onError={p.toast}
+                onEdited={(id, before, after) => p.record({ label: 'Note', undo: () => api.setNote(id, before), redo: () => api.setNote(id, after) })}
+              />
             )}
           </section>
 
-          <div className="rate" role="group" aria-label="Rating and flag">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                key={n}
-                className={n <= (card.rating ?? 0) ? 'star on' : 'star'}
-                aria-label={`${n} ${n === 1 ? 'star' : 'stars'}`}
-                aria-pressed={card.rating === n}
-                title={`${n} ${n === 1 ? 'star' : 'stars'} (${n})`}
-                onClick={() => p.onMark(card, { rating: card.rating === n ? 0 : n })}
-              >
-                <Icon name="star" filled={n <= (card.rating ?? 0)} />
-              </button>
-            ))}
-            <span className="rate-gap" />
-            <button className={card.flag === 'pick' ? 'flag on' : 'flag'} aria-pressed={card.flag === 'pick'} title="Pick (P)" onClick={() => p.onMark(card, { flag: card.flag === 'pick' ? 'none' : 'pick' })}>
-              <Icon name="flag" filled={card.flag === 'pick'} />
-              Pick
-            </button>
-            <button className={card.flag === 'reject' ? 'flag reject on' : 'flag reject'} aria-pressed={card.flag === 'reject'} title="Reject (X)" onClick={() => p.onMark(card, { flag: card.flag === 'reject' ? 'none' : 'reject' })}>
-              <Icon name="reject" />
-              Reject
-            </button>
-          </div>
-
-          {detail && (
-            <Note
-              key={`${card.id}:${p.rev}`}
-              id={card.id}
-              initial={detail.note}
-              onError={p.toast}
-              onEdited={(id, before, after) => p.record({ label: 'Note', undo: () => api.setNote(id, before), redo: () => api.setNote(id, after) })}
-            />
+          {detail && paras.length > 0 && (
+            <section className={['details-sec', 'words', folded && 'folded'].filter(Boolean).join(' ')} aria-label="Text in this image">
+              <h3>
+                Text
+                <button className="details-act" onClick={() => p.onCopyText([card.id])} title={`Copy text (${mod}C)`}>
+                  <Icon name="copy" />
+                  Copy
+                </button>
+              </h3>
+              <div className="details-card words-page">
+              <div className="words-body" style={folded ? { maxHeight: FOLD } : undefined} ref={words}>
+                {paras.map((para, i) =>
+                  para.by ? (
+                    <p key={i} className="by">
+                      {highlight(para.text, p.terms)}
+                    </p>
+                  ) : (
+                    <p key={i}>{highlight(para.text, p.terms)}</p>
+                  ),
+                )}
+              </div>
+              {folded && (
+                <button className="link words-more" onClick={() => setUnfolded(card.id)}>
+                  Show more
+                </button>
+              )}
+              </div>
+            </section>
           )}
 
           {detail && detail.people.length > 0 && (
-            <div className="tags" role="group" aria-label="People">
-              <Icon name="person" />
-              {detail.people.map((who) => (
-                <button key={who.id} className={who.name ? 'person-chip' : 'person-chip unnamed'} title="Show their photos" onClick={() => p.onOpenPerson(who)}>
-                  {who.name ?? 'Unnamed'}
-                </button>
-              ))}
-            </div>
+            <section className="details-sec" aria-label="People">
+              <h3>People</h3>
+              <div className="chip-row">
+                {detail.people.map((who) => (
+                  <button key={who.id} className={who.name ? 'person-chip' : 'person-chip unnamed'} title="Show their photos" onClick={() => p.onOpenPerson(who)}>
+                    <Icon name="person" />
+                    {who.name ?? 'Unnamed'}
+                  </button>
+                ))}
+              </div>
+            </section>
           )}
 
           {detail && (
-            <Tags
-              tags={detail.tags}
-              known={p.knownTags}
-              onAdd={(add) => {
-                const id = card.id
-                setDetail((d) => d && { ...d, tags: [...d.tags, ...add].sort((a, b) => a.localeCompare(b)) })
-                api.addTags([id], add).then((added) => {
-                  p.onTagsChanged()
-                  if (added.length) p.record({ label: 'Tag', undo: async () => void (await Promise.all(added.map((a) => api.removeTag(a.ids, a.tag)))), redo: async () => void (await api.addTags([id], add)) })
-                }, (e) => p.toast(String(e)))
-              }}
-              onRemove={(tag) => {
-                const id = card.id
-                setDetail((d) => d && { ...d, tags: d.tags.filter((t) => t !== tag) })
-                api.removeTag([id], tag).then(() => {
-                  p.onTagsChanged()
-                  p.record({ label: 'Remove Tag', undo: async () => void (await api.addTags([id], [tag])), redo: () => api.removeTag([id], tag) })
-                }, (e) => p.toast(String(e)))
-              }}
-              onOpen={p.onOpenTag}
-            />
+            <section className="details-sec" aria-label="Tags">
+              <h3>Tags</h3>
+              <Tags
+                tags={detail.tags}
+                known={p.knownTags}
+                onAdd={(add) => {
+                  const id = card.id
+                  setDetail((d) => d && { ...d, tags: [...d.tags, ...add].sort((a, b) => a.localeCompare(b)) })
+                  api.addTags([id], add).then((added) => {
+                    p.onTagsChanged()
+                    if (added.length) p.record({ label: 'Tag', undo: async () => void (await Promise.all(added.map((a) => api.removeTag(a.ids, a.tag)))), redo: async () => void (await api.addTags([id], add)) })
+                  }, (e) => p.toast(String(e)))
+                }}
+                onRemove={(tag) => {
+                  const id = card.id
+                  setDetail((d) => d && { ...d, tags: d.tags.filter((t) => t !== tag) })
+                  api.removeTag([id], tag).then(() => {
+                    p.onTagsChanged()
+                    p.record({ label: 'Remove Tag', undo: async () => void (await api.addTags([id], [tag])), redo: () => api.removeTag([id], tag) })
+                  }, (e) => p.toast(String(e)))
+                }}
+                onOpen={p.onOpenTag}
+              />
+            </section>
           )}
 
-          <ul className="facts">
-            <li>
-              <Icon name="calendar" />
-              <div>
-                <span>{longDate(date)}</span>
-                {card.taken != null && <small>{date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</small>}
-              </div>
-            </li>
-            {(camera || exposure) && (
-              <li>
-                <Icon name="camera" />
+          <section className="details-sec" aria-label="Information">
+            <h3>Information</h3>
+            <ul className="details-card facts">
+              {(camera || exposure) && (
+                <li>
+                  <Icon name="camera" />
+                  <div>
+                    <span className="clip">{camera ?? 'Camera'}</span>
+                    {facts?.lens && <small className="clip">{facts.lens}</small>}
+                    {exposure && (
+                      <span className="exposure">
+                        {exposure.split(' · ').map((x) => (
+                          <span key={x}>{x}</span>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              )}
+              <li title={card.path}>
+                <Icon name="image" />
                 <div>
-                  <span className="clip">{camera ?? 'Camera'}</span>
-                  {(facts?.lens || exposure) && <small>{[facts?.lens, exposure].filter(Boolean).join(' · ')}</small>}
-                </div>
-              </li>
-            )}
-            {place && (
-              <li>
-                <Icon name="pin" />
-                <div>
-                  <span>{place}</span>
-                </div>
-              </li>
-            )}
-            <li title={card.path}>
-              <Icon name="image" />
-              <div>
-                <span className="clip">{card.name}</span>
-                <small>
                   <span>
                     {card.fullWidth.toLocaleString()} × {card.fullHeight.toLocaleString()}
                   </span>
-                  {size && <span>{size}</span>}
-                </small>
-              </div>
-            </li>
-            <li>
-              <Icon name="folder" />
-              <button className="fact-link" onClick={reveal} title={`${revealLabel}: ${card.path}`}>
-                <span className="clip">{[detail?.source, card.folder].filter(Boolean).join(' / ') || 'Folder'}</span>
-                <small>{revealLabel}</small>
-              </button>
-            </li>
-            {detail?.imported && (
+                  <small>{[card.name.includes('.') ? card.name.split('.').pop()!.toUpperCase() : null, size, megapixels(card)].filter(Boolean).join(' · ')}</small>
+                </div>
+              </li>
+              {place && (
+                <li>
+                  <Icon name="pin" />
+                  <div>
+                    <span>{place}</span>
+                  </div>
+                </li>
+              )}
               <li>
-                <Icon name={IMPORT_ICON[detail.imported.kind] ?? 'download'} />
-                <div>
-                  <span className="clip">Imported from {detail.imported.name}</span>
-                  <small>{importWhen(detail.imported.at)}</small>
-                </div>
+                <Icon name="folder" />
+                <button className="fact-link" onClick={reveal} title={`${revealLabel}: ${card.path}`}>
+                  <span className="clip">{[detail?.source, card.folder].filter(Boolean).join(' / ') || 'Folder'}</span>
+                  <small>{revealLabel}</small>
+                </button>
               </li>
-            )}
-            {albumNames.length > 0 && (
-              <li>
-                <Icon name="album" />
-                <div className="chips">
-                  {albumNames.map((a) => (
-                    <span key={a}>{a}</span>
-                  ))}
-                </div>
-              </li>
-            )}
-            {detail && detail.copies.length > 0 && (
-              <li title={detail.copies.join('\n')}>
-                <Icon name="copy" />
-                <div>
-                  <span>
-                    {detail.copies.length === 1 ? '1 other copy' : `${detail.copies.length} other copies`} in your folders
-                  </span>
-                </div>
-              </li>
-            )}
-          </ul>
+              {detail?.imported && (
+                <li>
+                  <Icon name={IMPORT_ICON[detail.imported.kind] ?? 'download'} />
+                  <div>
+                    <span className="clip">Imported from {detail.imported.name}</span>
+                    <small>{importWhen(detail.imported.at)}</small>
+                  </div>
+                </li>
+              )}
+              {albumNames.length > 0 && (
+                <li>
+                  <Icon name="album" />
+                  <div className="chips">
+                    {albumNames.map((a) => (
+                      <span key={a}>{a}</span>
+                    ))}
+                  </div>
+                </li>
+              )}
+              {detail && detail.copies.length > 0 && (
+                <li title={detail.copies.join('\n')}>
+                  <Icon name="copy" />
+                  <div>
+                    <span>
+                      {detail.copies.length === 1 ? '1 other copy' : `${detail.copies.length} other copies`} in your folders
+                    </span>
+                  </div>
+                </li>
+              )}
+            </ul>
+          </section>
 
           {similarCards && similarCards.length > 0 && (
-            <section className="similar" aria-label="Similar photos">
-              <header>
-                <h3>Similar</h3>
+            <section className="details-sec similar" aria-label="Similar photos">
+              <h3>
+                Similar
                 {similarCards.length > SIMILAR && (
-                  <button className="link" onClick={() => p.onShowSimilar(card)}>
-                    Show all
+                  <button className="details-act" onClick={() => p.onShowSimilar(card)}>
+                    Show All
                   </button>
                 )}
-              </header>
+              </h3>
               <div className="similar-grid">
                 {similarCards.slice(0, SIMILAR).map((c, i) => (
                   <button key={c.id} onClick={() => p.onOpenSimilar(card, similarCards, i)} aria-label={c.name} title={c.name}>

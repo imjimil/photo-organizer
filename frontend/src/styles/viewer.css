@@ -10,6 +10,10 @@
   color: var(--viewer-label);
 }
 
+.viewer.closing {
+  --t-zoom: var(--t-zoom-out);
+}
+
 .viewer-bg {
   position: absolute;
   inset: 0;
@@ -226,21 +230,25 @@
 .details-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 0 24px;
+  padding: 0 14px 20px;
   scrollbar-width: thin;
+  /* Paging to the next photo brings its details in fresh, not jumping line by line. */
+  animation: details-swap var(--t) var(--ease);
 }
 
-/* The words: set like a page, not a log. */
-.words {
-  padding: 22px 26px 18px;
+@keyframes details-swap {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
 }
 
 .words-body {
   position: relative;
   overflow: hidden;
   font-family: var(--words);
-  font-size: 17px;
-  line-height: 1.62;
+  font-size: 15.5px;
+  line-height: 1.6;
   letter-spacing: 0.002em;
   color: var(--viewer-words);
   white-space: pre-line;
@@ -287,26 +295,6 @@
   background: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-.words-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 16px;
-}
-
-.words-foot .link {
-  margin-right: auto;
-}
-
-.words-empty {
-  margin: 0;
-  font-family: var(--words);
-  font-size: 15px;
-  font-style: italic;
-  color: var(--viewer-label-2);
-}
-
 .viewer .link {
   color: var(--accent);
   font-weight: 500;
@@ -317,49 +305,384 @@
   text-underline-offset: 2px;
 }
 
-.pill {
-  height: 28px;
-  padding: 0 11px 0 9px;
-  border-radius: 14px;
+/* The panel reads top down like Photos' Info: what it is, what you made of it, what's in it, the facts. */
+.details-head {
+  padding: 20px 4px 14px;
+}
+
+.details-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.details-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--viewer-label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.details-card {
+  border-radius: 12px;
+  background: var(--viewer-card);
+  box-shadow: 0 0 0 0.5px var(--viewer-sep);
+}
+
+.details-sec {
+  margin-top: 20px;
+}
+
+.details-sec h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 22px;
+  margin: 0 4px 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A quiet action beside a section's heading: Copy, Show All. */
+.details-act {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  height: 22px;
+  margin-right: -6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
   font-weight: 500;
-  color: var(--viewer-label);
+  color: var(--accent);
+  transition: background var(--t-fast);
+}
+
+.details-act:hover {
   background: var(--viewer-fill);
+}
+
+.details-act .icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* Marks: stars and the flag on one line, the note under a hairline, all one card. */
+.marks {
+  padding: 6px 6px 0;
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+
+.marks:has(textarea:focus) {
+  box-shadow:
+    0 0 0 0.5px var(--viewer-sep),
+    0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.rate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 6px;
+}
+
+.stars {
+  display: flex;
+}
+
+.rate .star {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--viewer-label-2);
+  transition:
+    color var(--t-fast),
+    background var(--t-fast);
+}
+
+.rate .star .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.rate .star.on {
+  color: var(--accent);
+}
+
+/* Pointing at a star previews the rating it gives: it and those before it light up. */
+.stars:hover .star {
+  color: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+.stars .star:hover ~ .star {
+  color: var(--viewer-label-2);
+}
+
+.rate .star:active {
+  background: var(--viewer-fill);
+}
+
+/* Pick and Reject: one segmented control, as they exclude each other. */
+.flags {
+  display: flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--viewer-fill);
+}
+
+.flags .flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--viewer-label-2);
   transition:
     background var(--t-fast),
-    transform var(--t-snappy) var(--spring-snappy);
+    color var(--t-fast),
+    box-shadow var(--t-fast);
 }
 
-.pill:hover {
-  background: var(--glass-press);
+.flags .flag:hover {
+  color: var(--viewer-label);
 }
 
-.pill:active {
-  transform: scale(0.94);
+.flags .flag.on {
+  color: var(--viewer-label);
+  background: var(--viewer-seg-on);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.12),
+    0 0 0 0.5px rgb(0 0 0 / 0.04);
 }
 
-.pill .icon {
-  width: 14px;
-  height: 14px;
+.flags .flag.on .icon {
+  color: var(--accent);
 }
 
-/* Facts: an icon says what each line is; no label column. */
+.flags .flag.reject.on .icon {
+  color: var(--red, #ff3b30);
+}
+
+.flags .flag .icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* The note: plain text in the card; the card's ring shows where typing goes. Grows to eight lines, then scrolls. */
+.note {
+  position: relative;
+  margin: 0 4px;
+  border-top: 0.5px solid var(--viewer-sep);
+}
+
+.note textarea {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  max-height: calc(8 * 1.45em + 20px);
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--viewer-label);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: auto;
+}
+
+.note textarea::placeholder {
+  color: var(--viewer-label-2);
+}
+
+.note textarea:focus {
+  outline: none;
+}
+
+.note-saved {
+  position: absolute;
+  right: 0;
+  bottom: 11px;
+  font-size: 11px;
+  color: var(--viewer-label-2);
+  opacity: 0;
+  transition: opacity var(--t) var(--ease);
+  pointer-events: none;
+}
+
+.note-saved.on {
+  opacity: 1;
+}
+
+/* The words: set like a page. */
+.words-page {
+  padding: 14px 16px;
+}
+
+.words-more {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+/* People and tags: chips; the tags sit in a field that adds more. */
+.chip-row,
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tags {
+  min-height: 40px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--viewer-card);
+  box-shadow: 0 0 0 0.5px var(--viewer-sep);
+  transition: box-shadow var(--t-fast) var(--ease);
+  cursor: text;
+}
+
+.tags:focus-within {
+  box-shadow:
+    0 0 0 0.5px var(--viewer-sep),
+    0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.person-chip,
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  border-radius: 13px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--viewer-label);
+  transition: background var(--t-fast);
+}
+
+.person-chip {
+  padding: 0 11px 0 8px;
+  background: var(--viewer-card);
+  box-shadow: 0 0 0 0.5px var(--viewer-sep);
+}
+
+.person-chip .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--viewer-label-2);
+}
+
+.person-chip.unnamed {
+  color: var(--viewer-label-2);
+}
+
+.person-chip:hover {
+  background: var(--viewer-fill);
+}
+
+.tag-chip {
+  padding: 0 3px 0 10px;
+  background: var(--viewer-fill);
+  animation: chip-in var(--t-snappy) var(--spring-snappy);
+}
+
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    scale: 0.8;
+  }
+}
+
+.tag-name {
+  color: inherit;
+}
+
+.tag-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tag-remove {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--viewer-label-2);
+}
+
+.tag-remove:hover {
+  background: var(--viewer-fill);
+  color: var(--viewer-label);
+}
+
+.tag-remove .icon {
+  width: 9px;
+  height: 9px;
+  stroke-width: 2.2;
+}
+
+.tag-input {
+  flex: 1;
+  min-width: 80px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  outline: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--viewer-label);
+  background: transparent;
+}
+
+.tag-input::placeholder {
+  color: var(--viewer-label-2);
+}
+
+/* Facts: an icon says what each line is; hairlines start where the text does. */
 .facts {
   list-style: none;
   margin: 0;
-  padding: 10px 14px;
-  border-top: 0.5px solid var(--viewer-sep);
+  padding: 2px 0;
 }
 
 .facts li {
   display: grid;
   grid-template-columns: 16px 1fr;
-  gap: 14px;
+  gap: 12px;
   align-items: start;
-  padding: 8px 12px;
+  padding: 10px 14px;
   min-width: 0;
+}
+
+.facts li {
+  position: relative;
+}
+
+/* A border, not a gradient: borders snap to whole pixels, a 0.5px gradient can vanish between them. */
+.facts li + li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 42px;
+  right: 0;
+  border-top: 0.5px solid var(--viewer-sep);
 }
 
 .facts li > .icon {
@@ -382,34 +705,41 @@
 }
 
 .facts small {
-  display: flex;
-  gap: 10px;
   font-size: 12px;
   color: var(--viewer-label-2);
   font-variant-numeric: tabular-nums;
 }
 
-.fact-link {
-  align-items: flex-start;
-  text-align: left;
-  margin: -4px -8px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  transition: background var(--t-fast);
+/* Exposure as small chips, the way a camera's screen shows it. */
+.exposure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
 }
 
-.fact-link:hover {
+.exposure span {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--viewer-label-2);
   background: var(--viewer-fill);
 }
 
-.fact-link small {
-  opacity: 0;
-  transition: opacity var(--t-fast);
+.fact-link {
+  align-items: flex-start;
+  text-align: left;
 }
 
-.fact-link:hover small,
-.fact-link:focus-visible small {
-  opacity: 1;
+.fact-link:hover > span {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.fact-link small {
+  color: var(--accent);
 }
 
 .facts .chips {
@@ -425,26 +755,14 @@
   background: var(--viewer-fill);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .details-scroll,
+  .tag-chip {
+    animation: none;
+  }
+}
+
 /* Similar */
-.similar {
-  margin: 4px 26px 0;
-  padding-top: 16px;
-  border-top: 0.5px solid var(--viewer-sep);
-}
-
-.similar header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.similar h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
 .similar-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -455,7 +773,7 @@
   aspect-ratio: 1;
   padding: 0;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--viewer-fill);
 }
 
@@ -577,200 +895,6 @@
 
 .viewer-stage.zoomed .viewer-text text {
   cursor: text;
-}
-
-/* The note, under the rating: reads as plain text until it is being written, then a hairline in the accent
-   colour shows where typing goes. Grows to eight lines, then scrolls. */
-.note {
-  position: relative;
-  margin: -6px 0 14px;
-}
-
-.note textarea {
-  display: block;
-  width: 100%;
-  min-height: 26px;
-  max-height: calc(8 * 1.45em + 10px);
-  padding: 5px 0;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--viewer-label);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.45;
-  resize: none;
-  overflow-y: auto;
-  transition: border-color var(--t-fast) var(--ease);
-}
-
-.note textarea::placeholder {
-  color: var(--viewer-label-2);
-  opacity: 0.7;
-}
-
-.note textarea:hover:not(:focus) {
-  border-bottom-color: var(--viewer-sep);
-}
-
-.note textarea:focus {
-  outline: none;
-  border-bottom-color: var(--accent);
-}
-
-.note-saved {
-  position: absolute;
-  right: 0;
-  bottom: -16px;
-  font-size: 11px;
-  color: var(--viewer-label-2);
-  opacity: 0;
-  transition: opacity var(--t) var(--ease);
-  pointer-events: none;
-}
-
-.note-saved.on {
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .note textarea,
-  .note-saved {
-    transition: none;
-  }
-}
-
-/* Rating and flag, above the facts in the info panel. */
-.rate {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin: 4px 0 14px;
-}
-
-.rate .star {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--label-3);
-}
-
-.rate .star.on {
-  color: var(--accent);
-}
-
-.rate .star:hover {
-  background: var(--fill);
-}
-
-.rate .star .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.rate-gap {
-  flex: 1;
-}
-
-.rate .flag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 13px;
-  font-size: 12px;
-  color: var(--label-2);
-  background: var(--fill);
-}
-
-.rate .flag.on {
-  color: var(--window);
-  background: var(--label);
-}
-
-.rate .flag.reject.on {
-  background: var(--red, #ff3b30);
-  color: #fff;
-}
-
-.rate .flag .icon {
-  width: 12px;
-  height: 12px;
-}
-
-/* Tags in the info panel: chips that open the tag, × to remove, and a field that adds. */
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 14px;
-}
-
-.tags > .icon {
-  width: 14px;
-  height: 14px;
-  color: var(--label-3);
-  margin-right: 2px;
-}
-
-.tag-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 2px 0 9px;
-  border-radius: 12px;
-  font-size: 12px;
-  background: var(--fill);
-}
-
-.tag-name {
-  color: var(--label);
-}
-
-.tag-name:hover {
-  text-decoration: underline;
-}
-
-.tag-remove {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  color: var(--label-3);
-}
-
-.tag-remove:hover {
-  background: var(--fill-2);
-  color: var(--label);
-}
-
-.tag-remove .icon {
-  width: 9px;
-  height: 9px;
-  stroke-width: 2.2;
-}
-
-.tag-input {
-  flex: 1;
-  min-width: 70px;
-  height: 24px;
-  padding: 0 4px;
-  border: 0;
-  outline: 0;
-  font: inherit;
-  font-size: 12px;
-  color: var(--label);
-  background: transparent;
-}
-
-.tag-input::placeholder {
-  color: var(--label-3);
 }
 
 /* Live Photos: a LIVE pill at the photo's top-left; pointing at it plays the motion over the still. */
@@ -904,26 +1028,6 @@
   margin-right: 8px;
   padding-right: 8px;
   border-right: 0.5px solid var(--sep);
-}
-
-/* The people in a photo, in a row like the tags: each opens their photos. */
-.person-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 12px;
-  font-size: 12px;
-  color: var(--label);
-  background: var(--fill);
-}
-
-.person-chip.unnamed {
-  color: var(--label-2);
-}
-
-.person-chip:hover {
-  background: var(--fill-2);
 }
 
 /* Light and color: the photo as cropped, sliders beside it. */

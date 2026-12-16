@@ -528,6 +528,15 @@ export default function App() {
     void load(view, false, cards.length, sort, Math.max(PAGE, need))
   }, [jump, shown, more, months, monthTotal, cards.length, view, sort, load])
 
+  // Paging in the viewer keeps the grid on the photo showing (Photos), so closing flies back to a tile that's
+  // drawn: the grid only draws tiles near the screen, and without one the close can only fade.
+  const viewing = viewer?.index
+  useEffect(() => {
+    if (viewing === undefined || !inView || (viewing >= inView[0] && viewing <= inView[1])) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the viewer, which the grid can't see
+    setScrollTo((s) => ({ index: viewing, seq: (s?.seq ?? 0) + 1 }))
+  }, [viewing, inView])
+
   // Search as you type (newest query wins); filter chips add engine operators.
   const sent = useMemo(() => {
     const q = query.trim()

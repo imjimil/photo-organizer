@@ -41,9 +41,11 @@
   --t-bouncy: 250ms;
   --ease-zoom: cubic-bezier(0.1, 0.9, 0.2, 1);
   --t-zoom: 333ms;
+  --t-zoom-out: 250ms;
 
   --viewer: #f3f3f3;
-  --viewer-panel: #fbfbfb;
+  --viewer-panel: #f9f9f9;
+  --viewer-card: #ffffff;
 
   font: 14px/20px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
 }
@@ -76,6 +78,7 @@
     --win-scroll: rgb(255 255 255 / 0.5);
     --viewer: #1c1c1c;
     --viewer-panel: #2b2b2b;
+    --viewer-card: rgb(255 255 255 / 0.05);
   }
 }
 
@@ -106,6 +109,7 @@
   --win-scroll: rgb(255 255 255 / 0.5);
   --viewer: #1c1c1c;
   --viewer-panel: #2b2b2b;
+  --viewer-card: rgb(255 255 255 / 0.05);
 }
 
 /* Without Mica (Windows 10, or effects off) the window paints the backdrop itself, and the content layer
@@ -803,6 +807,33 @@
   box-shadow:
     0 0 0 1px var(--win-stroke),
     0 8px 16px rgb(0 0 0 / 0.14);
+}
+
+/* Fluent cards: small corners and a 1px stroke instead of a hairline shadow. */
+.win .details-card,
+.win .tags,
+.win .person-chip {
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--win-stroke);
+}
+
+.win .marks:has(textarea:focus),
+.win .tags:focus-within {
+  box-shadow:
+    0 0 0 1px var(--win-stroke),
+    inset 0 -2px 0 var(--accent);
+}
+
+.win .flags {
+  border-radius: 6px;
+}
+
+.win .flags .flag {
+  border-radius: 4px;
+}
+
+.win .tag-chip {
+  border-radius: 4px;
 }
 
 .win .viewer-nav {
