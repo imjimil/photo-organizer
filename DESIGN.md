@@ -47,7 +47,7 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
   substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
   group starts.
 
-- **Search models** (Settings ▸ Models): two packs as radio cards, Best (1.5 GB) and Compact (1.9 GB), the one
+- **Search models** (Settings ▸ Search & People): two packs as radio cards, Best (1.5 GB) and Compact (1.9 GB), the one
   this machine's memory suits marked "Suggested"; switching downloads if needed and looks at photos again with
   the new image model. A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
   and ONNX files, loaded and checked (obvious sentence and colour matches must rank first) before switching;
@@ -75,7 +75,7 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 - Hover: checkmark circle (top left), heart (bottom left); right-click menu.
 - **Video**: play glyph and length bottom right, white with a soft shadow; only the glyph on small tiles.
 - **Unreadable file** (decode failed): fill with a warning glyph and the file type (`CR2`); tooltip points to
-  Settings ▸ Need attention. The viewer says "Opal can't open name" with Open in Default App.
+  Settings ▸ Library ▸ Need attention. The viewer says "Opal can't open name" with Open in Default App.
 - Tiles fall back to the original file only when the web view can show it (not RAW, not video).
 
 ## Ratings and flags
@@ -144,7 +144,7 @@ iCloud Drive, OneDrive, Dropbox and Google Drive keep some files only in the clo
 Opal never opens a placeholder, because opening it downloads the file. On the Mac it checks the `SF_DATALESS`
 flag; on Windows, the offline and recall-on-access attributes. Neither check reads the file.
 
-- A new placeholder isn't added. Settings ▸ Folders says, under that folder's path: "312 photos are only in the
+- A new placeholder isn't added. Settings ▸ Library ▸ Folders says, under that folder's path: "312 photos are only in the
   cloud, so Opal leaves them there. To include them, choose "Keep Downloaded" in Finder" ("Always keep on this
   device" in File Explorer on Windows).
 - A photo that's already in the library and has been freed up by the provider stays in the library, with its
@@ -190,7 +190,7 @@ names them in place, and a name someone else has merges the two after a confirm.
 end and leave the photo info. A named person opens as `person:"Name"` (refinable like any search); plain names
 in a query are read too ("Maya at the beach", "Sam's birthday"), shown as a removable chip. Someone unnamed
 opens as a set. "Not This Person" (menu or selection bar) takes them out of those photos for good. The photo
-info lists the people in it, left to right. Settings ▸ People turns it off, which forgets every face and name
+info lists the people in it, left to right. Settings ▸ Search & People ▸ Find people turns it off, which forgets every face and name
 after a confirm (and cancels a run in progress so nothing is written after).
 
 ## Crop
@@ -244,7 +244,7 @@ pill (or clicking it) plays the motion over the still, muted, once.
 
 ### Choosing a model pack
 
-Each pack card in Settings ▸ Models gives its summary and three measured lines: how much it finds next to Best,
+Each pack card in Settings ▸ Search & People gives its summary and three measured lines: how much it finds next to Best,
 how long this library takes to look at, and its peak memory. The numbers are from `eval/indexing-speed.md`
 (quote set, M-series Mac with 16 GB) and the note says so. They are not marketing: Compact really finds about
 90% of what Best does, and is about three times faster.
@@ -280,7 +280,7 @@ are a burst. They stack behind one cover, found again whenever indexing finishes
   To choose the best one, select two to four and Compare.
 - **Elsewhere:** hidden shots aren't counted or searched. A shot opened from an open burst can be viewed,
   marked and exported like any other.
-- **Settings ▸ Library ▸ Stack bursts:** on by default. Off shows every shot.
+- **Settings ▸ General ▸ Stack bursts:** on by default. Off shows every shot.
 
 ## RAW+JPEG pairs
 
@@ -332,7 +332,7 @@ opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window w
 - Notes are searched along with the words in photos. The note belongs to the content, so copies share it.
 
 ## Sidecar files
-- Off by default (Settings ▸ Library ▸ Sidecar files): it writes next to people's photos, so they choose it.
+- Off by default (Settings ▸ Files & Backups ▸ Sidecar files): it writes next to people's photos, so they choose it.
 - Opal writes its ratings, rejects, tags, note and named people into `.xmp` files that Lightroom, darktable and
   digiKam read, and keeps everything else in a file it finds. It never touches the photo itself.
 - It never deletes what another app wrote: a rating or caption stays while Opal has none, and keywords Opal didn't
@@ -353,7 +353,7 @@ opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window w
 ## Backups
 - Once a day Opal copies its library file (albums, marks, tags, notes, people, analysis; not the photos) into
   its own folder, checks the copy, and keeps 7 daily and 4 weekly copies.
-- Settings ▸ Library ▸ Backups lists the newest three ("Today, 4:14 AM", "Wednesday", "Nov 22") with photo and
+- Settings ▸ Files & Backups ▸ Backups lists the newest three ("Today, 4:14 AM", "Wednesday", "Nov 22") with photo and
   album counts; "Show all" opens the rest. Back Up Now and Show in Finder/Explorer sit under the list.
 - Restore… confirms inside its own row (Cancel, Restore) instead of a second sheet over Settings, and says what
   happens: Opal restarts with the library as it was, and keeps today's as a copy.
@@ -602,7 +602,25 @@ Open in Default App. RAW and (on Windows) HEIC/TIFF show a 4096px JPEG display c
   beside the engine's, so Copy Diagnostics carries both.
 - **A crash** (a Rust panic) is kept in `last-crash.txt` next to the logs, with home folders redacted. The next
   launch shows one message, "Opal quit unexpectedly last time · Copy Report", for 12 seconds, once. The report is
-  Settings ▸ Copy Diagnostics plus the crash. Nothing is ever sent anywhere.
+  Settings ▸ About ▸ Copy diagnostics plus the crash. Nothing is ever sent anywhere.
+
+## Settings
+
+⌘, (Ctrl+,), the toolbar's gear or the palette. A sheet with its pages in the sidebar, in three groups:
+
+- **General**: Appearance (Automatic, Light, Dark as pictures); Library: Layout, Group by, Photo size (the
+  grid's zoom as a slider), Feature some photos larger, Stack bursts; Viewer: Show details beside photos,
+  Slideshow time per photo. The same state as View Options and the menus, so a change in one shows in the other.
+- **Library**: Folders (with cloud notes and Remove… that confirms in its row), Imports (Copy to), Index: each
+  step as a bar ("Words read", "Photos looked at"; a green check when all are done), Need attention with Review…,
+  Rescan Folders and Pause / Resume.
+- **Files & Backups**: Sidecar files, Backups.
+- **Search & People**: Find people, search model packs, your own models, what runs, storage.
+- **Performance**: indexing speed, the graphics card (Windows), indexing on battery.
+- **About**: the stone, name and version, the privacy promise; Keyboard shortcuts, Welcome to Opal, Copy
+  diagnostics.
+
+Each page has its name and a line saying what it holds; changing page crossfades the content up 6 px.
 
 ## Visual system
 

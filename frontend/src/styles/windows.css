@@ -698,7 +698,7 @@
   border-top: 1px solid var(--win-stroke);
 }
 
-.win .stat,
+.win .prefs-about,
 .win .speed {
   border-radius: 4px;
 }
@@ -770,6 +770,24 @@
 .win .prefs-nav {
   background: var(--win-backdrop);
   border-right: 1px solid var(--win-stroke);
+}
+
+.win .prefs-body > header {
+  border-bottom-color: var(--win-stroke);
+}
+
+/* Fluent slider for Photo size: a ring with an accent dot. */
+.win .size-slider input::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  background: radial-gradient(circle, var(--accent) 0 5px, var(--win-layer-solid) 5.5px);
+  box-shadow: 0 0 0 1px var(--win-stroke-strong);
+}
+
+.win .meter-bar {
+  height: 4px;
+  border-radius: 2px;
 }
 
 .win .prefs-body h2 {

@@ -1277,30 +1277,6 @@ mark {
   white-space: nowrap;
 }
 
-.stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-}
-
-.stat {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--fill);
-}
-
-.stat b {
-  display: block;
-  font-size: 17px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat span {
-  color: var(--label-2);
-  font-size: 12px;
-}
-
 .segmented {
   display: inline-flex;
   padding: 2px;
@@ -1617,18 +1593,6 @@ mark {
 
 /* ---------- settings: switch, attention ---------- */
 
-button.stat {
-  text-align: left;
-}
-
-.stat.attention b {
-  color: var(--accent);
-}
-
-.stat.attention:hover {
-  background: var(--fill-2);
-}
-
 .switch-row {
   display: flex;
   align-items: center;
@@ -1765,9 +1729,9 @@ button.stat {
 
 .prefs {
   display: grid;
-  grid-template-columns: 196px 1fr;
-  width: min(820px, calc(100vw - 48px));
-  height: min(600px, calc(100vh - 112px));
+  grid-template-columns: 208px 1fr;
+  width: min(880px, calc(100vw - 48px));
+  height: min(660px, calc(100vh - 96px));
   overflow: hidden;
   border-radius: 12px;
   background: var(--window);
@@ -1780,13 +1744,6 @@ button.stat {
   background: var(--sidebar-fallback);
   border-right: 0.5px solid var(--sep);
   overflow-y: auto;
-}
-
-.prefs-group {
-  margin: 14px 10px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--label-2);
 }
 
 .prefs-gap {
@@ -1802,9 +1759,10 @@ button.stat {
 
 .prefs-body > header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  padding: 16px 16px 4px 28px;
+  padding: 18px 16px 10px 28px;
+  border-bottom: 0.5px solid var(--sep);
 }
 
 .prefs-body h2 {
@@ -1812,6 +1770,12 @@ button.stat {
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.01em;
+}
+
+.prefs-body > header p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--label-2);
 }
 
 .prefs-body > header .tb-btn {
@@ -1822,6 +1786,154 @@ button.stat {
   flex: 1;
   overflow-y: auto;
   padding: 4px 28px 28px;
+  /* A page change crossfades, lifting a little, so it reads as a new page rather than a flash. */
+  animation: prefs-page var(--t) var(--ease);
+}
+
+@keyframes prefs-page {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+.prefs-section h3 + .list,
+.prefs-section h3 + .themes {
+  margin-top: 2px;
+}
+
+/* An indexing step: label, then a bar that fills, then its share (a check when done). */
+.progress-row .main {
+  flex: 0 0 168px;
+}
+
+.meter-bar {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--fill-2);
+}
+
+.meter-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--t-smooth) var(--spring-smooth);
+}
+
+.meter-bar.full i {
+  background: var(--green, #34c759);
+}
+
+.meter-pct {
+  width: 36px;
+  display: flex;
+  justify-content: flex-end;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-2);
+}
+
+.meter-pct .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--green, #34c759);
+}
+
+/* Photo size: the grid's zoom as a slider between a small and a large mark. */
+.size-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--label-3);
+}
+
+.size-slider .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.size-slider input {
+  width: 150px;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.size-slider input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--accent) var(--at), transparent var(--at)), var(--fill-2);
+}
+
+.size-slider input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0.5px 2px rgb(0 0 0 / 0.35), 0 0 0 0.5px rgb(0 0 0 / 0.12);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.size-slider input:focus-visible {
+  outline: none;
+}
+
+.size-slider input:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent), 0 0.5px 2px rgb(0 0 0 / 0.35);
+}
+
+/* About: the app's stone, its name and version, and the one promise. */
+.prefs-about {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 22px;
+  padding: 18px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+
+.prefs-about img {
+  flex: none;
+  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.18));
+}
+
+.prefs-about div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prefs-about b {
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.prefs-about .version {
+  font-size: 12px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.prefs-about span:last-child {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--label-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prefs-scroll {
+    animation: none;
+  }
 }
 
 .prefs-section {

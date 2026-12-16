@@ -1,13 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, isMac, revealLabel, type Backup, type ImportTarget, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { api, isMac, mod, revealLabel, type Backup, type ImportTarget, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
 import { cloudProvider } from '../lib/cloud'
 import { whenLabel } from '../lib/dates'
 import { useFocusTrap } from '../lib/focusTrap'
 import { packFacts } from '../lib/packs'
+import { SLIDE_KEY, SLIDE_SECONDS, slidePace } from '../lib/slideshow'
+import type { GroupBy } from '../lib/dates'
+import type { Layout } from '../lib/layout'
+import { ZOOM_ROWS } from '../lib/zoom'
+import { Segmented } from './ExportSheet'
 import { Icon, type IconName } from './Icon'
 
 export type Theme = 'system' | 'light' | 'dark'
-export type SettingsPage = 'library' | 'appearance' | 'performance' | 'models' | 'help'
+export type SettingsPage = 'general' | 'library' | 'files' | 'search' | 'performance' | 'about'
 
 interface Props {
   page: SettingsPage
@@ -18,6 +23,15 @@ interface Props {
   onTheme: (t: Theme) => void
   features: boolean
   onFeatures: (on: boolean) => void
+  layout: Layout
+  onLayout: (l: Layout) => void
+  groupBy: Exclude<GroupBy, 'none'>
+  onGroupBy: (g: Exclude<GroupBy, 'none'>) => void
+  zoom: number
+  onZoom: (z: number) => void
+  /** The viewer opens with its details beside the photo. */
+  details: boolean
+  onDetails: (open: boolean) => void
   settings: Settings | null
   onSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   system: SystemInfo | null
@@ -35,16 +49,19 @@ interface Props {
   onAttention: () => void
   onReveal: (path: string) => void
   onShortcuts: () => void
+  onWelcome: () => void
   onCopyDiagnostics: () => void
   onClose: () => void
 }
 
-const PAGES: { id: SettingsPage; label: string; icon: IconName; advanced?: boolean }[] = [
-  { id: 'library', label: 'Library', icon: 'photos' },
-  { id: 'appearance', label: 'Appearance', icon: 'appearance' },
-  { id: 'performance', label: 'Performance', icon: 'cpu', advanced: true },
-  { id: 'models', label: 'Models', icon: 'layers', advanced: true },
-  { id: 'help', label: 'Help', icon: 'help' },
+/** Pages in groups: how Opal looks and holds your photos; what it runs; about it. */
+const PAGES: { id: SettingsPage; label: string; icon: IconName; blurb: string; gap?: boolean }[] = [
+  { id: 'general', label: 'General', icon: 'gear', blurb: 'How Opal looks and how the library is laid out.' },
+  { id: 'library', label: 'Library', icon: 'photos', blurb: 'The folders Opal shows, where imports go, and how far indexing has come.' },
+  { id: 'files', label: 'Files & Backups', icon: 'folder', blurb: 'What Opal writes next to your photos, and the copies it keeps of your library.' },
+  { id: 'search', label: 'Search & People', icon: 'search', blurb: 'The models that read, look at and group your photos, all on this computer.', gap: true },
+  { id: 'performance', label: 'Performance', icon: 'cpu', blurb: 'How hard indexing works, and when.' },
+  { id: 'about', label: 'About', icon: 'info', blurb: 'Version, shortcuts and diagnostics.', gap: true },
 ]
 
 const n = (x = 0) => x.toLocaleString()
@@ -74,16 +91,15 @@ export function SettingsSheet(p: Props) {
     return () => window.removeEventListener('keydown', key)
   }, [onClose])
 
-  const title = PAGES.find((x) => x.id === page)!.label
+  const current = PAGES.find((x) => x.id === page) ?? PAGES[0]
   return (
     <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
       <div ref={box} className="prefs" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1}>
         <nav className="prefs-nav" aria-label="Settings sections">
-          {PAGES.map((x, i) => (
+          {PAGES.map((x) => (
             <div key={x.id}>
-              {x.advanced && !PAGES[i - 1]?.advanced && <div className="prefs-group">Advanced</div>}
-              {!x.advanced && PAGES[i - 1]?.advanced && <div className="prefs-gap" />}
-              <button className="side-row" aria-current={page === x.id} onClick={() => setPage(x.id)}>
+              {x.gap && <div className="prefs-gap" />}
+              <button className="side-row" aria-current={current.id === x.id} onClick={() => setPage(x.id)}>
                 <Icon name={x.icon} />
                 <span className="label">{x.label}</span>
               </button>
@@ -92,17 +108,31 @@ export function SettingsSheet(p: Props) {
         </nav>
         <div className="prefs-body">
           <header>
-            <h2>{title}</h2>
+            <div>
+              <h2>{current.label}</h2>
+              <p>{current.blurb}</p>
+            </div>
             <button className="tb-btn" onClick={p.onClose} aria-label="Close settings" title="Close (Esc)">
               <Icon name="close" />
             </button>
           </header>
-          <div className="prefs-scroll">
-            {page === 'library' && <LibraryPage {...p} />}
-            {page === 'appearance' && <AppearancePage {...p} />}
-            {page === 'performance' && <PerformancePage {...p} />}
-            {page === 'models' && <ModelsPage {...p} />}
-            {page === 'help' && <HelpPage {...p} />}
+          <div className="prefs-scroll" key={current.id}>
+            {current.id === 'general' && <GeneralPage {...p} />}
+            {current.id === 'library' && <LibraryPage {...p} />}
+            {current.id === 'files' && (
+              <>
+                <SidecarGroup {...p} />
+                <BackupsGroup />
+              </>
+            )}
+            {current.id === 'search' && (
+              <>
+                <PeopleGroup {...p} />
+                <ModelsPage {...p} />
+              </>
+            )}
+            {current.id === 'performance' && <PerformancePage {...p} />}
+            {current.id === 'about' && <AboutPage {...p} />}
           </div>
         </div>
       </div>
@@ -196,31 +226,19 @@ function LibraryPage(p: Props) {
         </div>
       </Group>
 
-      <Group title="Index">
-        <div className="stats">
-          <div className="stat">
-            <b>{n(o?.images)}</b>
-            <span>Items</span>
-          </div>
-          <div className="stat">
-            <b>{n(o?.read)}</b>
-            <span>Text read</span>
-          </div>
-          <div className="stat">
-            <b>{n(o?.seen)}</b>
-            <span>Images analyzed</span>
-          </div>
-          {o && o.failed > 0 ? (
-            <button className="stat attention" onClick={p.onAttention}>
-              <b>{n(o.failed)}</b>
-              <span>Need attention</span>
-            </button>
-          ) : (
-            <div className="stat">
-              <b>0</b>
-              <span>Need attention</span>
-            </div>
-          )}
+      <ImportsGroup />
+      <Group title="Index" note={running ? 'Indexing runs in the background at low priority. Browsing never waits for it.' : undefined}>
+        <div className="list">
+          <Row title="Photos and videos" detail={`${n(o?.images)} in your folders`} />
+          <Progress label="Words read" done={o?.read ?? 0} total={o?.images ?? 0} />
+          <Progress label="Photos looked at" done={o?.seen ?? 0} total={o?.images ?? 0} />
+          <Row title="Need attention" detail={o && o.failed > 0 ? `${n(o.failed)} ${o.failed === 1 ? 'file' : 'files'} couldn’t be read` : 'Every file could be read'}>
+            {o && o.failed > 0 && (
+              <button className="btn" onClick={p.onAttention}>
+                Review…
+              </button>
+            )}
+          </Row>
         </div>
         <div className="prefs-actions">
           <button className="btn" onClick={p.onRescan}>
@@ -239,14 +257,27 @@ function LibraryPage(p: Props) {
           )}
         </div>
       </Group>
-
-      <ImportsGroup />
-      <BurstsGroup {...p} />
-      <SidecarGroup {...p} />
-      <BackupsGroup />
     </>
   )
 }
+
+/** A step of indexing: how far it has come, as a bar. */
+function Progress({ label, done, total }: { label: string; done: number; total: number }) {
+  const share = total ? Math.min(1, done / total) : 1
+  return (
+    <div className="list-row progress-row">
+      <div className="main">
+        <div>{label}</div>
+        <div className="detail">{share === 1 ? `All ${n(total)}` : `${n(done)} of ${n(total)}`}</div>
+      </div>
+      <span className={share === 1 ? 'meter-bar full' : 'meter-bar'} role="progressbar" aria-label={label} aria-valuenow={Math.round(share * 100)} aria-valuemin={0} aria-valuemax={100}>
+        <i style={{ width: `${share * 100}%` }} />
+      </span>
+      <span className="meter-pct">{share === 1 ? <Icon name="check" /> : `${Math.floor(share * 100)}%`}</span>
+    </div>
+  )
+}
+
 
 /** Where File ▸ Import copies to. */
 function ImportsGroup() {
@@ -280,18 +311,6 @@ function ImportsGroup() {
 
 /** How often the sidecar row asks how many files are left to write. */
 const SIDECAR_POLL_MS = 700
-
-function BurstsGroup(p: Props) {
-  return (
-    <Group title="Bursts">
-      <div className="list">
-        <Row title="Stack bursts" detail="Shots from one camera a moment apart that look alike show as one photo: your Pick, else the sharpest. Click the count on it to see them all.">
-          <Switch label="Stack bursts" checked={p.settings?.stackBursts ?? true} disabled={!p.settings} onChange={(v) => p.onSetting('stackBursts', v)} />
-        </Row>
-      </div>
-    </Group>
-  )
-}
 
 function SidecarGroup(p: Props) {
   const on = p.settings?.xmpSidecars ?? false
@@ -441,11 +460,14 @@ function BackupsGroup() {
   )
 }
 
-function AppearancePage(p: Props) {
+const SIZES = ['Smallest', 'Small', 'Medium', 'Large', 'Largest']
+
+function GeneralPage(p: Props) {
+  const [pace, setPace] = useState(slidePace)
   return (
     <>
-      <Group title="Theme">
-        <div className="themes" role="radiogroup" aria-label="Theme">
+      <Group title="Appearance">
+        <div className="themes" role="radiogroup" aria-label="Appearance">
           {(['system', 'light', 'dark'] as const).map((t) => (
             <button key={t} role="radio" aria-checked={p.theme === t} className="theme" onClick={() => p.onTheme(t)}>
               <span className={`swatch ${t}`} aria-hidden="true">
@@ -458,10 +480,54 @@ function AppearancePage(p: Props) {
           ))}
         </div>
       </Group>
-      <Group title="Library">
+      <Group title="Library" note="Also in View Options and the View menu: a change in one place shows in the other.">
         <div className="list">
+          <Row title="Layout">
+            <Segmented label="Layout" value={p.layout} onChange={p.onLayout} choices={[['justified', 'Justified'], ['square', 'Square'], ['list', 'List']] as const} />
+          </Row>
+          <Row title="Group by">
+            <Segmented label="Group by" value={p.groupBy} onChange={p.onGroupBy} choices={[['day', 'Days'], ['month', 'Months'], ['year', 'Years']] as const} />
+          </Row>
+          <Row title="Photo size" detail={SIZES[p.zoom]}>
+            <span className="size-slider">
+              <Icon name="minus" />
+              <input
+                type="range"
+                min={0}
+                max={ZOOM_ROWS.length - 1}
+                step={1}
+                value={p.zoom}
+                aria-label="Photo size"
+                aria-valuetext={SIZES[p.zoom]}
+                style={{ '--at': `${(p.zoom / (ZOOM_ROWS.length - 1)) * 100}%` } as CSSProperties}
+                onChange={(e) => p.onZoom(Number(e.currentTarget.value))}
+              />
+              <Icon name="plus" />
+            </span>
+          </Row>
           <Row title="Feature some photos larger" detail="Favorites, and every so often another photo, take a bigger spot in the grid.">
             <Switch label="Feature some photos larger" checked={p.features} onChange={p.onFeatures} />
+          </Row>
+          <Row title="Stack bursts" detail="Shots from one camera a moment apart that look alike show as one photo: your Pick, else the sharpest.">
+            <Switch label="Stack bursts" checked={p.settings?.stackBursts ?? true} disabled={!p.settings} onChange={(v) => p.onSetting('stackBursts', v)} />
+          </Row>
+        </div>
+      </Group>
+      <Group title="Viewer">
+        <div className="list">
+          <Row title="Show details beside photos" detail={`Text, rating, tags and facts beside the photo. ${mod}I shows or hides them.`}>
+            <Switch label="Show details beside photos" checked={p.details} onChange={p.onDetails} />
+          </Row>
+          <Row title="Slideshow" detail="How long each photo stays.">
+            <Segmented
+              label="Time per photo"
+              value={pace}
+              onChange={(v) => {
+                setPace(v)
+                localStorage.setItem(SLIDE_KEY, String(v))
+              }}
+              choices={SLIDE_SECONDS.map((v) => [v, `${v} s`] as const)}
+            />
           </Row>
         </div>
       </Group>
@@ -513,22 +579,28 @@ function PerformancePage(p: Props) {
           </Row>
         </div>
       </Group>
-      <Group title="People" note={`Faces are found and grouped on this ${isMac ? 'Mac' : 'PC'}. Nothing about them is ever sent anywhere.`}>
-        <div className="list">
-          <Row title="Find people" detail="Groups faces into people you can name and search for. Turning it off forgets every face and name.">
-            <Switch
-              label="Find people"
-              checked={s?.people ?? true}
-              disabled={!s}
-              onChange={(on) => {
-                if (!on && !window.confirm('Turn off People? Opal forgets every face it found and every name you gave. Your photos are not touched.')) return
-                p.onSetting('people', on)
-              }}
-            />
-          </Row>
-        </div>
-      </Group>
     </>
+  )
+}
+
+function PeopleGroup(p: Props) {
+  const s = p.settings
+  return (
+    <Group title="People" note={`Faces are found and grouped on this ${isMac ? 'Mac' : 'PC'}. Nothing about them is ever sent anywhere.`}>
+      <div className="list">
+        <Row title="Find people" detail="Groups faces into people you can name and search for. Turning it off forgets every face and name.">
+          <Switch
+            label="Find people"
+            checked={s?.people ?? true}
+            disabled={!s}
+            onChange={(on) => {
+              if (!on && !window.confirm('Turn off People? Opal forgets every face it found and every name you gave. Your photos are not touched.')) return
+              p.onSetting('people', on)
+            }}
+          />
+        </Row>
+      </div>
+    </Group>
   )
 }
 
@@ -644,13 +716,26 @@ function CustomModels(p: Props & { custom: string | null; suggested: string }) {
   )
 }
 
-function HelpPage(p: Props) {
+function AboutPage(p: Props) {
   return (
     <>
+      <div className="prefs-about">
+        <img src="/favicon.svg" alt="" width={56} height={56} />
+        <div>
+          <b>Opal</b>
+          {p.system && <span className="version">Version {p.system.version}</span>}
+          <span>A private photo library. Your photos, searches and faces never leave this {isMac ? 'Mac' : 'PC'}.</span>
+        </div>
+      </div>
       <Group>
         <div className="list">
           <Row title="Keyboard shortcuts" detail="Every shortcut, for the library and the viewer.">
             <button className="btn" onClick={p.onShortcuts}>
+              Show
+            </button>
+          </Row>
+          <Row title="Welcome to Opal" detail="What Opal does, in four lines, as on the first day.">
+            <button className="btn" onClick={p.onWelcome}>
               Show
             </button>
           </Row>
@@ -661,7 +746,6 @@ function HelpPage(p: Props) {
           </Row>
         </div>
       </Group>
-      {p.system && <p className="prefs-version">Opal {p.system.version}</p>}
     </>
   )
 }

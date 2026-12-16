@@ -316,7 +316,7 @@ export function Sidebar(p: Props) {
           </div>
           <p className="status-note error" title={p.status.error}>
             {p.status.error.startsWith('model:')
-              ? "The search models couldn't be opened. If this keeps happening, choose them again in Settings ▸ Search models."
+              ? "The search models couldn't be opened. If this keeps happening, choose them again in Settings ▸ Search & People."
               : p.status.error}
           </p>
         </div>

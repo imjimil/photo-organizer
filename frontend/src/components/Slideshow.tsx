@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Card } from '../api'
-import { nextIndex, shuffle, slideMs } from '../lib/slideshow'
+import { nextIndex, shuffle, SLIDE_KEY, SLIDE_SECONDS, slideMs, slidePace } from '../lib/slideshow'
 import { Icon } from './Icon'
 import '../styles/slideshow.css'
 
-const SPEEDS = [3, 4, 6] as const
-const SPEED_KEY = 'opal.slideshow.speed'
 /** Controls hide this long after the pointer stops. */
 const IDLE_MS = 2000
 
@@ -34,10 +32,7 @@ export function Slideshow({ cards, start, onEnd }: { cards: Card[]; start: numbe
   useEffect(() => {
     root.current?.querySelectorAll('video').forEach((v) => void (playing ? v.play().catch(() => {}) : v.pause()))
   }, [playing])
-  const [speed, setSpeed] = useState<number>(() => {
-    const v = Number(localStorage.getItem(SPEED_KEY))
-    return (SPEEDS as readonly number[]).includes(v) ? v : 4
-  })
+  const [speed, setSpeed] = useState<number>(slidePace)
   const [controls, setControls] = useState(true)
   const [srcs, setSrcs] = useState<Record<number, string>>({})
   // The slide shown and the one fading out under it.
@@ -125,7 +120,7 @@ export function Slideshow({ cards, start, onEnd }: { cards: Card[]; start: numbe
 
   const chooseSpeed = (s: number) => {
     setSpeed(s)
-    localStorage.setItem(SPEED_KEY, String(s))
+    localStorage.setItem(SLIDE_KEY, String(s))
   }
   const toggleShuffle = () => {
     // The photo showing stays; the rest follow in the new order.
@@ -161,7 +156,7 @@ export function Slideshow({ cards, start, onEnd }: { cards: Card[]; start: numbe
         </button>
         <span className="slideshow-sep" />
         <div className="segmented" role="group" aria-label="Seconds per photo">
-          {SPEEDS.map((s) => (
+          {SLIDE_SECONDS.map((s) => (
             <button key={s} aria-pressed={speed === s} onClick={() => chooseSpeed(s)}>
               {s} s
             </button>

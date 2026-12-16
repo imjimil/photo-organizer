@@ -1,3 +1,12 @@
+/** Seconds a slide stays, and where the choice is remembered (the slideshow's controls and Settings). */
+export const SLIDE_SECONDS = [3, 4, 6] as const
+export const SLIDE_KEY = 'opal.slideshow.speed'
+/** The remembered pace, 4 s to start. */
+export function slidePace(): number {
+  const v = Number(localStorage.getItem(SLIDE_KEY))
+  return (SLIDE_SECONDS as readonly number[]).includes(v) ? v : 4
+}
+
 /** The next position in a slideshow of `n` (`step` 1 forward, -1 back), wrapping at either end. */
 export function nextIndex(i: number, n: number, step: 1 | -1): number {
   return n ? (i + step + n) % n : 0

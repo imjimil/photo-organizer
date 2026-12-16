@@ -125,7 +125,7 @@ export default function App() {
   const [renamingImport, setRenamingImport] = useState<number | null>(null)
   const [settings, setSettings] = useState(false)
   const [googlePhotos, setGooglePhotos] = useState(false)
-  const [settingsPage, setSettingsPage] = useState<SettingsPage>('library')
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('general')
   const [theme, setTheme] = useState<Theme>(() => stored('opal.theme', 'system'))
   const [dropping, setDropping] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
@@ -2128,6 +2128,17 @@ export default function App() {
             setFeatures(on)
             store('opal.features', on)
           }}
+          layout={layout}
+          onLayout={chooseLayout}
+          groupBy={groupBy}
+          onGroupBy={chooseGroup}
+          zoom={zoom}
+          onZoom={setZoom}
+          details={infoOpen}
+          onDetails={(o) => {
+            setInfoOpen(o)
+            store('opal.details', o)
+          }}
           settings={prefs}
           onSetting={(key, value) => {
             setPrefs((x) => x && { ...x, [key]: value })
@@ -2184,6 +2195,10 @@ export default function App() {
           onShortcuts={() => {
             setSettings(false)
             setShortcuts(true)
+          }}
+          onWelcome={() => {
+            setSettings(false)
+            setWelcomeAgain(true)
           }}
           onAttention={openAttention}
           onCopyDiagnostics={copyDiagnostics}
