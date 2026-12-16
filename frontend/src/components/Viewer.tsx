@@ -180,7 +180,8 @@ export function Viewer(p: Props) {
       setOpen(true)
     })
     const ms = cssMs('--t-zoom', 580)
-    const done = window.setTimeout(() => setPhase('open'), ms + 20)
+    // Only an opening becomes open: Esc in the first moments must not be undone by this timer.
+    const done = window.setTimeout(() => setPhase((ph) => (ph === 'opening' ? 'open' : ph)), ms + 20)
     return () => {
       cancelAnimationFrame(raf)
       clearTimeout(done)
