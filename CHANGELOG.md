@@ -3,6 +3,25 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
+## 0.3.3
+
+- **One place to edit.** Edit (E) opens Adjust and Crop as two tabs of one edit mode, as in Photos: Cancel,
+  Revert to Original and Done in the bar, Auto, looks and Light & Color beside the photo, and every aspect
+  ratio in a list. The photo zooms smoothly between the tabs. Hold M to compare with the original.
+- **A clearer info panel.** Rating, Pick or Reject and your note sit together in one card, then the photo's
+  text, people and tags, then its camera, size, place and folder, with Show in Finder always in reach.
+- **Settings, reorganized.** Six pages in three groups: General, Library, Files & Backups, Search & People,
+  Performance and About. General gathers how the library looks: layout, grouping, photo size, featured
+  photos, bursts, details beside photos and slideshow speed. Indexing shows as progress bars.
+- **Smoother on the Mac.** Closing a photo flies it back to its place in the grid again, also after paging
+  through photos with the arrow keys. Sheets, Settings, menus and the command palette fade away instead of
+  vanishing.
+- **Fixed a crash on the Mac** when opening and closing photos quickly.
+- **Selecting looks calmer.** A selected photo keeps its full size inside an accent ring, so nothing jumps
+  while you drag to select.
+- **Moving from Google Photos.** A guide walks you through bringing a Google Takeout export into Opal. On
+  Windows, the + beside Folders offers Add Folder, Import and Google Photos.
+
 ## 0.3.2
 
 - **Auto and looks.** In Adjust Light & Color, Auto balances a photo in one click: darker photos get lighter
