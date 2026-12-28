@@ -11,8 +11,9 @@ use opal_core::jobs::{FacePass, Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken, Watcher};
 use opal_core::models::download::{download, missing, HttpFetch};
 use opal_core::models::custom::{check_custom, load_custom};
-use opal_core::models::{choose_pack, load_image_embedder, load_image_text_embedder, load_text_embedder, FusionWeights, ModelConfig, Pack, FACES, PACKS};
+use opal_core::models::{choose_pack, load_image_embedder, load_image_text_embedder, load_text_embedder, ModelConfig, Pack, FACES, PACKS};
 use opal_core::ocr::native_ocr;
+use opal_core::search::Tuning;
 use opal_core::store::Store;
 use opal_core::types::Stage;
 use serde::Serialize;
@@ -60,7 +61,7 @@ struct Active {
 pub struct SearchModels {
     pub text: Arc<dyn TextEmbedder>,
     pub image_text: Box<dyn ImageTextEmbedder>,
-    pub weights: FusionWeights,
+    pub tuning: Tuning,
 }
 
 /// The image tower (~1.7 GB file), loaded on the first image batch and freed when the job ends.
@@ -261,14 +262,20 @@ impl Engine {
         opal_core::runtime::set_speed(speed.unwrap_or(opal_core::runtime::Speed::Balanced));
     }
 
+    /// Frees the search models and the vectors read for them.
+    fn drop_models(&self) {
+        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.store.forget_matrices();
+    }
+
     /// After a compute setting changes: frees loaded models so the next search reloads them with the new
     /// options. A running index keeps its models; the change applies to its next run.
     pub fn reload_models(&self) {
         if self.job.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
             return;
         }
-        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.drop_models();
     }
 
     pub fn config(&self) -> Arc<ModelConfig> {
@@ -320,8 +327,7 @@ impl Engine {
         if let Some(job) = self.job.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
             job.cancel(); // its thread restarts with the new models (start_index below queues the rerun)
         }
-        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.drop_models();
         if self.missing_model_bytes() > 0 {
             self.download_models(app);
         } else {
@@ -494,11 +500,10 @@ impl Engine {
             return Ok(m.clone());
         }
         let cfg = self.config();
-        let m = Arc::new(SearchModels {
-            text: self.text_model()?,
-            image_text: load_image_text_embedder(&cfg, &self.models_dir()).map_err(|e| self.missing(e))?,
-            weights: cfg.fusion,
-        });
+        let text = self.text_model()?;
+        let image_text = load_image_text_embedder(&cfg, &self.models_dir()).map_err(|e| self.missing(e))?;
+        let tuning = Tuning::load(&self.store, text.as_ref(), image_text.as_ref(), cfg.ranking).map_err(|e| e.to_string())?;
+        let m = Arc::new(SearchModels { text, image_text, tuning });
         *slot = Some((m.clone(), Instant::now()));
         Ok(m)
     }
@@ -510,6 +515,7 @@ impl Engine {
             let idle = slot.as_ref().is_some_and(|(_, used)| used.elapsed() >= IDLE_UNLOAD);
             if idle {
                 *slot = None;
+                self.store.forget_matrices();
             }
             slot.is_none()
         };

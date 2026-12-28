@@ -22,7 +22,7 @@ dim = 1152
 text_max_tokens = 64
 lowercase_text = true
 
-[fusion]
-w_fts = 0.0
-w_text_vec = 1.0
-w_image_vec = 1.0
+# Measured on the everyday and quote sets (docs/superpowers/specs/2026-12-27-opal-redesign-design.md).
+[ranking]
+words_floor = 0.25
+mood_floor = 0.42

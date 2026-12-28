@@ -962,3 +962,7 @@
 .win .adjust-row input:active::-webkit-slider-thumb {
   background: radial-gradient(circle, var(--accent) 0 4px, var(--win-layer-solid) 4.5px);
 }
+
+.win .weaker {
+  border-radius: 4px;
+}

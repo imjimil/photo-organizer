@@ -105,7 +105,7 @@ pub const PACKS: &[Pack] = &[
         toml: include_str!("../../../../eval/models.toml"),
         files: TIER1,
         legacy_of: None,
-        finds_pct: 100,  // 0.733 nDCG@10
+        finds_pct: 100,  // 0.735 nDCG@10
         photos_per_min: 100, // image step 1.5 to 2.0 photos/s
         peak_gb: 4.6,
     },
@@ -116,7 +116,7 @@ pub const PACKS: &[Pack] = &[
         toml: include_str!("../../../../eval/models-compact.toml"),
         files: COMPACT_FILES,
         legacy_of: None,
-        finds_pct: 90,   // 0.658 nDCG@10
+        finds_pct: 93,   // 0.682 nDCG@10
         photos_per_min: 280, // image step 4.0 to 5.9 photos/s
         peak_gb: 3.8,
     },

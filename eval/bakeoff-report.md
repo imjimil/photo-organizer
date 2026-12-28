@@ -73,3 +73,17 @@ weights, `opal-eval --config eval/models-compact.toml`:
 
 The first result is as good; deeper ranking is weaker (feeling queries q04, q18 and q21 lose most). Default
 below 16 GB of memory, where Best's 4.6 GB peak competes with everything else the machine is doing.
+
+## One-scale ranking (2026-12-27)
+
+Rank fusion gave every photo with a scrap of text as much say as one that looks right. Each photo now gets one score
+from its look, its words (when it has enough of them), a literal match and the query's mood (`search/score.rs`,
+`search/mood.rs`). nDCG@10 / MRR, same libraries and models:
+
+| | Everyday, before | Everyday, now | Quotes, before | Quotes, now |
+|---|---|---|---|---|
+| Best | 0.460 / 0.687 | **0.833 / 0.958** | 0.715 / 0.905 | **0.735 / 0.929** |
+| Compact | 0.447 / 0.643 | **0.831 / 0.936** | 0.648 / 0.863 | **0.682 / 0.905** |
+
+The constants were chosen on these sets with Best; Compact is the closer thing to an unseen test. Feelings have their
+own set, graded by hand (`eval/mood/README.md`).

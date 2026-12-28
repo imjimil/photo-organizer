@@ -67,8 +67,10 @@ pub struct Card {
     /// A burst's cover: how many shots it stacks (0, left out, otherwise).
     #[serde(skip_serializing_if = "is_zero")]
     burst: u32,
-    /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
+    /// How a search matched: "words" (exact or text), "meaning", "look", "mood". Empty outside search.
     matched: Vec<&'static str>,
+    /// A search result that is only among the closest there is; they come after all strong ones.
+    weak: bool,
     /// A video found by one of its moments: that moment in seconds (the viewer starts there).
     #[serde(skip_serializing_if = "Option::is_none")]
     at: Option<f64>,
@@ -120,6 +122,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         raw: r.raw.map(|p| p.to_string_lossy().into_owned()),
         burst: r.burst,
         matched: vec![],
+        weak: false,
         at: None,
     }
 }
@@ -1074,6 +1077,8 @@ pub struct SearchResult {
     exact: Vec<String>,
     /// Filters read from plain language ("last summer", "videos"), shown as removable chips.
     understood: Vec<opal_core::search::Understood>,
+    /// Nothing matched strongly: these are only the closest there is.
+    closest: bool,
     elapsed_ms: u64,
 }
 
@@ -1088,7 +1093,7 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
             filter_only(&e.store, &plan, limit * 2).map_err(s)?
         } else {
             let m = e.search_models()?;
-            let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), weights: m.weights };
+            let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), tuning: &m.tuning };
             se.search(&plan, limit * 2).map_err(s)?
         };
         let mut seen = HashSet::new();
@@ -1107,8 +1112,9 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
                 }
                 c.at = Some(t);
             }
+            c.weak = !h.strong;
             let k = &h.kinds;
-            c.matched = [(k.exact || k.fts, "words"), (k.text_vec, "meaning"), (k.image_vec, "look")]
+            c.matched = [(k.exact || k.fts, "words"), (k.text_vec, "meaning"), (k.image_vec, "look"), (k.mood, "mood")]
                 .into_iter()
                 .filter_map(|(on, l)| on.then_some(l))
                 .collect();
@@ -1116,7 +1122,8 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
         }
         let mut exact = plan.exact_phrases.clone();
         exact.extend(plan.include_words.iter().cloned());
-        Ok(SearchResult { cards, exact, understood: plan.understood.clone(), elapsed_ms: start.elapsed().as_millis() as u64 })
+        let closest = !cards.is_empty() && cards.iter().all(|c| c.weak);
+        Ok(SearchResult { cards, closest, exact, understood: plan.understood.clone(), elapsed_ms: start.elapsed().as_millis() as u64 })
     })
     .await
 }

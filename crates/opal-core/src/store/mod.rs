@@ -6,6 +6,7 @@ mod faces;
 mod fixes;
 mod fts;
 mod imports;
+mod matrix;
 mod themes;
 mod vectors;
 
@@ -19,6 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 pub use faces::{FaceRow, NewFace, Person};
 pub use fts::FtsQuery;
 pub use imports::ImportRow;
+pub use matrix::Matrix;
 pub use themes::{StoredTheme, ThemeRow};
 
 use crate::error::{Error, Result};
@@ -294,6 +296,9 @@ pub struct Purged {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Vectors search has read into memory ([`matrix`]). Lock this before `conn`, never after,
+    /// and never while holding a matrix.
+    matrices: Mutex<matrix::Loaded>,
 }
 
 pub(crate) fn now() -> i64 {
@@ -331,7 +336,7 @@ impl Store {
             tx.execute("INSERT INTO schema_version (version) VALUES (?)", [i as u32 + 1])?;
             tx.commit()?;
         }
-        Ok(Store { conn: Mutex::new(conn) })
+        Ok(Store { conn: Mutex::new(conn), matrices: Mutex::default() })
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -994,6 +999,8 @@ impl Store {
             tx.execute("DELETE FROM vec_tables WHERE table_name = ?", [&t])?;
         }
         tx.commit()?;
+        drop(conn);
+        self.forget_matrices();
         Ok(Purged { hashes, faces })
     }
 
@@ -1024,6 +1031,10 @@ impl Store {
         tx.execute("DELETE FROM fts_text WHERE content_hash = ?", [&h.0])?;
         tx.execute("INSERT INTO fts_text (content_hash, text) VALUES (?, ?)", params![h.0, fts::squash(text)])?;
         tx.commit()?;
+        drop(conn);
+        if old.is_some_and(|o| o != text) {
+            self.matrix_forget_words(h)?;
+        }
         Ok(())
     }
 

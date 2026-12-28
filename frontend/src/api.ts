@@ -3,7 +3,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { isMac } from './lib/platform'
 
-export type Matched = 'words' | 'meaning' | 'look'
+export type Matched = 'words' | 'meaning' | 'look' | 'mood'
 
 /** How photos are exported (see DESIGN.md, Export). */
 export interface ExportOptions {
@@ -54,6 +54,8 @@ export interface Card {
   rating?: number
   flag?: Flag
   matched: Matched[]
+  /** A search result that is only among the closest there is; they come after all strong ones. */
+  weak?: boolean
   /** For a Live Photo's still, its motion (a .MOV beside it). */
   live?: string | null
   /** For a JPEG a camera wrote beside its RAW: the RAW's path (the viewer can show it). */
@@ -221,6 +223,8 @@ export interface SearchResult {
   cards: Card[]
   exact: string[]
   understood?: Understood[]
+  /** Nothing matched strongly: these are only the closest there is. */
+  closest?: boolean
   elapsedMs: number
 }
 

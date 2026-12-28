@@ -1,19 +1,20 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::filters::passes;
-use super::{rrf, Kind, SearchMode, SearchPlan};
+use super::mood::{mood_score, read_moods, MoodVectors};
+use super::score::{literal_words, says_all, words_score, Signals, Spread, LITERAL, LOOK_SPREAD, STRONG, WORDS_SPREAD};
+use super::{Kind, SearchMode, SearchPlan};
 use crate::embed::{ImageTextEmbedder, TextEmbedder};
-use crate::error::{Error, Result};
-use crate::models::FusionWeights;
-use crate::store::{FtsQuery, Store};
+use crate::error::Result;
+use crate::models::Ranking;
+use crate::store::{FtsQuery, ImageRow, Store};
 use crate::types::{ContentHash, ImageId, VecKind};
 
-const DEPTH: usize = 100;
-/// Filters/offline sources are applied after retrieval, so depth grows 4x per pass until enough hits survive.
-/// 4096 is sqlite-vec's KNN ceiling.
-const MAX_DEPTH: usize = 4096;
 const EXACT_DEPTH: usize = 1000;
-const RRF_K: f32 = 60.0;
+/// Without a measured floor, words count when they stand out this many robust standard deviations.
+const FLOOR_SIGMAS: f32 = 2.5;
+/// How many of the best photos are checked against the filters one by one before the whole library is, at once.
+const CHECKED_FIRST: usize = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MatchKinds {
@@ -21,6 +22,7 @@ pub struct MatchKinds {
     pub fts: bool,
     pub text_vec: bool,
     pub image_vec: bool,
+    pub mood: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,13 +34,62 @@ pub struct Hit {
     pub kinds: MatchKinds,
     /// For a video found by one of its moments: that moment, in seconds.
     pub at: Option<f64>,
+    /// A match worth showing first; the others are the closest there is.
+    pub strong: bool,
+}
+
+/// How to rank with the loaded models: the pack's floors, and the moods as its models read them.
+pub struct Tuning {
+    ranking: Ranking,
+    moods: MoodVectors,
+}
+
+impl Tuning {
+    pub fn load(store: &Store, text: &dyn TextEmbedder, image_text: &dyn ImageTextEmbedder, ranking: Ranking) -> Result<Tuning> {
+        let moods = if ranking.mood_floor.is_some() { MoodVectors::load(store, text, image_text)? } else { MoodVectors { look: vec![], words: vec![] } };
+        Ok(Tuning { ranking, moods })
+    }
 }
 
 pub struct SearchEngine<'a> {
     pub store: &'a Store,
     pub text: &'a dyn TextEmbedder,
     pub image_text: &'a dyn ImageTextEmbedder,
-    pub weights: FusionWeights,
+    pub tuning: &'a Tuning,
+}
+
+/// One photo against the query.
+struct Candidate {
+    /// `hashes.id`.
+    id: i64,
+    signals: Signals,
+    kinds: MatchKinds,
+    at: Option<f64>,
+    /// Its place among the exact matches.
+    exact: usize,
+}
+
+/// Every photo that has been read, each once.
+#[derive(Default)]
+struct Candidates {
+    all: Vec<Candidate>,
+    rows: HashMap<i64, usize>,
+}
+
+impl Candidates {
+    fn of(&mut self, id: i64) -> &mut Candidate {
+        let i = *self.rows.entry(id).or_insert_with(|| {
+            self.all.push(Candidate { id, signals: Signals::default(), kinds: MatchKinds::default(), at: None, exact: usize::MAX });
+            self.all.len() - 1
+        });
+        &mut self.all[i]
+    }
+}
+
+/// How far each photo stands out: its cosines, and what is ordinary among them.
+fn standing(cosines: Vec<f32>, fallback: Spread) -> (Vec<f32>, Spread) {
+    let s = Spread::of(&cosines, fallback);
+    (cosines, s)
 }
 
 fn hashes<T>(list: Vec<(ContentHash, T)>) -> Vec<ContentHash> {
@@ -46,141 +97,152 @@ fn hashes<T>(list: Vec<(ContentHash, T)>) -> Vec<ContentHash> {
 }
 
 impl SearchEngine<'_> {
-    /// A model that has not indexed anything yet contributes nothing instead of failing the search.
-    fn knn(&self, kind: VecKind, model_id: &str, q: &[f32], k: usize) -> Result<Vec<ContentHash>> {
-        match self.store.knn(kind, model_id, q, k) {
-            Ok(v) => Ok(hashes(v)),
-            Err(Error::NotFound(_)) => Ok(vec![]),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// What looks like `q`: photos by their vector, videos by their poster or their best moment, whichever is
-    /// closer; a video's winning moment goes into `moments`.
-    fn looks(&self, q: &[f32], k: usize, moments: &mut HashMap<ContentHash, f64>) -> Result<Vec<ContentHash>> {
-        let model = self.image_text.model_id();
-        let mut all: Vec<(ContentHash, f32, Option<f64>)> = match self.store.knn(VecKind::Image, model, q, k) {
-            Ok(v) => v.into_iter().map(|(h, s)| (h, s, None)).collect(),
-            Err(Error::NotFound(_)) => vec![],
-            Err(e) => return Err(e),
-        };
-        all.extend(self.store.frame_matches(model, q, k)?.into_iter().map(|(h, t, s)| (h, s, Some(t))));
-        all.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for (h, _, t) in all {
-            if seen.insert(h.clone()) {
-                if let Some(t) = t {
-                    moments.insert(h.clone(), t);
-                }
-                out.push(h);
-            }
-        }
-        out.truncate(k);
-        Ok(out)
-    }
-
     pub fn search(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
         if plan.mode == SearchMode::FilterOnly {
             return filter_only(self.store, plan, limit);
         }
-        let vectors = if plan.meaning_text.is_empty() {
-            None
-        } else {
-            Some((self.text.embed_query(&plan.meaning_text)?, self.image_text.embed_text(&plan.meaning_text)?))
-        };
-        let mut depth = DEPTH;
-        // Which files of a content pass the filters does not change with depth: each is checked once, not per pass.
-        let mut passing = HashMap::new();
-        loop {
-            let (hits, exhausted) = self.retrieve(plan, vectors.as_ref(), depth, &mut passing)?;
-            if hits.len() >= limit || exhausted || depth >= MAX_DEPTH {
-                return Ok(hits.into_iter().take(limit).collect());
-            }
-            depth = (depth * 4).min(MAX_DEPTH);
-        }
-    }
-
-    /// One retrieval pass at `depth`; `exhausted` means no list was cut off, so a deeper pass finds nothing new.
-    fn retrieve(
-        &self,
-        plan: &SearchPlan,
-        vectors: Option<&(Vec<f32>, Vec<f32>)>,
-        depth: usize,
-        passing: &mut HashMap<ContentHash, Vec<(ImageId, String)>>,
-    ) -> Result<(Vec<Hit>, bool)> {
-        let exact_depth = EXACT_DEPTH.max(depth);
-        let exact = if plan.exact_phrases.is_empty() && plan.include_words.is_empty() {
-            vec![]
-        } else {
+        let mut found = Candidates::default();
+        if !plan.exact_phrases.is_empty() || !plan.include_words.is_empty() {
             let q = FtsQuery { phrases: plan.exact_phrases.clone(), words: plan.include_words.clone(), any_word: false };
-            hashes(self.store.fts(&q, exact_depth)?)
-        };
-        let (mut fts, mut text_vec, mut image_vec) = (vec![], vec![], vec![]);
-        let mut moments: HashMap<ContentHash, f64> = HashMap::new();
-        if let Some((tq, iq)) = vectors {
-            let words = plan.meaning_text.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect();
-            fts = hashes(self.store.fts(&FtsQuery { words, any_word: true, ..Default::default() }, depth)?);
-            text_vec = self.knn(VecKind::TextQuote, self.text.model_id(), tq, depth)?;
-            image_vec = self.looks(iq, depth, &mut moments)?;
+            let exact = hashes(self.store.fts(&q, EXACT_DEPTH)?);
+            let ids = self.store.ids_of(&exact)?;
+            for (i, id) in exact.iter().filter_map(|h| ids.get(h)).enumerate() {
+                let c = found.of(*id);
+                (c.kinds.exact, c.exact) = (true, i);
+            }
         }
-        let exhausted = exact.len() < exact_depth && [&fts, &text_vec, &image_vec].iter().all(|l| l.len() < depth);
-        let w = self.weights;
-        let fused = rrf(
-            &[(w.w_fts, exact.clone()), (w.w_fts, fts.clone()), (w.w_text_vec, text_vec.clone()), (w.w_image_vec, image_vec.clone())],
-            RRF_K,
-        );
-        let sets: [HashSet<&ContentHash>; 4] = [&exact, &fts, &text_vec, &image_vec].map(|l| l.iter().collect());
+        if !plan.meaning_text.is_empty() {
+            self.score(&plan.meaning_text, &mut found)?;
+        }
+        let mut all = found.all;
+        if plan.mode == SearchMode::Exact {
+            all.retain(|c| c.kinds.exact);
+        }
+        // Exact matches first, then by score; the rest only keeps equal ones in a steady order.
+        all.sort_unstable_by(|a, b| b.kinds.exact.cmp(&a.kinds.exact).then(b.signals.total().total_cmp(&a.signals.total())).then(a.exact.cmp(&b.exact)).then(a.id.cmp(&b.id)));
         let mut hits = Vec::new();
-        for (h, score) in fused {
-            let kinds = MatchKinds { exact: sets[0].contains(&h), fts: sets[1].contains(&h), text_vec: sets[2].contains(&h), image_vec: sets[3].contains(&h) };
-            if plan.mode == SearchMode::Exact && !kinds.exact {
-                continue;
-            }
-            if !passing.contains_key(&h) {
-                let rows = self.passing(plan, &h)?;
-                passing.insert(h.clone(), rows);
-            }
-            for (id, rel_path) in &passing[&h] {
-                hits.push(Hit { image_id: id.clone(), content_hash: h.clone(), rel_path: rel_path.clone(), score, kinds: kinds.clone(), at: moments.get(&h).copied() });
+        let add = |hits: &mut Vec<Hit>, c: &Candidate, rows: Vec<ImageRow>| {
+            let score = c.signals.total();
+            hits.extend(rows.into_iter().map(|r| Hit { image_id: r.id, content_hash: r.file.content_hash, rel_path: r.file.rel_path, score, kinds: c.kinds.clone(), at: c.at, strong: c.kinds.exact || score >= STRONG }));
+        };
+        let later = all.split_off(all.len().min(CHECKED_FIRST));
+        for c in &all {
+            let Some(h) = self.store.hash_of(c.id)? else { continue };
+            add(&mut hits, c, passing(self.store, plan, self.store.images_for_hash(&h)?, usize::MAX)?);
+            if hits.len() >= limit {
+                break;
             }
         }
-        hits.sort_by_key(|h| !h.kinds.exact); // stable: exact matches first, fused order within
-        Ok((hits, exhausted))
+        // Most of the best don't pass: a narrow filter, or a drive that isn't connected.
+        if hits.len() < limit && !later.is_empty() {
+            let mut rows: HashMap<ContentHash, Vec<ImageRow>> = HashMap::new();
+            for r in passing(self.store, plan, self.store.recent_images(usize::MAX)?, usize::MAX)? {
+                rows.entry(r.file.content_hash.clone()).or_default().push(r);
+            }
+            let ids = self.store.ids_of(&rows.keys().cloned().collect::<Vec<_>>())?;
+            let mut rows: HashMap<i64, Vec<ImageRow>> = rows.into_iter().filter_map(|(h, r)| Some((*ids.get(&h)?, r))).collect();
+            for c in &later {
+                if let Some(r) = rows.remove(&c.id) {
+                    add(&mut hits, c, r);
+                }
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        }
+        hits.truncate(limit);
+        Ok(hits)
     }
 
-    /// The visible files of `h` that pass the plan's filters: `(id, path in its source)`.
-    fn passing(&self, plan: &SearchPlan, h: &ContentHash) -> Result<Vec<(ImageId, String)>> {
-        let ocr = self.store.ocr_text(h)?.unwrap_or_default();
-        let facts = if plan.camera.is_some() || plan.place.is_some() { self.store.facts(h)? } else { None };
-        let tags = if plan.tags.is_empty() { vec![] } else { self.store.tags_for(h)? };
-        let people = if plan.people.is_empty() { vec![] } else { self.store.people_in(h)? };
-        let pet = plan.kinds.contains(&Kind::Pet) && self.store.pet_of(h)?.is_some();
-        let rows = self.store.images_for_hash(h)?.into_iter().filter(|r| passes(plan, r, &ocr, facts.as_ref(), &tags, &people, pet));
-        Ok(rows.map(|r| (r.id, r.file.rel_path)).collect())
+    /// Measures every photo against what `meaning` looks like, means and feels like.
+    fn score(&self, meaning: &str, found: &mut Candidates) -> Result<()> {
+        let (look, words) = (self.image_text.embed_text(meaning)?, self.text.embed_query(meaning)?);
+        let Tuning { ranking, moods } = self.tuning;
+        let felt = ranking.mood_floor.map_or(vec![], |f| read_moods(&words, &moods.words, f));
+
+        // A video by its poster or its best moment, whichever is closer.
+        let frames = self.store.frame_matches(self.image_text.model_id(), &look, usize::MAX)?;
+        let ids = self.store.ids_of(&frames.iter().map(|f| f.0.clone()).collect::<Vec<_>>())?;
+        let mut moments: HashMap<i64, (f64, f32)> = frames.into_iter().filter_map(|(h, t, c)| Some((*ids.get(&h)?, (t, c)))).collect();
+
+        // Both before either is locked: a photo being stored holds the store's list and waits for the matrix.
+        let looks = self.store.matrix(VecKind::Image, self.image_text.model_id())?;
+        let said = self.store.matrix(VecKind::TextQuote, self.text.model_id())?;
+        let looks = looks.read().unwrap_or_else(|p| p.into_inner());
+        let (cosines, spread) = standing(looks.cosines(&look), LOOK_SPREAD);
+        let seen = |c: &mut Candidate, cosine: Option<f32>, moment: Option<(f64, f32)>| {
+            let moment = moment.filter(|m| cosine.is_none_or(|p| m.1 > p));
+            let Some(cosine) = moment.map(|m| m.1).or(cosine) else { return };
+            c.at = moment.map(|m| m.0);
+            c.signals.look = spread.z(cosine);
+            c.kinds.image_vec = c.signals.look >= 1.0;
+        };
+        for (id, cosine) in looks.ids().iter().zip(cosines) {
+            seen(found.of(*id), Some(cosine), moments.remove(id));
+        }
+        for (id, m) in moments {
+            seen(found.of(id), None, Some(m));
+        }
+
+        let said = said.read().unwrap_or_else(|p| p.into_inner());
+        let (cosines, spread) = standing(said.cosines(&words), WORDS_SPREAD);
+        let floor = ranking.words_floor.unwrap_or(spread.median + FLOOR_SIGMAS * spread.sigma);
+        for (row, (id, cosine)) in said.ids().iter().zip(cosines).enumerate() {
+            let c = found.of(*id);
+            c.signals.words = words_score(cosine, floor, said.gate(row));
+            c.kinds.text_vec = c.signals.words > 0.0;
+        }
+
+        for (m, strength) in felt {
+            let (look_cos, look_spread) = standing(looks.cosines(&moods.look[m]), LOOK_SPREAD);
+            let (word_cos, word_spread) = standing(said.cosines(&moods.words[m]), WORDS_SPREAD);
+            for c in &mut found.all {
+                let z_look = looks.row(c.id).map_or(0.0, |r| look_spread.z(look_cos[r]));
+                let (z_words, gate) = said.row(c.id).map_or((0.0, 0.0), |r| (word_spread.z(word_cos[r]), said.gate(r)));
+                c.signals.mood += mood_score(strength, z_look, z_words, gate);
+                c.kinds.mood = c.signals.mood > 0.0;
+            }
+        }
+        drop((looks, said));
+
+        // The words themselves: the index finds them anywhere in the text, `says_all` keeps whole words.
+        let literal = literal_words(meaning);
+        let near = hashes(self.store.fts(&FtsQuery { words: literal.clone(), ..Default::default() }, EXACT_DEPTH)?);
+        let ids = self.store.ids_of(&near)?;
+        for (h, id) in &ids {
+            if says_all(&self.store.ocr_text(h)?.unwrap_or_default(), &literal) || says_all(&self.store.note(h)?.unwrap_or_default(), &literal) {
+                let c = found.of(*id);
+                c.kinds.fts = true;
+                c.signals.words += LITERAL;
+                c.signals.look = c.signals.look.max(0.0); // saying it is enough, whatever the picture looks like
+            }
+        }
+        Ok(())
     }
 }
 
 /// A query with only filters ("videos from 2019"): every row that passes, newest first. Needs no models.
 pub fn filter_only(store: &Store, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
-    let mut ocr_cache: HashMap<ContentHash, String> = HashMap::new();
-    let mut hits = Vec::new();
-    for row in store.recent_images(usize::MAX)? {
-        let h = row.file.content_hash.clone();
-        if !ocr_cache.contains_key(&h) {
-            let text = store.ocr_text(&h)?.unwrap_or_default();
-            ocr_cache.insert(h.clone(), text);
-        }
-        let facts = if plan.camera.is_some() || plan.place.is_some() { store.facts(&h)? } else { None };
-        let tags = if plan.tags.is_empty() { vec![] } else { store.tags_for(&h)? };
-        let people = if plan.people.is_empty() { vec![] } else { store.people_in(&h)? };
-        let pet = plan.kinds.contains(&Kind::Pet) && store.pet_of(&h)?.is_some();
-        if passes(plan, &row, &ocr_cache[&h], facts.as_ref(), &tags, &people, pet) {
-            hits.push(Hit { image_id: row.id, content_hash: h, rel_path: row.file.rel_path, score: 0.0, kinds: MatchKinds::default(), at: None });
-            if hits.len() == limit {
+    let rows = passing(store, plan, store.recent_images(usize::MAX)?, limit)?;
+    Ok(rows.into_iter().map(|r| Hit { image_id: r.id, content_hash: r.file.content_hash, rel_path: r.file.rel_path, score: 0.0, kinds: MatchKinds::default(), at: None, strong: true }).collect())
+}
+
+/// The first `limit` of `rows` that pass the plan's filters, in order. Reads only what the plan asks about.
+fn passing(store: &Store, plan: &SearchPlan, rows: Vec<ImageRow>, limit: usize) -> Result<Vec<ImageRow>> {
+    let mut out = Vec::new();
+    for row in rows {
+        let h = &row.file.content_hash;
+        let text = if plan.has_text.is_some() || !plan.exclude_words.is_empty() { store.ocr_text(h)?.unwrap_or_default() } else { String::new() };
+        let facts = if plan.camera.is_some() || plan.place.is_some() { store.facts(h)? } else { None };
+        let tags = if plan.tags.is_empty() { vec![] } else { store.tags_for(h)? };
+        let people = if plan.people.is_empty() { vec![] } else { store.people_in(h)? };
+        let pet = plan.kinds.contains(&Kind::Pet) && store.pet_of(h)?.is_some();
+        if passes(plan, &row, &text, facts.as_ref(), &tags, &people, pet) {
+            out.push(row);
+            if out.len() == limit {
                 break;
             }
         }
     }
-    Ok(hits)
+    Ok(out)
 }

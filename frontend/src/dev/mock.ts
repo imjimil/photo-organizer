@@ -338,8 +338,10 @@ export const mock: Api = {
       })
       .filter((x) => x.s > 0 && (!query.includes('has:text') || x.r.text.trim()))
       .sort((a, b) => b.s - a.s)
+    const cards = scored.slice(0, limit).map(({ r, hit, n }, i) => ({ ...card(r, [...(hit || n > 1 ? (['words'] as const) : []), 'meaning', ...(i % 3 ? [] : (['look'] as const))]), weak: !hit && (n < words.length || i >= Math.ceil(scored.length / 3)) }))
     return {
-      cards: scored.slice(0, limit).map(({ r, hit, n }, i) => card(r, [...(hit || n > 1 ? (['words'] as const) : []), 'meaning', ...(i % 3 ? [] : (['look'] as const))])),
+      cards,
+      closest: cards.length > 0 && cards.every((c) => c.weak),
       exact,
       // A taste of the engine's plain-language reading, for previewing the chips.
       understood: [

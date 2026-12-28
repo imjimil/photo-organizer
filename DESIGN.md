@@ -12,7 +12,7 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 | Google Photos | Big rounded search field; justified rows under date headers; hover checkmark per tile and per section; selection bar replacing the toolbar; the date scrubber on the right edge. |
 | Finder / Explorer | Details list: thumbnail, name, date, kind and size, folder; columns drop out as the window narrows. |
 | Raycast / Spotlight | ⌘K / Ctrl+K command palette, high on the window, accent row highlight, shortcuts on the right. |
-| Opal only | Words are first class: transcribed text in the info panel with matches highlighted; Copy Text everywhere; results say why they matched ("Words", "Meaning", "Look"). |
+| Opal only | Words are first class: transcribed text in the info panel with matches highlighted; Copy Text everywhere; results say why they matched ("Words", "Meaning", "Look", "Mood"). |
 
 ## Shell
 
@@ -273,7 +273,7 @@ pill (or clicking it) plays the motion over the still, muted, once.
 Each pack card in Settings ▸ Search & People gives its summary and three measured lines: how much it finds next to Best,
 how long this library takes to look at, and its peak memory. The numbers are from `eval/indexing-speed.md`
 (quote set, M-series Mac with 16 GB) and the note says so. They are not marketing: Compact really finds about
-90% of what Best does, and is about three times faster.
+93% of what Best does, and is about three times faster.
 
 The Mac has no "Use the Neural Engine and GPU" switch. With these models, Core ML hangs or fails every photo
 and measures no faster than the CPU. A saved "on" from an earlier version is ignored there. Windows keeps
@@ -602,6 +602,17 @@ First launch with no folders: a centered "Welcome to Opal" sheet over the Add Fo
 four rows (icon, bold title, one line), fine print with the model download's size, one Continue (Return or
 Escape). Continue remembers it (`opal.welcomed`) and starts the model download if needed. Help ▸ Welcome to
 Opal shows it again. Backdrop fades 200 ms; the sheet springs from .96; rows rise 6 px, 60 ms apart.
+
+## Search results
+
+Best first, on one scale: look, words and mood (`docs/superpowers/specs/2026-12-27-opal-redesign-design.md`). Only
+strong matches show. The rest wait behind one quiet button under the grid, "Show 48 weaker matches"; a new search
+puts them away again. With nothing strong, the twelve closest show and the subtitle says "Closest matches for
+“…”", so a weak answer never passes as a good one. Quoted words, filters, people, tags and places have no weak
+part. Select All, the viewer, slideshow and export act on what shows.
+
+Moods are how a query feels, never a label on someone's photo: the only trace is "Mood" where a tile says why it
+matched.
 
 ## Smart albums
 

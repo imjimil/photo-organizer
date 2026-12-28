@@ -93,3 +93,17 @@ fn split_embedders_share_model_id() {
     let text = opal_core::models::load_image_text_embedder(&cfg, &models_dir()).unwrap();
     assert_eq!(vision.model_id(), text.model_id());
 }
+
+#[test]
+#[ignore = "needs OPAL_MODELS_DIR"]
+fn real_queries_read_as_their_moods() {
+    use opal_core::search::mood::{read_moods, MOODS};
+    let (t, _) = real();
+    let moods: Vec<Vec<f32>> = MOODS.iter().map(|m| t.embed_query(m.words).unwrap()).collect();
+    let read = |q: &str| read_moods(&t.embed_query(q).unwrap(), &moods, 0.42).first().map(|m| MOODS[m.0].name);
+    assert_eq!(read("blurry sunset after worst day you had"), Some("exhausted"));
+    assert_eq!(read("missing someone who is gone"), Some("grief"));
+    for q in ["a bicycle", "a train", "PRESTO card discounts Toronto"] {
+        assert_eq!(read(q), None, "{q}");
+    }
+}

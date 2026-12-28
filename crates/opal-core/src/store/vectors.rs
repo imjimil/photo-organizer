@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rusqlite::{params, OptionalExtension};
 
 use super::Store;
@@ -50,7 +52,8 @@ impl Store {
         let rowid: i64 = conn.query_row("SELECT id FROM hashes WHERE content_hash = ?", [&h.0], |r| r.get(0))?;
         conn.execute(&format!("DELETE FROM {table} WHERE rowid = ?"), [rowid])?;
         conn.execute(&format!("INSERT INTO {table} (rowid, embedding) VALUES (?, ?)"), params![rowid, to_blob(v)])?;
-        Ok(())
+        drop(conn);
+        self.matrix_put(kind, model_id, rowid, v)
     }
 
     /// The stored vector for `h`, or `None` when it has none for this model.
@@ -88,7 +91,7 @@ impl Store {
     pub fn frame_matches(&self, model_id: &str, q: &[f32], k: usize) -> Result<Vec<(ContentHash, f64, f32)>> {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT content_hash, t, vector FROM frames WHERE model_id = ?")?;
-        let mut best: std::collections::HashMap<String, (f64, f32)> = std::collections::HashMap::new();
+        let mut best: HashMap<String, (f64, f32)> = HashMap::new();
         for row in stmt.query_map([model_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?, r.get::<_, Vec<u8>>(2)?)))? {
             let (h, t, blob) = row?;
             let sim: f32 = from_blob(&blob).iter().zip(q).map(|(a, b)| a * b).sum();

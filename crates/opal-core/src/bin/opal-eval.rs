@@ -1,16 +1,17 @@
 //! Indexes a library with Tier 1 and scores search quality against `eval/`.
 //! Usage: opal-eval --library DIR --db FILE --models-dir DIR [--eval-dir eval] [--config FILE] [--baseline FILE] [--update-baseline]
 //! `--config` scores another model set (default `<eval-dir>/models.toml`).
+//! `--pool FILE` writes each query's top 10 for grading (JSON lines) instead of scoring.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use opal_core::eval::{load_labels, load_queries, regressed, run_eval, EvalReport};
+use opal_core::eval::{load_labels, load_queries, regressed, run_eval, EvalQuery, EvalReport};
 use opal_core::jobs::{Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken};
 use opal_core::models::{load_image_embedder, load_image_text_embedder, load_text_embedder, ModelConfig};
 use opal_core::ocr::native_ocr;
-use opal_core::search::SearchEngine;
+use opal_core::search::{parse, SearchEngine, Tuning};
 use opal_core::store::Store;
 
 fn arg(name: &str) -> Option<String> {
@@ -68,6 +69,20 @@ fn pets_report(store: &Store, look: &dyn opal_core::embed::ImageTextEmbedder, tr
     Ok(())
 }
 
+/// Each query's ten best different photos, as `{query_id, text, rel_path}` lines.
+fn pool(engine: &SearchEngine, queries: &[EvalQuery], out: &std::path::Path) -> opal_core::error::Result<ExitCode> {
+    let mut lines = String::new();
+    for q in queries {
+        let mut seen = std::collections::HashSet::new();
+        let hits = engine.search(&parse(&q.text), 50)?;
+        for h in hits.into_iter().filter(|h| seen.insert(h.content_hash.clone())).take(10) {
+            lines += &format!("{}\n", serde_json::json!({ "query_id": q.id, "text": q.text, "rel_path": h.rel_path }));
+        }
+    }
+    std::fs::write(out, lines)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
@@ -104,7 +119,11 @@ fn run() -> opal_core::error::Result<ExitCode> {
     if let Some(truth) = arg("--pets") {
         pets_report(&store, image_text.as_ref(), &PathBuf::from(truth))?;
     }
-    let engine = SearchEngine { store: &store, text: text.as_ref(), image_text: image_text.as_ref(), weights: cfg.fusion };
+    let tuning = Tuning::load(&store, text.as_ref(), image_text.as_ref(), cfg.ranking)?;
+    let engine = SearchEngine { store: &store, text: text.as_ref(), image_text: image_text.as_ref(), tuning: &tuning };
+    if let Some(out) = arg("--pool") {
+        return pool(&engine, &load_queries(&eval_dir)?, &PathBuf::from(out));
+    }
     let report = run_eval(&engine, &load_queries(&eval_dir)?, &load_labels(&eval_dir)?)?;
     println!("{:<5} {:<8} {:>7} {:>8} {:>6} {:>7}", "id", "kind", "nDCG10", "Rec20", "MRR", "ms");
     for q in &report.per_query {

@@ -1,0 +1,25 @@
+# How a search feels. f01-f08 were looked at while the moods were written; f09-f24 are the fair test.
+- {id: f01, text: "blurry sunset after worst day you had", kind: mood}
+- {id: f02, text: "the worst day you ever had", kind: mood}
+- {id: f03, text: "feeling exhausted and sad after a terrible day", kind: mood}
+- {id: f04, text: "quiet hope after a long winter", kind: mood}
+- {id: f05, text: "lonely night in the city", kind: mood}
+- {id: f06, text: "missing someone who is gone", kind: mood}
+- {id: f07, text: "peaceful morning alone", kind: mood}
+- {id: f08, text: "childhood nostalgia", kind: mood}
+- {id: f09, text: "the calm after an argument", kind: mood}
+- {id: f10, text: "falling in love for the first time", kind: mood}
+- {id: f11, text: "a house that feels empty now", kind: mood}
+- {id: f12, text: "laughing until it hurts", kind: mood}
+- {id: f13, text: "nobody understands me", kind: mood}
+- {id: f14, text: "proud but so tired", kind: mood}
+- {id: f15, text: "rainy day and nothing to do", kind: mood}
+- {id: f16, text: "afraid of what comes next", kind: mood}
+- {id: f17, text: "letting go of someone you love", kind: mood}
+- {id: f18, text: "small joys on an ordinary day", kind: mood}
+- {id: f19, text: "driving home late at night", kind: mood}
+- {id: f20, text: "the last day of summer", kind: mood}
+- {id: f21, text: "angry at everyone", kind: mood}
+- {id: f22, text: "feeling tiny under a huge sky", kind: mood}
+- {id: f23, text: "warm and safe inside while it storms", kind: mood}
+- {id: f24, text: "starting over", kind: mood}
