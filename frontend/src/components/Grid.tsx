@@ -41,7 +41,7 @@ interface Props {
 }
 
 const OVERSCAN = 1000
-const WHY = { words: 'Words', meaning: 'Meaning', look: 'Look' } as const
+const WHY = { words: 'Words', meaning: 'Meaning', look: 'Look', mood: 'Mood' } as const
 /** Pointer travel before a press becomes a drag selection, so clicks stay clicks. */
 const DRAG_START = 6
 /** Distance from the scroller's top/bottom edge where a drag scrolls, and its top speed (px per frame). */

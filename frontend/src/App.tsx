@@ -47,6 +47,7 @@ import { withoutWords } from './lib/palette'
 import { monthStart, type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
 import { remember } from './lib/recent'
+import { resultsShown } from './lib/results'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
 import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
@@ -203,9 +204,12 @@ export default function App() {
   const [openBurst, setOpenBurst] = useState<OpenBurst | null>(null)
   /** Folders that likely hold photos, offered on the first-run screen. */
   const [suggested, setSuggested] = useState<SuggestedFolder[]>([])
+  /** The weaker matches of this search were asked for. */
+  const [weakerToo, setWeakerToo] = useState(false)
+  const found = useMemo(() => (result ? resultsShown(result.cards, weakerToo) : null), [result, weakerToo])
   const shown = useMemo(
-    () => expandBurst(similarTo ? similarTo.cards : searching && result ? result.cards : grouped ? byDateDesc(cards) : cards, openBurst),
-    [similarTo, searching, result, grouped, cards, openBurst],
+    () => expandBurst(similarTo ? similarTo.cards : searching && found ? found.cards : grouped ? byDateDesc(cards) : cards, openBurst),
+    [similarTo, searching, found, grouped, cards, openBurst],
   )
 
   const toggleSidebar = useCallback(() => {
@@ -564,8 +568,9 @@ export default function App() {
         const r = await api.search(sent, 300)
         if (id !== seq.current) return
         setResult(r)
+        setWeakerToo(false)
         setSearchError(null)
-        setSelection((s) => selectionAfterRefresh(s, r.cards.map((c) => c.id)))
+        setSelection((s) => selectionAfterRefresh(s, resultsShown(r.cards, false).cards.map((c) => c.id)))
         scroller.current?.scrollTo({ top: 0 })
       } catch (e) {
         if (id === seq.current) setSearchError(String(e))
@@ -1564,12 +1569,14 @@ export default function App() {
   const subtitle = similarTo
     ? (similarTo.subtitle ?? `${count(similarTo.cards.length)} alike in look or meaning`)
     : searching
-    ? result
+    ? found
       ? openCity
-        ? `${count(result.cards.length)} · ${openCity.country}`
+        ? `${count(found.cards.length)} · ${openCity.country}`
         : openSmart || openTagged || openType || openNamed
-        ? count(result.cards.length)
-        : `${count(result.cards.length)} for “${query.trim()}”`
+        ? count(found.cards.length)
+        : found.closest
+        ? `Closest matches for “${query.trim()}”`
+        : `${count(found.cards.length)} for “${query.trim()}”`
       : 'Searching…'
     : view.kind === 'duplicates'
       ? Array.isArray(dupes)
@@ -2127,6 +2134,11 @@ export default function App() {
               scrollTo={scrollTo}
               onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length, sort) : undefined}
             />
+          )}
+          {searching && !similarTo && !searchError && !!found?.weaker && (
+            <button className="weaker" onClick={() => setWeakerToo(true)}>
+              {found.weaker === 1 ? 'Show 1 weaker match' : `Show ${found.weaker.toLocaleString()} weaker matches`}
+            </button>
           )}
         </div>
         {timeline && <Scrubber top={topH} months={months} position={inView && monthTotal ? inView[0] / monthTotal : 0} onJump={(month) => setJump((j) => ({ month, seq: (j?.seq ?? 0) + 1 }))} />}

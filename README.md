@@ -186,7 +186,7 @@ about 39 MB, whichever pack you choose. Text recognition uses the OS engine: App
    │ scan, hash,  │ background   │ parse → plan,   │ SQLite +     │ YuNet detect,│ offline      │
    │ decode,      │ stages:      │ understand,     │ FTS5 trigram │ SFace embed, │ GeoNames,    │
    │ thumbs, meta,│ OCR → text   │ hybrid recall,  │ + sqlite-vec │ grouping     │ trips, this  │
-   │ watch, dupes │ embed → image│ RRF fusion,     │              │              │ week         │
+   │ watch, dupes │ embed → image│ one-scale rank, │              │              │ week         │
    │              │ embed → faces│ similar         │              │              │              │
    └──────────────┴──────────────┴─────────────────┴──────────────┴──────────────┴─────────────┘
                      ONNX Runtime (Core ML on macOS, DirectML on Windows, CPU fallback)
@@ -207,7 +207,10 @@ pressure. **Settings ▸ Performance** sets how hard it works. It is built for 1
 **Searching.** A query is parsed into a plan: operators, quoted phrases, and plain language that means a filter
 (*last summer*, *screenshots*, *taken with the X100V*). Everything left over is search text. That text is
 embedded twice: by the text model against OCR meaning vectors, and by SigLIP's text tower against image vectors.
-The two ranked lists are fused with Reciprocal Rank Fusion (`score = Σ w / (k + rank)`). Quoted phrases are
+Every candidate then gets one score, measured against what is ordinary in this library: how far its look stands
+out, plus what its words mean (only where there are enough words to mean something), plus how well it fits the
+query's mood. A search like *blurry sunset after the worst day* reads as exhausted and sad, and lifts photos and
+quotes that feel that way; *a bicycle* has no mood. Strong matches show first, weaker ones on request. Quoted phrases are
 matched exactly through the FTS5 trigram index and pinned to the top. Vectors live in `sqlite-vec`, beside
 everything else, in one SQLite file.
 
@@ -223,8 +226,8 @@ and visual searches (nDCG@10 primary), measured on a 16 GB M4 MacBook:
 | CLIP ViT-B/32 alone | 0.500 | 0.575 | 0.694 |
 | Keyword search (FTS) alone | 0.407 | 0.461 | 0.667 |
 
-Fusing meaning and look beats either one alone. Adding keyword search into the fusion lowered quality, so
-exact words are handled by phrase pinning instead. The full report is in [`eval/bakeoff-report.md`](eval/bakeoff-report.md).
+The models were chosen with rank fusion (RRF). The one-scale score that replaced it holds the quote set (0.735) and
+nearly doubles a second set of 60 searches over 2,000 everyday photos, from 0.460 to 0.837. The full report is in [`eval/bakeoff-report.md`](eval/bakeoff-report.md).
 
 ## Building from source
 

@@ -67,8 +67,10 @@ pub struct Card {
     /// A burst's cover: how many shots it stacks (0, left out, otherwise).
     #[serde(skip_serializing_if = "is_zero")]
     burst: u32,
-    /// How a search matched: "words" (exact or text), "meaning", "look". Empty outside search.
+    /// How a search matched: "words" (exact or text), "meaning", "look", "mood". Empty outside search.
     matched: Vec<&'static str>,
+    /// A search result that is only among the closest there is; they come after all strong ones.
+    weak: bool,
     /// A video found by one of its moments: that moment in seconds (the viewer starts there).
     #[serde(skip_serializing_if = "Option::is_none")]
     at: Option<f64>,
@@ -120,6 +122,7 @@ fn card(e: &Engine, r: ImageRow) -> Card {
         raw: r.raw.map(|p| p.to_string_lossy().into_owned()),
         burst: r.burst,
         matched: vec![],
+        weak: false,
         at: None,
     }
 }
@@ -1108,8 +1111,9 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
                 }
                 c.at = Some(t);
             }
+            c.weak = !h.strong;
             let k = &h.kinds;
-            c.matched = [(k.exact || k.fts, "words"), (k.text_vec, "meaning"), (k.image_vec, "look")]
+            c.matched = [(k.exact || k.fts, "words"), (k.text_vec, "meaning"), (k.image_vec, "look"), (k.mood, "mood")]
                 .into_iter()
                 .filter_map(|(on, l)| on.then_some(l))
                 .collect();

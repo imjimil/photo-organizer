@@ -3,6 +3,15 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
+## Unreleased
+
+- **Search by feeling.** Describe a moment and how it felt, like "blurry sunset after the worst day", and Opal
+  finds photos and quotes with that mood.
+- **The right photo first.** Search for what's in a photo is far more accurate: stray words on a sign or a shirt no
+  longer push it above the real thing. Nothing needs indexing again.
+- **Weak matches step back.** Strong matches show first; the rest wait behind one button.
+- Similar photos no longer pairs pictures just because they share a word or two.
+
 ## 0.3.4
 
 - **Fix a photo's date and place.** Adjust Date and Time and Adjust Location (in the right-click menu, the ⋯ menu
