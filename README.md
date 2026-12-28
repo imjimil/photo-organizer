@@ -78,13 +78,14 @@ Results arrive as you type. Search is one keystroke away from every screen (<kbd
 
 | | |
 |---|---|
-| <img src="https://imjimil.github.io/opal/img/library.jpg" alt="The library grouped by month"> | **Timeline.** Justified rows (the default), a square grid or a details list, grouped by day, month or year. A scrubber on the right edge jumps through years. Five zoom levels. |
+| <img src="https://imjimil.github.io/opal/img/library.jpg" alt="The library grouped by month"> | **Timeline.** Years, Months and every photo, with one zoom between them. Justified rows (the default), a square grid or a details list, and a slider for photo size. A scrubber on the right edge jumps to any date at once. |
 | <img src="https://imjimil.github.io/opal/img/memories.jpg" alt="Memories: This week in 2025, Iceland, New York, Italy and France"> | **Memories.** Trips away from home and *this week* in past years, built from when and where photos were taken. |
 | <img src="https://imjimil.github.io/opal/img/places.jpg" alt="Places: a world map with pins and photos grouped by country"> | **Places.** GPS turned into city and country names offline, from the bundled GeoNames data. |
 | <img src="https://imjimil.github.io/opal/img/dark.jpg" alt="The library in dark appearance"> | **Native on both platforms.** It follows the system's light and dark appearance, uses the system's materials and accent colour, and has Snap Layouts on Windows 11. |
 
 Also included:
 
+- **Collections.** One page for memories, people, places, themes, media types, tags and imports. Pin the ones you use to the sidebar.
 - **Themes.** The scenes, moods and subjects that recur in *your* library gather on their own: *Golden hour*, *Dogs*, *Snowy peaks*, and for words, *Missing someone* or *Finding home*. Each photo is matched on device against about 170 hand-written themes, by how it looks and by what its words say, and joins one only when the match clearly stands out. Hide a theme, take a photo out, or keep a theme as an album; your changes stay.
 - **People.** Faces are found and grouped on device (YuNet + SFace). Name a person, merge or hide them, and search with `person:"Maya"`.
 - **Duplicates.** It catches identical files and near-copies (resized, recompressed or lightly cropped) that look alike *and* carry the same words, and suggests which copy to keep.
@@ -130,7 +131,7 @@ You can combine plain words with operators:
 Opal is local-first by design, not by setting.
 
 - **Your photos never leave your computer.** Text recognition, embeddings, face grouping, places and search all run on your machine.
-- **Network use is limited to model downloads.** On first run Opal downloads the search models from Hugging Face over HTTPS, at pinned revisions, and checks each file against a SHA-256 hash. After that it works offline. There is no telemetry, no analytics, no account and no update ping.
+- **Opal goes online for two things.** On first run Opal downloads the search models from Hugging Face over HTTPS, at pinned revisions, and checks each file against a SHA-256 hash. The copy from GitHub also asks GitHub once a day whether there is a newer version, and downloads it; store copies leave that to their store. Neither request says anything about you or your library. There is no telemetry, no analytics and no account.
 - **Your files stay where they are.** Opal indexes folders in place. Edits, ratings, albums and people live in Opal's own database. Originals are never moved or rewritten.
 - **Your data is in a single SQLite file** in the app data folder:
   - macOS: `~/Library/Application Support/com.opal.gallery/`

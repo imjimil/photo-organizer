@@ -42,7 +42,7 @@ interface Props {
 
 const n = (x: number) => x.toLocaleString()
 const some = <T,>(d: Loaded<T>): T[] => (Array.isArray(d) ? d : [])
-const blank = (src: string | undefined) => (src ? <img src={src} alt="" draggable={false} loading="lazy" decoding="async" /> : null)
+const blank = (src: string | undefined) => (src ? <img src={src} alt="" draggable={false} loading="lazy" decoding="async" onError={(e) => (e.currentTarget.style.display = 'none')} /> : null)
 
 /** Everything Opal gathers from the library, a shelf each. See DESIGN.md, Collections. */
 export function Collections(p: Props) {

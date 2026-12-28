@@ -113,7 +113,7 @@ export function SearchPanel({ s, recents, active, onOptions, onText, onRun, onFo
                 `p${p.id}`,
                 'panel-face',
                 <>
-                  <span className="face">{p.face && <img src={api.src(p.face)} alt="" draggable={false} />}</span>
+                  <span className="face">{p.face && <img src={api.src(p.face)} alt="" draggable={false} onError={(e) => (e.currentTarget.style.display = 'none')} />}</span>
                   <span className="who">{p.name}</span>
                 </>,
               ),
