@@ -164,6 +164,7 @@
 
 .win .titlebar {
   position: relative;
+  z-index: 5; /* the search panel opens over the page */
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
@@ -473,7 +474,11 @@
   padding-right: 20px;
 }
 
-.win .day {
+.win .scroller.with-timeline {
+  padding-right: 52px;
+}
+
+.win .day:not(.quiet) {
   font-size: 14px;
   font-weight: 600;
 }
@@ -1010,5 +1015,19 @@
 }
 
 .win .weaker {
+  border-radius: 4px;
+}
+
+.win .popover.search-panel {
+  padding: 14px 18px;
+  left: 50%;
+  right: auto;
+  width: min(520px, 100%);
+  translate: -50% 0;
+  border-radius: 8px;
+  transform-origin: top center;
+}
+
+.win .panel-place {
   border-radius: 4px;
 }

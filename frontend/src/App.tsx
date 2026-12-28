@@ -39,7 +39,6 @@ import { byDateDesc, dateOf, monthKey } from './lib/dates'
 import { markFor, starsLabel, type Flag, type Mark } from './lib/marks'
 import { splitTags, tagQuery } from './lib/tags'
 import { MEDIA } from './lib/media'
-import { withoutWords } from './lib/palette'
 import { type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
 import { LEVELS, type Level } from './lib/chapters'
@@ -48,6 +47,8 @@ import { chapterAt, pressedAt, showChapter, stage, type Point } from './lib/stag
 import { readPins, savePins, togglePin, type Pin } from './lib/pins'
 import { CollectionPage, type CollectionKind } from './components/CollectionPage'
 import { Collections } from './components/Collections'
+import { Filters } from './components/Filters'
+import { filtersIn } from './lib/filters'
 import { IMPORT_ICON } from './lib/importCopy'
 import { indexState } from './lib/indexState'
 import { Months, Years } from './components/Chapters'
@@ -96,7 +97,6 @@ const clampSide = (w: number) => Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Mat
 const dayRange = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
 const IDLE: IndexStatus = { running: false, phase: 'idle', done: 0, total: 0, error: null, paused: null }
-type Filter = 'all' | 'words' | 'visual'
 
 const stored = <T,>(key: string, fallback: T): T => {
   try {
@@ -123,8 +123,6 @@ export default function App() {
   const { cards, more, start, breaks, edit: editCards } = photos
   const { open: openPhotos, refresh: refreshPhotos, clear: clearPhotos } = photos
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
-  const [folderFilter, setFolderFilter] = useState<string | null>(null)
   const [result, setResult] = useState<SearchResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
@@ -595,13 +593,8 @@ export default function App() {
   /** A search whose results are on screen already. */
   const ready = useRef<string | null>(null)
 
-  // Search as you type (newest query wins); filter chips add engine operators.
-  const sent = useMemo(() => {
-    const q = query.trim()
-    if (!q) return ''
-    const folder = sources?.find((s) => s.id === folderFilter)
-    return [q, filter === 'words' && 'has:text', filter === 'visual' && 'type:visual', folder && `in:"${folder.name}"`].filter(Boolean).join(' ')
-  }, [query, filter, folderFilter, sources])
+  // Search as you type (newest query wins).
+  const sent = query.trim()
 
   useEffect(() => {
     const id = ++seq.current
@@ -752,8 +745,6 @@ export default function App() {
       if (v.kind === 'duplicates') setDupes(null)
       setQuery('')
       setSelection(new Set())
-      setFilter('all')
-      setFolderFilter(null)
       setView(v)
     })
   }
@@ -1290,8 +1281,6 @@ export default function App() {
     show(() => {
       setSimilarTo(null)
       setSelection(new Set())
-      setFilter('all')
-      setFolderFilter(null)
       if (r) {
         if (q !== sent) ready.current = q
         setResult(r)
@@ -1710,6 +1699,9 @@ export default function App() {
 
   const title = similarTo ? (similarTo.title ?? 'Similar') : openType ? MEDIA[openType].label : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : openNamed ? (openNamed.name ?? 'Person') : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
+  /** The search without its filters, which the chips already show. */
+  const asked = filtersIn(query)
+  const filtered = Object.keys(asked.filters).length > 0
   const subtitle = similarTo
     ? (similarTo.subtitle ?? `${count(similarTo.cards.length)} alike in look or meaning`)
     : searching
@@ -1719,8 +1711,10 @@ export default function App() {
         : openSmart || openTagged || openType || openNamed
         ? count(found.cards.length)
         : found.closest
-        ? `Closest matches for “${query.trim()}”`
-        : `${count(found.cards.length)} for “${query.trim()}”`
+        ? `Closest matches for “${asked.words}”`
+        : asked.words
+        ? `${count(found.cards.length)} for “${asked.words}”`
+        : count(found.cards.length)
       : 'Searching…'
     : at !== 'all'
     ? [...new Set([months[months.length - 1][0], months[0][0]].map((m) => m.slice(0, 4)))].join(' – ')
@@ -1757,6 +1751,32 @@ export default function App() {
         : view.kind === 'all' && overview
           ? count(overview.images)
           : count(cards.length, more)
+  // People and places are read the first time they are wanted here.
+  const readForSearch = () => {
+    if (!Array.isArray(people)) api.people().then(setPeople, () => {})
+    if (!Array.isArray(places)) api.places().then(setPlaces, () => {})
+  }
+  useEffect(() => {
+    if (searching) readForSearch()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once as a search opens
+  }, [searching])
+  const searchField = (
+    <SearchField
+      ref={searchRef}
+      value={query}
+      busy={busy}
+      suggestions={{
+        people: Array.isArray(people) ? people : [],
+        places: Array.isArray(places) ? places : [],
+        ready: !!models?.ready && !!overview && overview.seen > 0,
+        onPerson: (p) => void openPerson(p),
+        onPlace: (c) => void openCityPhotos(c),
+      }}
+      onOpen={readForSearch}
+      onChange={onQuery}
+      onCommit={remember}
+    />
+  )
   const noSources = sources !== null && sources.length === 0
   useEffect(() => {
     // Only set after awaiting the backend.
@@ -1773,7 +1793,7 @@ export default function App() {
     >
       {!isMac && (
         <TitleBar>
-          <SearchField ref={searchRef} value={query} busy={busy} onChange={onQuery} onCommit={remember} />
+          {searchField}
         </TitleBar>
       )}
       <Sidebar
@@ -1887,12 +1907,8 @@ export default function App() {
         <Toolbar
           title={title}
           subtitle={subtitle}
-          query={query}
-          busy={busy}
-          searchRef={searchRef}
           zoom={zoom}
           selected={selection.size}
-          onQuery={onQuery}
           onBack={trail.length ? back : similarTo ? () => setSimilarTo(null) : undefined}
           onViewOptions={
             at !== 'all' || searching || similarTo || (PAGES.has(view.kind) && view.kind !== 'themes')
@@ -1948,12 +1964,9 @@ export default function App() {
             ) : undefined
           }
           sizes={at === 'all' && !(PAGES.has(view.kind) && ownPhotos)}
-          onCommit={remember}
-          search={isMac}
-          settings={isMac}
+          search={isMac && searchField}
           onZoom={setZoom}
           onClearSelection={() => setSelection(new Set())}
-          onSettings={() => setSettings(true)}
           selectionActions={
             <div className="glass group labeled">
               <button title={allSelFav ? 'Unfavorite' : 'Favorite'} onClick={() => void setFavorite(sel, !allSelFav)}>
@@ -2043,40 +2056,18 @@ export default function App() {
           </div>
         )}
         {searching && !noSources && (
-          <div className="filters" role="group" aria-label="Filter results">
-            {result?.understood?.map((u) => (
-              <span key={u.text} className="chip understood" title={`Understood “${u.text}”`}>
-                <Icon
-                  name={u.what === 'date' ? 'calendar' : u.what === 'camera' ? 'camera' : u.what === 'rating' ? 'star' : u.what === 'flag' ? (u.label === 'Picks' ? 'flag' : 'reject') : u.label === 'Videos' ? 'play' : 'image'}
-                  filled={u.label === 'Videos' || u.what === 'rating'}
-                />
-                {u.label}
-                <button aria-label={`Remove ${u.label}`} onClick={() => onQuery(withoutWords(query, u.text))}>
-                  <Icon name="close" />
-                </button>
-              </span>
-            ))}
-            {!!result?.understood?.length && <span className="filters-sep" />}
-            {(['all', 'words', 'visual'] as const).map((f) => (
-              <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
-                {f === 'all' ? 'All' : f === 'words' ? 'With words' : 'Images only'}
-              </button>
-            ))}
-            {!openSmart && result && (
-              <button className="chip save-smart" onClick={() => void saveSmartAlbum()} title="Keep this search in the sidebar; it updates as photos change">
-                <Icon name="sparkle" />
-                Save as Smart Album
-              </button>
-            )}
-            {(sources?.length ?? 0) > 1 &&
-              sources!.map((s) => (
-                <button key={s.id} className="chip" aria-pressed={folderFilter === s.id} onClick={() => setFolderFilter((f) => (f === s.id ? null : s.id))}>
-                  {s.name}
-                </button>
-              ))}
-          </div>
+          <Filters
+            query={query}
+            onQuery={onQuery}
+            understood={result?.understood ?? []}
+            people={Array.isArray(people) ? people : []}
+            places={Array.isArray(places) ? places : []}
+            media={media}
+            sources={sources ?? []}
+            onMenu={setMenu}
+            onSave={openSmart || !result ? undefined : () => void saveSmartAlbum()}
+          />
         )}
-
         </div>
 
         <div ref={scroller} className={timeline && at === 'all' ? 'scroller with-timeline' : 'scroller'} style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
@@ -2152,11 +2143,17 @@ export default function App() {
             </div>
           ) : searching && result && result.cards.length === 0 && !busy ? (
             <div className="nothing">
-              <h2>{openTagged ? `No photos tagged “${openTagged}”` : openSmart ? `Nothing in ${openSmart.name} yet` : `No results for “${query.trim()}”`}</h2>
+              <h2>{openTagged ? `No photos tagged “${openTagged}”` : openSmart ? `Nothing in ${openSmart.name} yet` : asked.words ? `No results for “${asked.words}”` : 'No photos match'}</h2>
               <p>
+                {filtered && asked.words && 'The filters above may leave out what you are after. '}
                 Try describing it another way, or put words you remember in quotes, like <code>"happy birthday"</code>.
                 {status.running && ' Some photos are still being indexed.'}
               </p>
+              {filtered && asked.words && (
+                <button className="btn" onClick={() => onQuery(asked.words)}>
+                  Clear Filters
+                </button>
+              )}
             </div>
           ) : !searching && !similarTo && cards.length === 0 && !more ? (
             <div className="nothing">

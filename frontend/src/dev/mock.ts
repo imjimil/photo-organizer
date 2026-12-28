@@ -4,6 +4,7 @@ import type { Flag } from '../lib/marks'
 // Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
 import type { Album, Api, Backup, Card, DownloadEvent, ImportBatch, ImportReport, ImportTarget, IndexStatus, Settings, SmartAlbum } from '../api'
 import { isMac } from '../lib/platform'
+import { FEELINGS } from '../lib/feelings'
 
 type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
@@ -347,6 +348,10 @@ export const mock: Api = {
     const who = named && people.find((p) => p.name?.toLowerCase() === named.toLowerCase())
     if (query.trim().toLowerCase() === 'videos') return { cards: rows.filter((r) => videos.has(r.id)).map((r) => card(r)), exact: [], understood: [{ what: 'kind' as const, label: 'Videos', text: 'videos' }], elapsedMs: 3 }
     if (who) return { cards: rows.filter((_, i) => personIn(who, i)).slice(0, limit).map((r) => card(r)), exact: [], understood: [], elapsedMs: 3 }
+    // A few feelings, and places, so the search panel and Collections can be previewed.
+    const at = FEELINGS.indexOf(query.trim())
+    if (at >= 0) return { cards: at % 3 === 2 ? [] : rows.slice(20 + at * 23, 60 + at * 23).map((r) => ({ ...card(r, ['look']), weak: false })), exact: [], understood: [], elapsedMs: 80 }
+    if (/^place:"[^"]+"$/.test(query.trim())) return { cards: rows.slice(query.length * 3, query.length * 3 + 31).map((r) => card(r)), exact: [], understood: [], elapsedMs: 3 }
     const exact = [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1])
     const words = query
       .replace(/"[^"]*"/g, ' ')

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, isMac, mod, revealLabel, type Backup, type ImportTarget, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
 import { cloudProvider } from '../lib/cloud'
 import { whenLabel } from '../lib/dates'
@@ -6,8 +6,8 @@ import { useFocusTrap } from '../lib/focusTrap'
 import { packFacts } from '../lib/packs'
 import { SLIDE_KEY, SLIDE_SECONDS, slidePace } from '../lib/slideshow'
 import type { Layout } from '../lib/layout'
-import { ZOOM_ROWS } from '../lib/zoom'
 import { Segmented } from './Segmented'
+import { SizeSlider } from './SizeSlider'
 import { Icon, type IconName } from './Icon'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -25,7 +25,7 @@ interface Props {
   layout: Layout
   onLayout: (l: Layout) => void
   zoom: number
-  onZoom: (z: number) => void
+  onZoom: (z: number, follow?: boolean) => void
   /** The viewer opens with its details beside the photo. */
   details: boolean
   onDetails: (open: boolean) => void
@@ -483,21 +483,7 @@ function GeneralPage(p: Props) {
             <Segmented label="Layout" value={p.layout} onChange={p.onLayout} choices={[['justified', 'Justified'], ['square', 'Square'], ['list', 'List']] as const} />
           </Row>
           <Row title="Photo size" detail={SIZES[Math.round(p.zoom)]}>
-            <span className="size-slider">
-              <Icon name="minus" />
-              <input
-                type="range"
-                min={0}
-                max={ZOOM_ROWS.length - 1}
-                step={1}
-                value={p.zoom}
-                aria-label="Photo size"
-                aria-valuetext={SIZES[Math.round(p.zoom)]}
-                style={{ '--at': `${(p.zoom / (ZOOM_ROWS.length - 1)) * 100}%` } as CSSProperties}
-                onChange={(e) => p.onZoom(Number(e.currentTarget.value))}
-              />
-              <Icon name="plus" />
-            </span>
+            <SizeSlider zoom={p.zoom} onZoom={p.onZoom} />
           </Row>
           <Row title="Feature some photos larger" detail="Favorites, and every so often another photo, take a bigger spot in the grid.">
             <Switch label="Feature some photos larger" checked={p.features} onChange={p.onFeatures} />
