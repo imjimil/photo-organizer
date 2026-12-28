@@ -826,6 +826,33 @@ mark {
   font-weight: 600;
 }
 
+/* A quiet day's date, over its first photo: small, so a row of them reads as one line. */
+.day.quiet {
+  right: auto;
+  gap: 6px;
+  align-items: center;
+  padding-bottom: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--label-2);
+}
+
+.day.quiet span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.day.quiet .check {
+  width: 15px;
+  height: 15px;
+}
+
+.day.quiet .check .icon {
+  width: 9px;
+  height: 9px;
+}
+
 .day .sub {
   color: var(--label-2);
   font-weight: 400;

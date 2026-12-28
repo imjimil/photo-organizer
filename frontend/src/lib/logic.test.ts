@@ -29,7 +29,7 @@ describe('layout', () => {
     expect(l.items.filter((i) => i.kind === 'header').map((i) => i.kind === 'header' && i.ids)).toEqual([[1, 2], [3]])
     const tiles = l.items.filter((i) => i.kind === 'tile')
     expect(tiles).toHaveLength(3)
-    expect(l.height).toBeGreaterThan(176 * 2)
+    expect(new Set(tiles.map((t) => t.top)).size).toBe(1) // two quiet days share a row
   })
   it('has no headers when ungrouped', () => {
     expect(layoutSections(cards, 1000, 176, 'none').items.every((i) => i.kind === 'tile')).toBe(true)

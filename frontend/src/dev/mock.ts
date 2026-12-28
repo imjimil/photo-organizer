@@ -9,9 +9,17 @@ type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
 const data = import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
 const rows: Row[] = data['./mock-data.json'] ? await data['./mock-data.json']() : []
-// Spread the sample over a few years of capture dates, so the timeline has history to show.
 const NOW = Math.floor(Date.now() / 1000)
-rows.forEach((r, i) => (r.taken = NOW - i * 6 * 86_400 - (i % 5) * 3_600))
+// `?big` previews a library of 100,000 photos (or `?big=20000`): the sample over and over.
+const big = new URLSearchParams(location.search).get('big')
+if (big !== null) for (let i = rows.length, n = +big || 100_000, m = rows.length; m && i < n; i++) rows.push({ ...rows[i % m], id: 1_000_000 + i })
+// Capture dates as real libraries have them: mostly a photo or two a day with gaps, now and then a full day.
+const PER_DAY = [1, 2, 1, 1, 2, 1, 1, 2, 9, 1, 2, 1, 3, 1, 2, 2, 1, 26, 2, 1, 3, 1, 1, 1]
+for (let i = 0, day = 0, n = 0; i < rows.length; n++) {
+  const count = PER_DAY[n % PER_DAY.length] * (big !== null ? 3 : 1)
+  for (let k = 0; k < count && i < rows.length; k++, i++) rows[i].taken = NOW - day * 86_400 - k * 420
+  day += 1 + (n % 4)
+}
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
 const ratings = new Map<number, number>(rows.slice(0, 12).map((r, i) => [r.id, (i % 5) + 1]))

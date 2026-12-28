@@ -5,7 +5,6 @@ import { whenLabel } from '../lib/dates'
 import { useFocusTrap } from '../lib/focusTrap'
 import { packFacts } from '../lib/packs'
 import { SLIDE_KEY, SLIDE_SECONDS, slidePace } from '../lib/slideshow'
-import type { GroupBy } from '../lib/dates'
 import type { Layout } from '../lib/layout'
 import { ZOOM_ROWS } from '../lib/zoom'
 import { Segmented } from './ExportSheet'
@@ -25,8 +24,6 @@ interface Props {
   onFeatures: (on: boolean) => void
   layout: Layout
   onLayout: (l: Layout) => void
-  groupBy: Exclude<GroupBy, 'none'>
-  onGroupBy: (g: Exclude<GroupBy, 'none'>) => void
   zoom: number
   onZoom: (z: number) => void
   /** The viewer opens with its details beside the photo. */
@@ -484,9 +481,6 @@ function GeneralPage(p: Props) {
         <div className="list">
           <Row title="Layout">
             <Segmented label="Layout" value={p.layout} onChange={p.onLayout} choices={[['justified', 'Justified'], ['square', 'Square'], ['list', 'List']] as const} />
-          </Row>
-          <Row title="Group by">
-            <Segmented label="Group by" value={p.groupBy} onChange={p.onGroupBy} choices={[['day', 'Days'], ['month', 'Months'], ['year', 'Years']] as const} />
           </Row>
           <Row title="Photo size" detail={SIZES[p.zoom]}>
             <span className="size-slider">

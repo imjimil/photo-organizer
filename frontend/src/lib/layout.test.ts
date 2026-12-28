@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gapFor, layoutSections, tilesIn, type Sized, type Tile } from './layout'
+import { DAY_GAP, DAY_LABEL, gapFor, layoutSections, tilesIn, type Item, type Sized, type Tile } from './layout'
 
 // Deterministic mix of shapes like a real quotes folder: square posts, tall screenshots, wide photos.
 const SHAPES = [
@@ -129,12 +129,108 @@ describe('layouts', () => {
     for (let i = 1; i < t.length; i++) expect(t[i].top).toBeGreaterThan(t[i - 1].top + t[i - 1].height - 0.01)
   })
 
-  it('groups by month or year with one header each', () => {
-    const cs = dated([at(2024, 11, 20), at(2024, 11, 3), at(2024, 10, 9), at(2023, 5, 1)])
-    const headers = (g: 'day' | 'month' | 'year') => layoutSections(cs, W, 150, g).items.filter((x) => x.kind === 'header')
-    expect(headers('day').length).toBe(4)
-    expect(headers('month').map((h) => h.kind === 'header' && h.ids)).toEqual([[1, 2], [3], [4]])
-    const years = headers('year')
-    expect(years.map((h) => h.kind === 'header' && h.label)).toEqual(['2024', '2023'])
+  it('list: a header per day', () => {
+    const cs = dated([at(2024, 11, 20), at(2024, 11, 3), at(2024, 11, 3), at(2023, 5, 1)])
+    const headers = layoutSections(cs, W, 150, 'day', { layout: 'list' }).items.filter((x) => x.kind === 'header')
+    expect(headers.map((h) => h.ids)).toEqual([[1], [2, 3], [4]])
+    expect(headers.every((h) => !h.quiet)).toBe(true)
+  })
+})
+
+describe('days that flow', () => {
+  const W = 1000
+  const H = 150
+  /** `days[i]` photos on the i-th day back from Nov 20, 2024. */
+  const days = (...counts: number[]): Sized[] => {
+    let id = 0
+    return counts.flatMap((n, d) =>
+      Array.from({ length: n }, () => {
+        const [width, height] = SHAPES[(id * 5 + (id >> 2)) % SHAPES.length]
+        const taken = new Date(2024, 10, 20 - d, 12).getTime() / 1000
+        return { id: ++id, name: `p${id}.jpg`, width, height, mtime: taken, taken }
+      }),
+    )
+  }
+  const headers = (items: Item[]) => items.filter((x) => x.kind === 'header')
+  const rowsOf = (items: Item[]) => {
+    const rows = new Map<number, Tile[]>()
+    for (const t of tiles(items)) rows.set(t.top, [...(rows.get(t.top) ?? []), t])
+    return [...rows.values()]
+  }
+
+  it('puts quiet days in the same rows, with more space where the day changes', () => {
+    const { items } = layoutSections(days(1, 2, 1, 1), W, H, 'day')
+    const row = rowsOf(items)[0]
+    expect(row.length).toBeGreaterThan(2)
+    expect(row[1].left - (row[0].left + row[0].width)).toBeCloseTo(DAY_GAP, 5)
+    expect(row[2].left - (row[1].left + row[1].width)).toBeCloseTo(gapFor(H), 5)
+  })
+
+  it('labels each quiet day once, over its first photo', () => {
+    const { items } = layoutSections(days(1, 2, 1, 1, 2, 1, 1), W, H, 'day')
+    const t = tiles(items)
+    const labels = headers(items)
+    expect(labels.map((l) => l.ids)).toEqual([[1], [2, 3], [4], [5], [6, 7], [8], [9]])
+    for (const l of labels) {
+      const first = t.find((x) => x.index === l.ids[0] - 1)!
+      expect(l.quiet).toBe(true)
+      expect(l.left).toBeCloseTo(first.left, 5)
+      expect(first.top - l.top).toBeCloseTo(DAY_LABEL, 5)
+    }
+  })
+
+  it('gives a busy day its own header and rows', () => {
+    const { items } = layoutSections(days(1, 1, 24, 1, 1), W, H, 'day')
+    const busy = headers(items).filter((h) => !h.quiet)
+    expect(busy.map((h) => h.ids.length)).toEqual([24])
+    for (const row of rowsOf(items)) expect(new Set(row.map((t) => (t.index < 2 ? 0 : t.index < 26 ? 1 : 2))).size).toBe(1)
+  })
+
+  it('keeps the order, stays inside the width, and never overlaps', () => {
+    for (const layout of ['justified', 'square'] as const) {
+      const cs = days(1, 2, 1, 1, 24, 3, 1, 1, 1, 2, 1, 40, 1, 1, 2, 1, 1, 1, 3, 1)
+      const { items } = layoutSections(cs, W, H, 'day', { layout, features: true })
+      expect(tiles(items).map((t) => t.index).sort((a, b) => a - b)).toEqual(cs.map((_, i) => i))
+      expect(items.every((x, i) => i === 0 || x.top >= items[i - 1].top)).toBe(true)
+      for (const row of rowsOf(items))
+        for (const [i, t] of row.sort((a, b) => a.left - b.left).entries()) {
+          expect(t.left + t.width).toBeLessThanOrEqual(W + 0.01)
+          if (i) expect(t.left).toBeGreaterThanOrEqual(row[i - 1].left + row[i - 1].width - 0.01)
+        }
+    }
+  })
+
+  it('fills every row, and no photo is left alone at the end of a run', () => {
+    for (let n = 8; n < 40; n++) {
+      const rows = rowsOf(layoutSections(days(...Array<number>(n).fill(1)), W, H, 'day').items)
+      for (const row of rows) {
+        const last = row[row.length - 1]
+        expect(last.left + last.width, `${n} days`).toBeCloseTo(W, 0)
+        expect(last.height).toBeGreaterThan(H * 0.59)
+        expect(last.height).toBeLessThan(H * 1.51)
+      }
+    }
+  })
+
+  it('fills the last row of a busy day too', () => {
+    for (let n = 14; n < 40; n++)
+      for (const row of rowsOf(layoutSections(days(n), W, H, 'day').items)) {
+        const last = row[row.length - 1]
+        expect(last.left + last.width, `${n} photos`).toBeCloseTo(W, 0)
+      }
+  })
+
+  it('a few photos keep their size instead of being blown up', () => {
+    const t = tiles(layoutSections(days(1), W, H, 'day').items)
+    expect(t[0].height).toBe(H)
+  })
+
+  it('a page that arrives above changes nothing below it', () => {
+    const cs = days(1, 2, 1, 1, 3, 1, 1, 1, 2, 1, 24, 1, 1, 2, 1, 1, 1, 3, 1)
+    const from = 9
+    const below = layoutSections(cs.slice(from), W, H, 'day', { features: true }).items
+    const all = layoutSections(cs, W, H, 'day', { features: true, breaks: new Set([cs[from].id]) }).items
+    const shift = tiles(all).find((t) => t.index === from)!.top - tiles(below)[0].top
+    expect(tiles(all).filter((t) => t.index >= from).map((t) => [t.index - from, t.top - shift, t.left, t.width])).toEqual(tiles(below).map((t) => [t.index, t.top, t.left, t.width]))
   })
 })

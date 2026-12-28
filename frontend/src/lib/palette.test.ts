@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rank, withoutWords } from './palette'
 
-const items = ['Library', 'Favorites', 'Recently Added', 'Duplicates', 'Square Grid', 'Justified Grid', 'Details List', 'Group by Months', 'Settings', 'Album: Family trip'].map((label) => ({ label }))
+const items = ['Library', 'Favorites', 'Recently Added', 'Duplicates', 'Square Grid', 'Justified Grid', 'Details List', 'Show Months', 'Settings', 'Album: Family trip'].map((label) => ({ label }))
 const labels = (q: string) => rank(items, q).map((i) => i.label)
 
 describe('rank', () => {

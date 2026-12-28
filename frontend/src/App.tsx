@@ -39,7 +39,7 @@ import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { KEY_COMMANDS, keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
 import { copyImage, copyText } from './lib/clipboard'
-import { byDateDesc, dateOf, groupKey, type GroupBy } from './lib/dates'
+import { byDateDesc, dateOf, monthKey } from './lib/dates'
 import { markFor, starsLabel, type Flag, type Mark } from './lib/marks'
 import { splitTags, tagQuery } from './lib/tags'
 import { MEDIA } from './lib/media'
@@ -109,7 +109,6 @@ export default function App() {
   const [infoOpen, setInfoOpen] = useState(() => stored('opal.details', false))
   const [features, setFeatures] = useState(() => stored('opal.features', true))
   const [layout, setLayoutState] = useState<Layout>(() => stored('opal.layout', 'justified'))
-  const [groupBy, setGroupByState] = useState<Exclude<GroupBy, 'none'>>(() => stored('opal.groupBy', 'day'))
   const [albums, setAlbums] = useState<Album[]>([])
   const [sources, setSources] = useState<Source[] | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
@@ -530,7 +529,7 @@ export default function App() {
   // A jump lands on the newest item of its month (or the next older one), loading pages until it is there.
   useEffect(() => {
     if (!jump) return
-    const index = shown.findIndex((c) => groupKey(dateOf(c), 'month') <= jump.month)
+    const index = shown.findIndex((c) => monthKey(dateOf(c)) <= jump.month)
     if (index >= 0 || !more) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- the jump resolves once its page has arrived
       setScrollTo({ index: index >= 0 ? index : shown.length - 1, seq: jump.seq })
@@ -1437,11 +1436,6 @@ export default function App() {
     setLayoutState(next)
     store('opal.layout', next)
   }
-  const chooseGroup = (next: Exclude<GroupBy, 'none'>) => {
-    setGroupByState(next)
-    store('opal.groupBy', next)
-  }
-
   /** Everything the command palette offers, in the order it lists them before you type. */
   const inHidden = view.kind === 'hidden'
   const paletteCommands = (): Command[] => {
@@ -1467,9 +1461,6 @@ export default function App() {
       view('Justified Grid', layout === 'justified', () => chooseLayout('justified')),
       view('Square Grid', layout === 'square', () => chooseLayout('square')),
       view('Details List', layout === 'list', () => chooseLayout('list')),
-      view('Group by Days', groupBy === 'day', () => chooseGroup('day')),
-      view('Group by Months', groupBy === 'month', () => chooseGroup('month')),
-      view('Group by Years', groupBy === 'year', () => chooseGroup('year')),
       { ...act('Larger Thumbnails', 'zoomIn', 'zoom-in'), group: 'View' },
       { ...act('Smaller Thumbnails', 'minus', 'zoom-out'), group: 'View' },
       { ...act(side.open ? 'Hide Sidebar' : 'Show Sidebar', 'sidebar', 'sidebar'), group: 'View' },
@@ -1799,11 +1790,6 @@ export default function App() {
                     icon: layout === next ? ('check' as const) : undefined,
                     run: () => chooseLayout(next),
                   })
-                  const by = (label: string, next: Exclude<GroupBy, 'none'>) => ({
-                    label,
-                    icon: groupBy === next ? ('check' as const) : undefined,
-                    run: () => chooseGroup(next),
-                  })
                   setMenu({
                     x: r.right - 200,
                     y: r.bottom + 6,
@@ -1817,7 +1803,6 @@ export default function App() {
                       look('Justified Grid', 'justified'),
                       look('Square Grid', 'square'),
                       look('Details List', 'list'),
-                      ...(grouped ? ['separator' as const, by('Days', 'day'), by('Months', 'month'), by('Years', 'year')] : []),
                     ],
                   })
                 }
@@ -2101,7 +2086,7 @@ export default function App() {
           ) : (
             <Grid
               cards={shown}
-              group={grouped ? groupBy : 'none'}
+              group={grouped ? 'day' : 'none'}
               layout={layout}
               rowHeight={ZOOM_ROWS[zoom]}
               features={features && zoom > 0 && !searching && !similarTo}
@@ -2229,8 +2214,6 @@ export default function App() {
           }}
           layout={layout}
           onLayout={chooseLayout}
-          groupBy={groupBy}
-          onGroupBy={chooseGroup}
           zoom={zoom}
           onZoom={setZoom}
           details={infoOpen}

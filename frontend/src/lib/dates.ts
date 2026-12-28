@@ -11,6 +11,15 @@ export function dateOf(c: { name: string; mtime: number; taken?: number | null }
   return new Date(c.mtime * 1000)
 }
 
+// One formatter each: making one per call, as toLocaleDateString does, is what made long libraries slow.
+const format = (o: Intl.DateTimeFormatOptions) => {
+  const f = new Intl.DateTimeFormat(undefined, o)
+  return (d: Date) => f.format(d)
+}
+const weekdayAndDay = format({ weekday: 'short', month: 'short', day: 'numeric' })
+const dayAndYear = format({ month: 'short', day: 'numeric', year: 'numeric' })
+const justDay = format({ month: 'short', day: 'numeric' })
+
 export const dayKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
@@ -19,20 +28,17 @@ export function dayLabel(d: Date, now = new Date()): string {
   const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86_400_000)
   if (days === 0) return 'Today'
   if (days === 1) return 'Yesterday'
-  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
+  return d.getFullYear() === now.getFullYear() ? weekdayAndDay(d) : dayAndYear(d)
 }
 
-export type GroupBy = 'none' | 'day' | 'month' | 'year'
-
-/** Section key for `d` at the given granularity. */
-export const groupKey = (d: Date, g: GroupBy) => (g === 'year' ? `${d.getFullYear()}` : g === 'month' ? dayKey(d).slice(0, 7) : g === 'day' ? dayKey(d) : 'all')
-
-/** Section title: a day label, "November" (this year) or "November 2024", or "2024". */
-export function groupLabel(d: Date, g: GroupBy, now = new Date()): string {
-  if (g === 'year') return `${d.getFullYear()}`
-  if (g === 'month') return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' })
-  return g === 'day' ? dayLabel(d, now) : ''
+/** A quiet day's date in `width` px: the weekday or the year goes when there isn't room. */
+export function quietLabel(d: Date, width: number, now = new Date()): string {
+  const full = dayLabel(d, now)
+  return full.length * 6.6 <= width || full === 'Today' || full === 'Yesterday' ? full : justDay(d)
 }
+
+/** "2024-11". */
+export const monthKey = (d: Date) => dayKey(d).slice(0, 7)
 
 export const longDate = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
 
@@ -52,5 +58,5 @@ export function whenLabel(unixSeconds: number, now = new Date()): string {
   if (days === 0) return `Today, ${time}`
   if (days === 1) return `Yesterday, ${time}`
   if (days > 1 && days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' })
-  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })
+  return d.getFullYear() === now.getFullYear() ? justDay(d) : dayAndYear(d)
 }

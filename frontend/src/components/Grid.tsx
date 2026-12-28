@@ -2,15 +2,18 @@ import { tileLabel } from '../lib/tileLabel'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as KeyEvent, type MouseEvent, type RefObject } from 'react'
 import { api, showsOriginal, type Card } from '../api'
 import { durationLabel } from '../lib/facts'
-import { dateOf, type GroupBy } from '../lib/dates'
+import { dateOf } from '../lib/dates'
 import { neighbor } from '../lib/gridNav'
-import { HEADER, layoutSections, tilesIn, type Layout, type Tile as TileItem } from '../lib/layout'
+import { DAY_LABEL, HEADER, layoutSections, tilesIn, type Layout, type Tile as TileItem } from '../lib/layout'
 import { pop } from '../lib/pop'
 import { Icon } from './Icon'
 
 interface Props {
   cards: Card[]
-  group: GroupBy
+  /** By day: quiet days flow together, busy ones get a header. */
+  group: 'none' | 'day'
+  /** Cards that start a loaded page (see layoutSections). */
+  breaks?: Set<number>
   layout: Layout
   rowHeight: number
   /** Feature blocks: an occasional large tile (favorites first). */
@@ -86,8 +89,8 @@ export function Grid(p: Props) {
   }, [p.scroller])
 
   const layout = useMemo(
-    () => layoutSections(p.cards, width, p.rowHeight, p.group, { features: p.features, layout: p.layout }),
-    [p.cards, width, p.rowHeight, p.group, p.features, p.layout],
+    () => layoutSections(p.cards, width, p.rowHeight, p.group, { features: p.features, layout: p.layout, breaks: p.breaks }),
+    [p.cards, width, p.rowHeight, p.group, p.features, p.layout, p.breaks],
   )
 
   const { scrollTo, scroller } = p
@@ -97,7 +100,7 @@ export function Grid(p: Props) {
     let top: number | null = null
     let header: number | null = null
     for (const it of layout.items) {
-      if (it.kind === 'header') header = it.top
+      if (it.kind === 'header') header = it.quiet ? it.top - 8 : it.top
       else if (it.index === scrollTo.index) {
         top = header !== null && it.top - header <= HEADER + 1 ? header : it.top - 8
         break
@@ -312,7 +315,7 @@ export function Grid(p: Props) {
           if (it.top + HEADER < lo || it.top > hi) return null
           const all = it.ids.every((id) => p.selection.has(id))
           return (
-            <div key={`h${it.key}`} className="day" style={{ top: it.top, height: HEADER }}>
+            <div key={`h${it.key}`} className={it.quiet ? 'day quiet' : 'day'} style={it.quiet ? { top: it.top, left: it.left, width: it.width, height: DAY_LABEL } : { top: it.top, height: HEADER }}>
               <span>{it.label}</span>
               <button className={all ? 'check on' : 'check'} onClick={() => p.onToggleDay(it.ids)} aria-label={`Select ${it.label}`} aria-pressed={all}>
                 <Icon name="check" />
