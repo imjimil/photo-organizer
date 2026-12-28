@@ -44,9 +44,11 @@ import { markFor, starsLabel, type Flag, type Mark } from './lib/marks'
 import { splitTags, tagQuery } from './lib/tags'
 import { MEDIA } from './lib/media'
 import { withoutWords } from './lib/palette'
-import { monthStart, type Month } from './lib/timeline'
+import { type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
+import { offsetOf } from './lib/photoWindow'
 import { remember } from './lib/recent'
+import { usePhotos } from './lib/usePhotos'
 import { resultsShown } from './lib/results'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
@@ -55,7 +57,6 @@ import { createUndo, groupIds, type UndoEntry } from './lib/undo'
 import { inTauri } from './lib/platform'
 import { cssMs } from './lib/motion'
 
-const PAGE = 400
 
 /** "1 item", "1,204 items" ("400+ items" while more may load). */
 const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
@@ -92,8 +93,9 @@ const TAKEOUT_ASKED = 'opal.takeout.asked'
 
 export default function App() {
   const [view, setView] = useState<View>({ kind: 'all' })
-  const [cards, setCards] = useState<Card[]>([])
-  const [more, setMore] = useState(true)
+  const photos = usePhotos()
+  const { cards, more, start, breaks, edit: editCards } = photos
+  const { open: openPhotos, refresh: refreshPhotos, clear: clearPhotos } = photos
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [folderFilter, setFolderFilter] = useState<string | null>(null)
@@ -161,7 +163,6 @@ export default function App() {
   const [inView, setInView] = useState<[number, number] | null>(null)
   /** Items per month for the timeline scrubber (library and folders in date order). */
   const [months, setMonths] = useState<Month[]>([])
-  const [jump, setJump] = useState<{ month: string; seq: number } | null>(null)
   const [scrollTo, setScrollTo] = useState<{ index: number; seq: number } | undefined>(undefined)
   const topbar = useRef<HTMLDivElement>(null)
   const [topH, setTopH] = useState(52)
@@ -192,7 +193,6 @@ export default function App() {
   })
   const searchRef = useRef<HTMLInputElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  const loading = useRef(false)
   const seq = useRef(0)
 
   const searching = query.trim() !== ''
@@ -369,8 +369,8 @@ export default function App() {
     viewRef.current = view
   }, [view])
 
-  const load = useCallback(async (v: View, reset: boolean, offset: number, order: Sort, limit = PAGE) => {
-    if (loading.current && !reset) return
+  /** Reads a view from its start; `again` reads in place what it already shows. */
+  const load = useCallback(async (v: View, order: Sort, again = false) => {
     if (v.kind === 'memories') {
       let found: Memory[] | string
       try {
@@ -379,8 +379,7 @@ export default function App() {
         found = String(e)
       }
       if (viewRef.current.kind !== 'memories') return
-      setCards([])
-      setMore(false)
+      clearPhotos()
       setMemories(found)
       return
     }
@@ -392,8 +391,7 @@ export default function App() {
         found = String(e)
       }
       if (viewRef.current.kind !== 'themes') return
-      setCards([])
-      setMore(false)
+      clearPhotos()
       setThemes(found)
       return
     }
@@ -405,8 +403,7 @@ export default function App() {
         found = String(e)
       }
       if (viewRef.current.kind !== 'people') return
-      setCards([])
-      setMore(false)
+      clearPhotos()
       setPeople(found)
       return
     }
@@ -418,8 +415,7 @@ export default function App() {
         found = String(e)
       }
       if (viewRef.current.kind !== 'places') return
-      setCards([])
-      setMore(false)
+      clearPhotos()
       setPlaces(found)
       return
     }
@@ -431,20 +427,12 @@ export default function App() {
         groups = String(e)
       }
       if (viewRef.current.kind !== 'duplicates') return // the user moved on while groups were computed
-      setCards([])
-      setMore(false)
+      clearPhotos()
       setDupes(groups)
       return
     }
-    loading.current = true
-    try {
-      const page = await api.page(v, reset ? 0 : offset, limit, order)
-      setCards((c) => (reset ? page : [...c, ...page]))
-      setMore(page.length === limit)
-    } finally {
-      loading.current = false
-    }
-  }, [])
+    await (again ? refreshPhotos(v, order) : openPhotos(v, order))
+  }, [clearPhotos, openPhotos, refreshPhotos])
 
   useEffect(() => {
     // Both only set state after awaiting the backend.
@@ -488,23 +476,22 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    load(view, true, 0, sort)
+    void load(view, sort)
     scroller.current?.scrollTo({ top: 0 })
   }, [view, sort, load])
 
   // New images appear while indexing.
   const photoGrid = !searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories' && view.kind !== 'themes' && view.kind !== 'people'
-  const live = useRef({ photoGrid, shown: 0 })
+  const live = useRef(photoGrid)
   useEffect(() => {
-    live.current = { photoGrid, shown: cards.length }
-  }, [photoGrid, cards.length])
+    live.current = photoGrid
+  }, [photoGrid])
   const empty = photoGrid && cards.length === 0
   useEffect(() => {
     if (!status.running) return
     const tick = () => {
       api.overview().then(setOverview, () => {})
-      // As many as are on screen, so a refresh never cuts off what the user has scrolled to.
-      if (live.current.photoGrid) load(view, true, 0, sort, Math.max(PAGE, live.current.shown))
+      if (live.current) void load(view, sort, true)
     }
     // At once when indexing starts or changes phase (a scan just finished), then often while nothing is on screen yet.
     tick()
@@ -523,22 +510,32 @@ export default function App() {
     }
   }, [dated, view, overview])
   const timeline = dated && months.length > 1
+  /** The grid shows this view's photos, not a search or a set. */
+  const ownPhotos = !searching && !similarTo
   const monthTotal = useMemo(() => months.reduce((n, [, c]) => n + c, 0), [months])
 
-  // A jump lands on the newest item of its month (or the next older one), loading pages until it is there.
-  useEffect(() => {
-    if (!jump) return
-    const index = shown.findIndex((c) => monthKey(dateOf(c)) <= jump.month)
-    if (index >= 0 || !more) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- the jump resolves once its page has arrived
-      setScrollTo({ index: index >= 0 ? index : shown.length - 1, seq: jump.seq })
-      setJump(null)
-      return
+  // A jump scrolls to its month, or opens the library there. While the rail is dragged only the latest month counts.
+  const jump = useRef<{ next: string | null; running: boolean }>({ next: null, running: false })
+  const jumpTo = async (month: string) => {
+    jump.current.next = month
+    if (jump.current.running) return
+    jump.current.running = true
+    let moved = false // after the first page, what this render knows of the window is out of date
+    try {
+      while (jump.current.next) {
+        const to = jump.current.next
+        jump.current.next = null
+        const at = offsetOf(months, to)
+        const here: number = !moved && at >= start && at < start + cards.length ? shown.findIndex((c) => monthKey(dateOf(c)) <= to) : -1
+        if (here < 0 && !(await openPhotos(view, sort, at))) break // another view was opened meanwhile
+        setScrollTo((s) => ({ index: Math.max(0, here), seq: (s?.seq ?? 0) + 1 }))
+        moved ||= here < 0
+        if (moved && jump.current.next) await new Promise(requestAnimationFrame) // let it show before the next
+      }
+    } finally {
+      jump.current.running = false
     }
-    // shortcut: loads every item up to the month (fine to ~100k cards); a windowed grid would fetch only around it.
-    const need = Math.ceil(monthStart(months, jump.month) * monthTotal) + PAGE - cards.length
-    void load(view, false, cards.length, sort, Math.max(PAGE, need))
-  }, [jump, shown, more, months, monthTotal, cards.length, view, sort, load])
+  }
 
   // Paging in the viewer keeps the grid on the photo showing (Photos), so closing flies back to a tile that's
   // drawn: the grid only draws tiles near the screen, and without one the close can only fade.
@@ -679,7 +676,7 @@ export default function App() {
     else if (x?.theme) api.themePhotos(x.theme).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs, subtitle: count(cs.length) }), () => {})
     else if (x) api.cards(x.cards.map((c) => c.id)).then((cs) => setSimilarTo((y) => y && { ...y, cards: cs }), () => {})
     else if (searching && sent) api.search(sent, 300).then(setResult, () => {})
-    else void load(view, true, 0, sort, Math.max(cards.length, PAGE))
+    else void load(view, sort, true)
     api.albums().then(setAlbums, () => {})
     api.allTags().then(setTags, () => {})
     if (Array.isArray(themes)) api.themes().then(setThemes, () => {})
@@ -727,7 +724,7 @@ export default function App() {
   const patchCards = (ids: number[], patch: Partial<Card>) => {
     const set = new Set(ids)
     const fix = (c: Card) => (set.has(c.id) ? { ...c, ...patch } : c)
-    setCards((cs) => cs.map(fix))
+    editCards((cs) => cs.map(fix))
     setResult((r) => r && { ...r, cards: r.cards.map(fix) })
     setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
   }
@@ -735,7 +732,7 @@ export default function App() {
   const setFavorite = async (ids: number[], on: boolean) => {
     const was = before(ids, (c) => c.favorite)
     patchCards(ids, { favorite: on })
-    if (!on && view.kind === 'favorites') setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
+    if (!on && view.kind === 'favorites') editCards((cs) => cs.filter((c) => !ids.includes(c.id)))
     await api.setFavorite(ids, on)
     record(
       { label: 'Favorite', undo: each(was, (v, is) => api.setFavorite(is, v)), redo: () => api.setFavorite(ids, on) },
@@ -756,7 +753,7 @@ export default function App() {
     const drop = (cs: Card[]) => cs.filter((c) => !gone.has(c.id))
     setViewer(null)
     setSelection(new Set())
-    setCards(drop)
+    editCards(drop)
     setResult((r) => r && { ...r, cards: drop(r.cards) })
     setSimilarTo((x) => x && { ...x, cards: drop(x.cards) })
     void refreshMeta()
@@ -780,7 +777,7 @@ export default function App() {
     if (!ids.length) return
     const turned = new Map((await api.rotate(ids, quarters)).map((c) => [c.id, c]))
     const fix = (c: Card) => turned.get(c.id) ?? c
-    setCards((cs) => cs.map(fix))
+    editCards((cs) => cs.map(fix))
     setResult((r) => r && { ...r, cards: r.cards.map(fix) })
     setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
     record({ label: 'Rotate', undo: async () => void (await api.rotate(ids, -quarters)), redo: async () => void (await api.rotate(ids, quarters)) }, ids.length > 1 ? `${ids.length} items rotated` : undefined, ids.length)
@@ -827,7 +824,7 @@ export default function App() {
     // A Pick in a burst is its new cover: show it, keeping the burst open if it was.
     const picked = 'flag' in m && m.flag === 'pick' ? ids.find((id) => openBurst?.members.some((x) => x.id === id) || shown.some((c) => c.id === id && c.burst)) : undefined
     if (picked !== undefined) {
-      void load(view, true, 0, sort, Math.max(cards.length, PAGE))
+      void load(view, sort, true)
       if (openBurst) api.burstMembers(picked).then((members) => setOpenBurst({ id: picked, members }), () => setOpenBurst(null))
     }
     const n = ids.length > 1 ? ` (${ids.length} items)` : ''
@@ -876,7 +873,7 @@ export default function App() {
     if (view.kind !== 'album') return
     const album = view.id
     await api.removeFromAlbum(album, ids)
-    setCards((cs) => cs.filter((c) => !ids.includes(c.id)))
+    editCards((cs) => cs.filter((c) => !ids.includes(c.id)))
     setSelection(new Set())
     setAlbums(await api.albums())
     record(
@@ -1013,7 +1010,7 @@ export default function App() {
     await api.removeSource(s.id)
     undo.clear() // what was done to its photos can't be taken back now
     if (view.kind === 'folder' && view.id === s.id) goTo({ kind: 'all' })
-    else load(view, true, 0, sort)
+    else load(view, sort, true)
     await refreshMeta()
     toast(`${s.name} removed from Opal`)
   }
@@ -1114,7 +1111,7 @@ export default function App() {
   /** Shows a photo's new card (after an edit) wherever it is listed. */
   const replaceCard = (next: Card) => {
     const fix = (x: Card) => (x.id === next.id ? next : x)
-    setCards((cs) => cs.map(fix))
+    editCards((cs) => cs.map(fix))
     setResult((r) => r && { ...r, cards: r.cards.map(fix) })
     setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
   }
@@ -1773,7 +1770,7 @@ export default function App() {
                         run: () =>
                           void api.unhideThemes().then((n) => {
                             toast(n === 0 ? 'No hidden themes' : n === 1 ? '1 theme shown again' : `${n} themes shown again`)
-                            if (n > 0) load(view, true, 0, sort)
+                            if (n > 0) load(view, sort, true)
                           }),
                       },
                     ],
@@ -2116,7 +2113,10 @@ export default function App() {
               onContext={tileMenu}
               onInView={setInView}
               scrollTo={scrollTo}
-              onEnd={!searching && !similarTo && more ? () => void load(view, false, cards.length, sort) : undefined}
+              breaks={breaks}
+              moreAbove={ownPhotos && start > 0}
+              onStart={ownPhotos && start > 0 ? () => void photos.above(view, sort, months, (n) => setViewer((v) => v && { ...v, index: v.index + n })) : undefined}
+              onEnd={ownPhotos && more ? () => void photos.below(view, sort) : undefined}
             />
           )}
           {searching && !similarTo && !searchError && !!found?.weaker && (
@@ -2125,7 +2125,7 @@ export default function App() {
             </button>
           )}
         </div>
-        {timeline && <Scrubber top={topH} months={months} position={inView && monthTotal ? inView[0] / monthTotal : 0} onJump={(month) => setJump((j) => ({ month, seq: (j?.seq ?? 0) + 1 }))} />}
+        {timeline && <Scrubber top={topH} months={months} position={inView && monthTotal ? Math.min(1, (start + inView[0]) / monthTotal) : 0} onJump={(month) => void jumpTo(month)} />}
       </main>
 
       {viewer && shown[viewer.index] && (
@@ -2228,7 +2228,7 @@ export default function App() {
               .then(() => {
                 if (key === 'stackBursts') {
                   setOpenBurst(null)
-                  void load(view, true, 0, sort, Math.max(cards.length, PAGE))
+                  void load(view, sort, true)
                 }
               })
               .catch((e) => {

@@ -174,7 +174,7 @@ export function Grid(p: Props) {
 
   const { scrollTo } = p
   const went = useRef(0)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const sc = scroller.current
     if (!scrollTo || !sc || went.current === scrollTo.seq) return
     let to: number | null = null
@@ -189,6 +189,8 @@ export function Grid(p: Props) {
     if (to === null) return
     went.current = scrollTo.seq // once: a page that loads later must not pull the view back
     sc.scrollTo({ top: to })
+    top.current = sc.scrollTop
+    setView({ top: top.current, height: sc.clientHeight })
   }, [scrollTo, layout.items, scroller])
 
   const { onEnd, onStart } = p
