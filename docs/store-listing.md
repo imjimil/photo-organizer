@@ -7,24 +7,24 @@ logo are in `design/store/`.
 
 | # | Mac (`design/store/mac/`, 2880 × 1800) | Windows (`design/store/windows/`, 3840 × 2160) | Says |
 |---|---|---|---|
-| 1 | `1-hope.png` | `1-hope.png` | Find a photo by how it felt. |
+| 1 | `1-feeling.png` | `1-feeling.png` | Find a photo by how it felt. |
 | 2 | `2-words.png` | `2-words.png` | Find the line you remember. |
-| 3 | `3-facts.png` | `3-facts.png` | Ask the way you would say it. |
+| 3 | `3-plain.png` | `3-plain.png` | Ask the way you would say it. |
 | 4 | `4-dark.png` | `4-dark.png` | Nothing leaves your Mac / PC. |
-| 5 | `5-library.png` | `5-library.png` | A calm home for every photo. |
+| 5 | `5-years.png` | `5-years.png` | A calm home for every photo. |
 | 6 | `6-places.png` | `6-places.png` | See everywhere you have been. |
 
-Upload them in this order: the first three show in search results. Mac shots are 16:10 PNGs with no alpha
+All are taken from the website's live demo by one script (`docs/website.md`). Upload them in this order: the first three show in search results. Mac shots are 16:10 PNGs with no alpha
 channel, as App Store Connect requires. Windows shots are 16:9 PNGs (the Store takes 1366 × 768 up to 4K).
 Partner Center's **Store logos ▸ 1:1 box art** takes `design/store/windows/store-logo-2160.png`.
 
 Alt text for Partner Center's screenshot captions [200 each]:
 
-1. Results for "quiet hope after a long winter": a Shelley quote about spring, cherry blossom, snowy pines, a dandelion.
+1. Results for "feeling tiny under a huge sky": clouds over a hilltop, a rock in still water, the Milky Way, the northern lights.
 2. A saved Robert Frost poem, with "miles to go" highlighted in the text Opal read from the image.
-3. Results for "beach last summer", with Summer 2026 shown as the date Opal understood.
-4. Opal in dark appearance, showing results for "the feeling of being small".
-5. The library: years of photos in justified rows, with a scrubber on the right edge.
+3. Results for "new york 2025", with 2025 shown as the date Opal understood.
+4. Opal in dark appearance, showing results for "the sea when you need to think".
+5. The library by year, from 2026 back to 2019, each year with one of its best photos.
 6. Places: a world map with pins, and photos grouped by country and city.
 
 ## Shared facts
@@ -65,17 +65,19 @@ the name, which Apple weights most.
 > Opal is a private photo library that you can search the way you remember. Describe a feeling, a moment or a line of text, and it finds the picture. Everything happens on your Mac. Nothing is uploaded.
 >
 > SEARCH THE WAY YOU REMEMBER
-> • By feeling: "quiet hope after a long winter" finds the snowy path, the first blossom and the quote you saved.
+> • By feeling: "feeling tiny under a huge sky" finds the clouds, the stars and the lone figure by the lake.
 > • By a moment: "slow sunday morning" finds the coffee, the dog under a blanket and breakfast by the window.
 > • By the words inside: Opal reads the text in every image, so screenshots, book pages, recipes and signs are searchable. Put words in quotes to find them exactly, then select and copy them right on the photo.
-> • By how it looks: start with "visual:" to search only by what is in the frame.
+> • By what is in it: "old cars", "a dog asleep". No tags needed.
 > • By when and where: "beach last summer", "screenshots from March", "taken with the X100V". Opal shows what it understood as chips you can remove.
 >
-> Results arrive as you type, and search is one keystroke away from every screen.
+> Results arrive as you type. Open search for examples from your own photos, and narrow any answer by date, person, place, kind or folder.
 >
 > A FULL PHOTO LIBRARY
-> • Timeline in justified rows, a square grid or a details list, grouped by day, month or year, with a scrubber that jumps through years.
+> • Years, Months and All: zoom from a whole life to one afternoon and back, in justified rows, a square grid or a details list.
+> • Collections: memories, people, places, themes, media types, tags and imports on one page. Pin what you use most to the sidebar.
 > • Memories: your trips and this week in past years, built from when and where photos were taken.
+> • Hidden: keep photos out of the library, search and memories until you want them back.
 > • Places: GPS turned into city and country names, worked out offline.
 > • People: faces found and grouped on your Mac. Name someone and search for them.
 > • Duplicates: exact copies and near-copies, with a suggestion for which one to keep.
@@ -93,7 +95,7 @@ the name, which Apple weights most.
 > REQUIREMENTS
 > A Mac with Apple silicon. 16 GB of memory for the Best search models (1.5 GB download), or 8 GB for Compact (1.9 GB). Opal suggests the right one for your Mac. You can browse your library right away; search turns on when the download finishes.
 
-**What's New** [4000] (not shown for the first version; use from 1.0.1 on)
+**What's New** [4000]: this version's `CHANGELOG.md` entry (not shown for the first version).
 
 **App Privacy** (App Store Connect ▸ App Privacy): **Data Not Collected**. Opal collects nothing; the model
 download sends no user data, and Hugging Face, which hosts the models, receives only the file requests.
@@ -124,12 +126,12 @@ Use the Mac description with these changes:
 
 **Product features** [up to 20, 200 each]
 
-1. Search by feeling: "quiet hope after a long winter" finds the photos and quotes that match the mood.
+1. Search by feeling: "feeling tiny under a huge sky" finds the photos and quotes that match the mood.
 2. Search by a moment, in your own words: "slow sunday morning", "a dog asleep on the sofa".
 3. Reads the text in every image on your PC, so screenshots, book pages and recipes are searchable and copyable.
 4. Search by when and where in plain language: "beach last summer", "screenshots from March".
 5. Private by design: no account, no uploads, no telemetry. Works offline after a one-time model download.
-6. Timeline in justified rows, a grid or a list, with a scrubber that jumps through years.
+6. Years, Months and All: zoom from a whole life to one afternoon and back.
 7. Memories of your trips and of this week in past years.
 8. Places: photos on a world map and by city, worked out offline.
 9. People: faces found and grouped on your PC. Name someone and search for them.

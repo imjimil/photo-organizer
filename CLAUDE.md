@@ -1,7 +1,7 @@
 # Opal
 
 Private photo library for macOS and Windows (Tauri 2). What it is and for whom: `PRODUCT.md`. UI rules,
-motion and every feature's design: `DESIGN.md`. Releasing: `docs/releasing.md`.
+motion and every feature's design: `DESIGN.md`. Releasing: `docs/releasing.md`. Website and its live demo: `docs/website.md`.
 
 ## Layout
 - `crates/opal-core`: the engine (scan, models, OCR, search, store, jobs). Most logic and tests live here.

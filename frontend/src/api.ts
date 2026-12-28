@@ -787,8 +787,8 @@ const tauri: Api = {
 
 const inTauri = '__TAURI_INTERNALS__' in window
 
-/** Outside Tauri (browser design review) a dev-only mock stands in. */
-export const api: Api = inTauri || !import.meta.env.DEV ? tauri : (await import('./dev/mock')).mock
+/** Outside Tauri (browser design review) a dev-only mock stands in; the website's demo has its own data (docs/website.md). */
+export const api: Api = import.meta.env.MODE === 'site' ? (await import('./site/site')).site : inTauri || !import.meta.env.DEV ? tauri : (await import('./dev/mock')).mock
 
 export { isMac }
 

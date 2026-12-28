@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:site": "tsc -b && vite build --mode site --outDir dist-site",
     "lint": "eslint .",
     "test": "vitest run",
     "preview": "vite preview"

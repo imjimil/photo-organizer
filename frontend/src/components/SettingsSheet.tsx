@@ -700,7 +700,7 @@ function AboutPage(p: Props) {
   return (
     <>
       <div className="prefs-about">
-        <img src="/favicon.svg" alt="" width={56} height={56} />
+        <img src="favicon.svg" alt="" width={56} height={56} />
         <div>
           <b>Opal</b>
           {p.system && <span className="version">Version {p.system.version}</span>}
