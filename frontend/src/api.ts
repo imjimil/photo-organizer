@@ -192,6 +192,16 @@ export interface PhotoTheme {
   cover: Card
 }
 
+/** A month of the library, with its best photos. */
+export interface Chapter {
+  /** `"2024-11"`. */
+  month: string
+  count: number
+  covers: Card[]
+  /** The city most of it was taken in. */
+  place: string | null
+}
+
 export interface Memory {
   kind: 'this_week' | 'trip'
   title: string
@@ -429,6 +439,8 @@ export interface Api {
   page(view: View, offset: number, limit: number, sort?: Sort): Promise<Card[]>
   /** Items per month (`"2024-11"`), newest first; the library and folders only. */
   months(view: View): Promise<[string, number][]>
+  /** The same months, each with the photos to show it by. */
+  chapters(view: View): Promise<Chapter[]>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
   textLines(id: number): Promise<TextLine[]>
@@ -601,6 +613,7 @@ export interface Api {
 const tauri: Api = {
   page: (view, offset, limit, sort) => invoke('page', { view, sort, offset, limit }),
   months: (view) => invoke('months', { view }),
+  chapters: (view) => invoke('chapters', { view }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
   textLines: (id) => invoke('text_lines', { id }),

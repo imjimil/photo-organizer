@@ -1,6 +1,7 @@
 import { expandBurst, type OpenBurst } from './lib/bursts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { api, fullPath, isMac, revealLabel, type SuggestedFolder, type Phone, type ImportBatch, type ImportFrom, type ImportReport, type Album, type Card, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
+import { flushSync } from 'react-dom'
+import { api, fullPath, isMac, revealLabel, type SuggestedFolder, type Phone, type ImportBatch, type ImportFrom, type ImportReport, type Album, type Card, type Chapter, type ExportOptions, type City, type MediaType, type Memory, type Person, type PhotoTheme, type DownloadEvent, type DupGroup, type Failure, type ModelStatus, type IndexStatus, type Overview, type SearchResult, type Settings, type SmartAlbum, type Sort, type Source, type SystemInfo, type View } from './api'
 import { timeLeft } from './lib/eta'
 import { Grid } from './components/Grid'
 import { Palette, type Command } from './components/Palette'
@@ -46,7 +47,11 @@ import { MEDIA } from './lib/media'
 import { withoutWords } from './lib/palette'
 import { type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
+import { LEVELS, type Level } from './lib/chapters'
 import { offsetOf } from './lib/photoWindow'
+import { chapterAt, showChapter, stage, type Point } from './lib/stage'
+import { Months, Years } from './components/Chapters'
+import { Segmented } from './components/Segmented'
 import { remember } from './lib/recent'
 import { usePhotos } from './lib/usePhotos'
 import { resultsShown } from './lib/results'
@@ -165,6 +170,9 @@ export default function App() {
   const [months, setMonths] = useState<Month[]>([])
   const [scrollTo, setScrollTo] = useState<{ index: number; seq: number } | undefined>(undefined)
   const topbar = useRef<HTMLDivElement>(null)
+  /** Years, Months or every photo; kept while a search is open over it. */
+  const [level, setLevel] = useState<Level>('all')
+  const [chapters, setChapters] = useState<Chapter[] | null>(null)
   const [topH, setTopH] = useState(52)
   const [shortcuts, setShortcuts] = useState(false)
   /** The welcome sheet: shown on first run (no folders, never continued), or from Help. */
@@ -514,6 +522,12 @@ export default function App() {
   const ownPhotos = !searching && !similarTo
   const monthTotal = useMemo(() => months.reduce((n, [, c]) => n + c, 0), [months])
 
+  /** Where a month starts in what is loaded, or -1. */
+  const loadedAt = (month: string) => {
+    const at = offsetOf(months, month)
+    return at >= start && at < start + cards.length ? shown.findIndex((c) => monthKey(dateOf(c)) <= month) : -1
+  }
+
   // A jump scrolls to its month, or opens the library there. While the rail is dragged only the latest month counts.
   const jump = useRef<{ next: string | null; running: boolean }>({ next: null, running: false })
   const jumpTo = async (month: string) => {
@@ -525,9 +539,8 @@ export default function App() {
       while (jump.current.next) {
         const to = jump.current.next
         jump.current.next = null
-        const at = offsetOf(months, to)
-        const here: number = !moved && at >= start && at < start + cards.length ? shown.findIndex((c) => monthKey(dateOf(c)) <= to) : -1
-        if (here < 0 && !(await openPhotos(view, sort, at))) break // another view was opened meanwhile
+        const here: number = moved ? -1 : loadedAt(to)
+        if (here < 0 && !(await openPhotos(view, sort, offsetOf(months, to)))) break // another view was opened meanwhile
         setScrollTo((s) => ({ index: Math.max(0, here), seq: (s?.seq ?? 0) + 1 }))
         moved ||= here < 0
         if (moved && jump.current.next) await new Promise(requestAnimationFrame) // let it show before the next
@@ -535,6 +548,58 @@ export default function App() {
     } finally {
       jump.current.running = false
     }
+  }
+
+  // ---------- years, months, all ----------
+  const at: Level = timeline && ownPhotos ? level : 'all'
+  // Read once the first photos are up, then kept fresh only while on screen: it goes over the whole library.
+  const chaptersOn = at !== 'all'
+  const haveChapters = chapters !== null
+  useEffect(() => {
+    if (!timeline || (haveChapters && !chaptersOn)) return
+    let live = true
+    const t = window.setTimeout(() => api.chapters(view).then((c) => live && setChapters(c), () => {}), haveChapters || chaptersOn ? 0 : 700)
+    return () => {
+      live = false
+      window.clearTimeout(t)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `haveChapters` turning true is this effect's own doing
+  }, [timeline, view, overview, chaptersOn])
+
+  const shownNow = useRef(shown)
+  useLayoutEffect(() => {
+    shownNow.current = shown
+  })
+  /** Where the grid was left, to come back to exactly; and the month the last change landed on, until it is scrolled. */
+  const left = useRef<{ month: string; top: number } | null>(null)
+  const landed = useRef<{ month: string; top: number } | null>(null)
+  /** Moves between Years, Months and all photos, staying at the same time in the library or going to `month`. */
+  const goLevel = async (to: Level, month?: string, from: Point | null = null, photo?: number) => {
+    const sc = scroller.current
+    if (!sc || (to === at && !month)) return
+    const here = inView && shown[inView[0]] ? monthKey(dateOf(shown[inView[0]])) : null
+    const m = month ?? (at === 'all' ? here : landed.current && Math.abs(landed.current.top - sc.scrollTop) < 2 ? landed.current.month : chapterAt(sc, topH)) ?? months[0][0]
+    if (at === 'all') left.current = { month: m, top: sc.scrollTop }
+    const back = to === 'all' && photo === undefined && left.current?.month === m ? left.current : null
+    // The photos are there before anything moves, so the zoom never lands on an empty page.
+    if (to === 'all' && !back && loadedAt(m) < 0 && !(await openPhotos(view, sort, offsetOf(months, m)))) return
+    stage(sc, LEVELS.indexOf(to) > LEVELS.indexOf(at) ? 'in' : 'out', from, () => {
+      flushSync(() => {
+        setLevel(to)
+        setSelection(new Set())
+        setScrollTo(undefined)
+      })
+      if (back) sc.scrollTop = back.top
+      else if (to === 'all') {
+        const list = shownNow.current
+        const i = list.findIndex((c) => c.id === photo)
+        const index = i >= 0 ? i : list.findIndex((c) => monthKey(dateOf(c)) <= m)
+        flushSync(() => setScrollTo({ index: Math.max(0, index), seq: 1 }))
+      } else {
+        showChapter(sc, topH, m)
+        landed.current = { month: m, top: sc.scrollTop }
+      }
+    })
   }
 
   // Paging in the viewer keeps the grid on the photo showing (Photos), so closing flies back to a tile that's
@@ -643,6 +708,8 @@ export default function App() {
   }
 
   const goTo = (v: View) => {
+    setLevel('all')
+    if (JSON.stringify(v) !== JSON.stringify(view)) setChapters(null)
     setSimilarTo(null)
     if (v.kind === 'duplicates') setDupes(null)
     if (v.kind === 'places') setPlaces(null)
@@ -1450,6 +1517,7 @@ export default function App() {
       go('Places', 'pin', { kind: 'places' }, 'view-places'),
       go('Memories', 'calendar', { kind: 'memories' }, 'view-memories'),
       go('People', 'person', { kind: 'people' }, 'view-people'),
+      ...(timeline && ownPhotos ? ([['years', 'Years'], ['months', 'Months'], ['all', 'All Photos']] as const).filter(([l]) => l !== at).map(([l, name]) => ({ label: `Show ${name}`, group: 'Go to', icon: 'calendar' as const, run: () => void goLevel(l) })) : []),
       ...(Array.isArray(themes) && themes.length > 0 ? [go('Themes', 'themes', { kind: 'themes' }, 'view-themes')] : []),
       ...(Array.isArray(themes) ? themes.map((t) => ({ label: `Theme: ${t.title}`, group: 'Library', icon: 'themes' as const, run: () => void openTheme(t) })) : []),
       ...albums.map((a) => go(`Album: ${a.name}`, 'album', { kind: 'album', id: a.id })),
@@ -1565,6 +1633,8 @@ export default function App() {
         ? `Closest matches for “${query.trim()}”`
         : `${count(found.cards.length)} for “${query.trim()}”`
       : 'Searching…'
+    : at !== 'all'
+    ? [...new Set([months[months.length - 1][0], months[0][0]].map((m) => m.slice(0, 4)))].join(' – ')
     : view.kind === 'duplicates'
       ? Array.isArray(dupes)
         ? `${dupes.length.toLocaleString()} ${dupes.length === 1 ? 'group' : 'groups'}`
@@ -1756,7 +1826,7 @@ export default function App() {
           onQuery={onQuery}
           onBack={similarTo ? () => setSimilarTo(null) : undefined}
           onViewOptions={
-            searching || similarTo || view.kind === 'duplicates' || view.kind === 'places' || view.kind === 'memories' || view.kind === 'people'
+            at !== 'all' || searching || similarTo || view.kind === 'duplicates' || view.kind === 'places' || view.kind === 'memories' || view.kind === 'people'
               ? undefined
               : view.kind === 'themes'
               ? (r) =>
@@ -1803,6 +1873,12 @@ export default function App() {
                   })
                 }
           }
+          center={
+            timeline && ownPhotos ? (
+              <Segmented label="Look at the library by" value={at} choices={[['years', 'Years'], ['months', 'Months'], ['all', 'All']] as const} onChange={(l) => void goLevel(l)} />
+            ) : undefined
+          }
+          sizes={at === 'all'}
           onCommit={remember}
           search={isMac}
           settings={isMac}
@@ -1934,7 +2010,7 @@ export default function App() {
 
         </div>
 
-        <div ref={scroller} className={timeline ? 'scroller with-timeline' : 'scroller'} style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
+        <div ref={scroller} className={timeline && at === 'all' ? 'scroller with-timeline' : 'scroller'} style={{ paddingTop: topH }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)} tabIndex={-1}>
           {noSources ? (
             <Welcome dropping={dropping} suggested={suggested} onAdd={(from) => void addFolder(from)} />
           ) : searching && searchError && models && !models.ready ? (
@@ -2079,6 +2155,8 @@ export default function App() {
                       : 'Add a photo folder to get started.'}
               </p>
             </div>
+          ) : at !== 'all' ? (
+            chapters && (at === 'years' ? <Years chapters={chapters} onOpen={(m, p) => void goLevel('months', m, p)} /> : <Months chapters={chapters} scroller={scroller} onOpen={(m, p, photo) => void goLevel('all', m, p, photo)} />)
           ) : (
             <Grid
               cards={shown}
@@ -2125,7 +2203,7 @@ export default function App() {
             </button>
           )}
         </div>
-        {timeline && <Scrubber top={topH} months={months} position={inView && monthTotal ? Math.min(1, (start + inView[0]) / monthTotal) : 0} onJump={(month) => void jumpTo(month)} />}
+        {timeline && at === 'all' && <Scrubber top={topH} months={months} position={inView && monthTotal ? Math.min(1, (start + inView[0]) / monthTotal) : 0} onJump={(month) => void jumpTo(month)} />}
       </main>
 
       {viewer && shown[viewer.index] && (

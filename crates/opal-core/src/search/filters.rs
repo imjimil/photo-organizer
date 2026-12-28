@@ -2,7 +2,7 @@ use super::{Kind, SearchPlan};
 use crate::library::{decode::RAW_EXTENSIONS, is_video, meta::Facts};
 use crate::store::ImageRow;
 
-fn is_kind(rel: &str, kind: Kind) -> bool {
+pub(crate) fn is_kind(rel: &str, kind: Kind) -> bool {
     let path = std::path::Path::new(rel);
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
     match kind {

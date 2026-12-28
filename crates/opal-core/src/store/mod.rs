@@ -1,6 +1,7 @@
 //! SQLite store: sources, images, per-stage status, OCR text (FTS5 trigram) and vectors (sqlite-vec).
 
 pub mod backup;
+mod chapters;
 mod collections;
 mod faces;
 mod fixes;
@@ -17,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+pub use chapters::Chapter;
 pub use faces::{FaceRow, NewFace, Person};
 pub use fts::FtsQuery;
 pub use imports::ImportRow;

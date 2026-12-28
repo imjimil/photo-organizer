@@ -311,6 +311,23 @@ export const mock: Api = {
     }
     return [...counts]
   },
+  async chapters(view) {
+    if (view.kind !== 'all' && view.kind !== 'folder') return []
+    await wait(60)
+    const months = new Map<string, typeof rows>()
+    for (const r of rows) {
+      const d = new Date(r.taken! * 1000)
+      const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      if (!months.has(m)) months.set(m, [])
+      months.get(m)!.push(r)
+    }
+    const places = ['Lisbon', 'Ericeira', null, 'Fanø', 'Trieste', null]
+    return [...months].map(([month, list], i) => {
+      const step = Math.max(1, Math.floor(list.length / 7))
+      const best = [...list.filter((r) => favs.has(r.id)), ...list.filter((_, k) => k % step === 0)]
+      return { month, count: list.length, covers: [...new Set(best)].slice(0, 7).map((r) => card(r)), place: places[i % places.length] }
+    })
+  },
   async page(view, offset, limit, sort) {
     await wait(40)
     const shownRows = rows.filter((r) => !hidden.has(r.id))

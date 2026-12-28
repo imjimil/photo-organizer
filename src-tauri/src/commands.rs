@@ -190,6 +190,25 @@ pub async fn months(engine: Eng<'_>, view: ViewArg) -> Res<Vec<(String, usize)>>
     blocking(move || e.store.months(&view.into()).map_err(s)).await
 }
 
+#[derive(Serialize)]
+pub struct ChapterDto {
+    month: String,
+    count: usize,
+    covers: Vec<Card>,
+    place: Option<String>,
+}
+
+/// The library's months with their best photos, for Years and Months.
+#[tauri::command]
+pub async fn chapters(engine: Eng<'_>, view: ViewArg) -> Res<Vec<ChapterDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let list = e.store.chapters(&view.into(), 7).map_err(s)?;
+        Ok(list.into_iter().map(|c| ChapterDto { month: c.month, count: c.count, covers: c.covers.into_iter().map(|r| card(&e, r)).collect(), place: c.place }).collect())
+    })
+    .await
+}
+
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }

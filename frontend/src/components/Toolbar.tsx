@@ -10,6 +10,10 @@ interface Props {
   query: string
   busy: boolean
   searchRef: Ref<HTMLInputElement>
+  /** Between the title and the controls: Years, Months, All. */
+  center?: ReactNode
+  /** Photo size, where there is a grid. */
+  sizes?: boolean
   zoom: number
   selected: number
   selectionActions: ReactNode
@@ -35,7 +39,7 @@ const drag = isMac ? { 'data-tauri-drag-region': '' } : {}
  * Unified toolbar floating over the grid (content scrolls beneath it). Controls sit in glass groups, as in
  * macOS Photos; while quotes are selected it swaps to the selection's actions.
  */
-export function Toolbar({ searchRef, search = true, settings = true, ...p }: Props) {
+export function Toolbar({ searchRef, sizes = true, search = true, settings = true, ...p }: Props) {
   const selecting = p.selected > 0
   return (
     <header className="toolbar" {...drag}>
@@ -55,6 +59,8 @@ export function Toolbar({ searchRef, search = true, settings = true, ...p }: Pro
         )}
       </div>
 
+      {!selecting && p.center}
+
       {selecting ? (
         <div className="tb-controls" key="controls-sel">
           {p.selectionActions}
@@ -64,14 +70,14 @@ export function Toolbar({ searchRef, search = true, settings = true, ...p }: Pro
         </div>
       ) : (
         <div className="tb-controls" key="controls-view">
-          <div className="glass group" role="group" aria-label="Thumbnail size">
+          {sizes && <div className="glass group" role="group" aria-label="Thumbnail size">
             <button onClick={() => p.onZoom(stepZoom(p.zoom, -1))} disabled={p.zoom <= 0} aria-label="Smaller thumbnails" title={`Smaller (${mod}−)`}>
               <Icon name="minus" />
             </button>
             <button onClick={() => p.onZoom(stepZoom(p.zoom, 1))} disabled={p.zoom >= ZOOM_ROWS.length - 1} aria-label="Larger thumbnails" title={`Larger (${mod}+)`}>
               <Icon name="plus" />
             </button>
-          </div>
+          </div>}
           {(p.onViewOptions || settings) && (
             <div className="glass group">
               {p.onViewOptions && (

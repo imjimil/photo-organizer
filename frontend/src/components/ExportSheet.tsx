@@ -1,22 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type Card, type ExportOptions } from '../api'
 import { aboutSize, exportLabel, QUALITIES, readExportOptions, SIZES } from '../lib/exporting'
+import { Segmented } from './Segmented'
 import { Sheet } from './Sheet'
 
 const OPTIONS_KEY = 'opal.export'
 const DIR_KEY = 'opal.exportDir'
-
-export function Segmented<T>({ label, value, choices, onChange }: { label: string; value: T; choices: readonly (readonly [T, string])[]; onChange: (v: T) => void }) {
-  return (
-    <div className="segmented" role="group" aria-label={label}>
-      {choices.map(([v, text]) => (
-        <button key={text} aria-pressed={v === value} onClick={() => onChange(v)}>
-          {text}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 export function Row({ title, detail, children }: { title: string; detail?: ReactNode; children: ReactNode }) {
   return (

@@ -7,7 +7,7 @@ import { packFacts } from '../lib/packs'
 import { SLIDE_KEY, SLIDE_SECONDS, slidePace } from '../lib/slideshow'
 import type { Layout } from '../lib/layout'
 import { ZOOM_ROWS } from '../lib/zoom'
-import { Segmented } from './ExportSheet'
+import { Segmented } from './Segmented'
 import { Icon, type IconName } from './Icon'
 
 export type Theme = 'system' | 'light' | 'dark'
