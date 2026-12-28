@@ -9,7 +9,7 @@ export function TitleBar({ children }: { children: ReactNode }) {
   return (
     <header className="titlebar" data-tauri-drag-region>
       <div className="titlebar-app" data-tauri-drag-region>
-        <img src="/favicon.svg" alt="" width={16} height={16} draggable={false} />
+        <img src="favicon.svg" alt="" width={16} height={16} draggable={false} />
         <span data-tauri-drag-region>Opal</span>
       </div>
       <div className="titlebar-search">{children}</div>

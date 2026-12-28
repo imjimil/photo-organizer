@@ -3,7 +3,7 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
-## 0.4.0
+## 0.4.1
 
 - **A new library.** Years, Months and All: zoom from a whole life to one afternoon and back, and land where you were.
   Quiet days share a row, so the page is photos, not dates.
@@ -30,6 +30,8 @@ their version.
   offers Update ready · Restart at the foot of the sidebar. App Store and Microsoft Store copies update through
   their store. Your photos never leave your computer.
 - A photo's info now names its place ("Paris, France").
+- A long search no longer pushes the search field off the window, and a new search no longer starts on the last one's
+  photos.
 
 ## 0.3.3
 

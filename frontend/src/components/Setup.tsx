@@ -19,7 +19,7 @@ export function Setup(p: Props) {
   return (
     <div className="center">
       <div className="welcome setup">
-        <img className="glyph" src="/favicon.svg" alt="" draggable={false} />
+        <img className="glyph" src="favicon.svg" alt="" draggable={false} />
         <h2>Search needs a one-time download</h2>
         <p>
           To find photos by the words in them, what they mean and how they look, Opal needs about {gb(total)} of models,

@@ -23,7 +23,7 @@ export function WelcomeSheet({ missingBytes, onContinue }: { missingBytes: numbe
   return (
     <div className="sheet-backdrop welcome-backdrop">
       <div ref={box} className="sheet welcome-sheet" role="dialog" aria-modal="true" aria-labelledby="welcome-title" tabIndex={-1}>
-        <img className="welcome-glyph" src="/favicon.svg" alt="" draggable={false} />
+        <img className="welcome-glyph" src="favicon.svg" alt="" draggable={false} />
         <h1 id="welcome-title">Welcome to Opal</h1>
         <ul>
           {ROWS.map(([icon, title, line], i) => (

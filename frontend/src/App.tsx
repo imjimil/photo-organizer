@@ -771,6 +771,7 @@ export default function App() {
   const onQuery = (q: string) => {
     nav.current++
     setSimilarTo(null)
+    if (!searching) setResult(null) // a new search doesn't start on the last one's photos
     setQuery(q)
     // Clearing a search shows the view under it, so Back must not lead there again.
     if (!q.trim()) setTrail((t) => t.slice(0, t.findLastIndex((x) => x.view !== view) + 1))

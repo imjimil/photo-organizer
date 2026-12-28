@@ -17,7 +17,7 @@ jobs:
         include:
           # Apple Silicon only: ONNX Runtime ships no Intel Mac build with Core ML.
           - os: macos-latest
-            args: --bundles dmg
+            args: --bundles app,dmg # app: the package Macs update themselves from
           - os: windows-latest
             args: --bundles nsis,msi --config src-tauri/tauri.directml.conf.json
           # Experimental: no text reading (Linux has no system OCR).

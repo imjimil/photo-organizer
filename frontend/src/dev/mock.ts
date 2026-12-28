@@ -8,7 +8,8 @@ import { FEELINGS } from '../lib/feelings'
 
 type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
-const data = import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
+// Never in the website's demo: it may be someone's own photos.
+const data = import.meta.env.MODE === 'site' ? {} : import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
 const rows: Row[] = data['./mock-data.json'] ? await data['./mock-data.json']() : []
 const NOW = Math.floor(Date.now() / 1000)
 // `?big` previews a library of 100,000 photos (or `?big=20000`): the sample over and over.
@@ -24,14 +25,29 @@ for (let i = 0, day = 0, n = 0; i < rows.length; n++) {
   day += 1 + (n % 4)
 }
 if (shape) rows.forEach((r, i) => (r.taken = NOW - i * (shape === 'sparse' ? 30.4 * 86_400 : shape === 'busy' ? 1800 : 8)))
+/** The website's demo (src/site) shows its own photos as they are, without this preview's stand-in marks, videos and people. */
+let plain = false
+export function showPlain(own: Row[], favorites: number[], ownAlbums: { name: string; ids: number[] }[]) {
+  plain = true
+  rows.splice(0, rows.length, ...own)
+  for (const x of [favs, ratings, flags, tags, videos, notes]) x.clear()
+  favorites.forEach((id) => favs.add(id))
+  albums = ownAlbums.map((a, i) => ({ id: i + 1, name: a.name, count: 0, cover: null, ids: a.ids }))
+  smart = []
+  importBatches = []
+  dupes = []
+  failed = []
+  people.length = 0
+  status = { running: false, phase: 'idle', done: 0, total: 0, error: null, paused: null }
+}
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
 const ratings = new Map<number, number>(rows.slice(0, 12).map((r, i) => [r.id, (i % 5) + 1]))
 const flags = new Map<number, Flag>([
-  [rows[1].id, 'pick'],
-  [rows[4].id, 'reject'],
+  [rows[1]?.id, 'pick'],
+  [rows[4]?.id, 'reject'],
 ])
-const tags = new Map<number, string[]>([[rows[0].id, ['grief', 'poetry']], [rows[2].id, ['poetry']]])
+const tags = new Map<number, string[]>([[rows[0]?.id, ['grief', 'poetry']], [rows[2]?.id, ['poetry']]])
 let smart: SmartAlbum[] = [{ id: 1, name: 'Five stars', query: '5 stars' }]
 let albums: (Album & { ids: number[] })[] = [
   { id: 1, name: 'Grief', count: 0, cover: null, ids: rows.slice(10, 22).map((r) => r.id) },
@@ -43,7 +59,7 @@ let importBatches: (ImportBatch & { ids: number[] })[] = [
   { id: 2, kind: 'phone', name: 'Jamie’s iPhone', at: NOW - 3600, count: 24, path: '/Users/me/Pictures/Opal/2026/2026-12-12/IMG_0001.HEIC', removable: 24, ids: rows.slice(0, 24).map((r) => r.id) },
   { id: 1, kind: 'photos', name: 'Photos Library', at: NOW - 86400 * 9, count: 40, path: '/Users/me/Pictures/Opal/2025/2025-07-14/IMG_2231.JPG', removable: null, ids: rows.slice(24, 64).map((r) => r.id) },
 ]
-if (shape === 'one') rows.length = 1
+if (shape === 'one') rows.length = Math.min(1, rows.length)
 let importTo: ImportTarget = { path: '/Users/me/Pictures/Opal', label: 'Pictures ▸ Opal', chosen: !location.search.includes('firstimport'), online: true }
 const turns = new Map<number, number>()
 const crops = new Map<number, [number, number, number, number] | null>()
@@ -59,7 +75,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   const crop = crops.get(r.id) ?? null
   if (crop) Object.assign(c, { width: Math.round(c.fullWidth * crop[2]), height: Math.round(c.fullHeight * crop[3]), fullWidth: Math.round(c.fullWidth * crop[2]), fullHeight: Math.round(c.fullHeight * crop[3]) })
   const adjust = adjusts.get(r.id)
-  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), ...(r.id === rows[2]?.id && { raw: '/demo/DSC_0042.NEF' }), ...(r.id === rows[4]?.id && { burst: 4 }), live: r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
+  return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), ...(!plain && r.id === rows[2]?.id && { raw: '/demo/DSC_0042.NEF' }), ...(!plain && r.id === rows[4]?.id && { burst: 4 }), live: !plain && r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
 let status: IndexStatus = { running: true, phase: 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }

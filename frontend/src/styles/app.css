@@ -421,7 +421,7 @@ mark {
 
 .tb-title {
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 0 1000 auto; /* a long title gives way before the controls do */
   margin-right: auto;
   line-height: 1.2;
   pointer-events: none;
@@ -444,6 +444,8 @@ mark {
   color: var(--label-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes title-in {
