@@ -352,6 +352,7 @@ mark {
 
 .content {
   position: relative;
+  overflow: clip; /* a view zooming in or out stays off the sidebar */
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -385,7 +386,8 @@ mark {
   pointer-events: none;
 }
 
-.topbar.scrolled::before {
+.topbar.scrolled::before,
+.content:has(> .stage-ghost) .topbar::before {
   opacity: 1;
 }
 
