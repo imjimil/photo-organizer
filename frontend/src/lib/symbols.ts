@@ -34,6 +34,7 @@ const SF: Record<IconName, string> = {
   calendar: 'calendar',
   hidden: 'eye.slash',
   themes: 'rectangle.3.group',
+  collections: 'square.grid.2x2',
   text: 'textformat',
   download: 'arrow.down.circle',
   export: 'arrow.up.forward.square',

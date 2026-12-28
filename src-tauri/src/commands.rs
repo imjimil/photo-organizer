@@ -26,7 +26,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static
     tauri::async_runtime::spawn_blocking(f).await.map_err(s)?
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     id: i64,
@@ -1497,6 +1497,8 @@ pub struct ThemeDto {
     title: String,
     count: usize,
     cover: Card,
+    /// Its three best matches, the cover first.
+    covers: Vec<Card>,
 }
 
 /// The scenes, moods and subjects that recur in the library, strongest first.
@@ -1505,9 +1507,17 @@ pub async fn themes(engine: Eng<'_>) -> Res<Vec<ThemeDto>> {
     let e = engine.inner().clone();
     blocking(move || {
         let mut out = Vec::new();
-        for t in e.store.themes(&e.themes_basis()).map_err(s)? {
-            if let Some(r) = e.store.image(t.cover).map_err(s)? {
-                out.push(ThemeDto { title: t.title, count: t.count, cover: card(&e, r) });
+        let basis = e.themes_basis();
+        for t in e.store.themes(&basis).map_err(s)? {
+            let mut ids = e.store.theme_images(&basis, &t.title).map_err(s)?;
+            ids.retain(|id| *id != t.cover);
+            ids.insert(0, t.cover);
+            let mut covers = Vec::new();
+            for id in ids.into_iter().take(3) {
+                covers.extend(e.store.image(id).map_err(s)?.map(|r| card(&e, r)));
+            }
+            if let Some(cover) = covers.first().cloned() {
+                out.push(ThemeDto { title: t.title, count: t.count, cover, covers });
             }
         }
         Ok(out)

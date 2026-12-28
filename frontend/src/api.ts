@@ -105,6 +105,7 @@ export type View =
   | { kind: 'memories' }
   | { kind: 'themes' }
   | { kind: 'people' }
+  | { kind: 'collections' }
 
 export type MediaType = 'video' | 'screenshot' | 'raw' | 'pet'
 
@@ -190,6 +191,8 @@ export interface PhotoTheme {
   title: string
   count: number
   cover: Card
+  /** Its three best matches, the cover first. */
+  covers: Card[]
 }
 
 /** A month of the library, with its best photos. */

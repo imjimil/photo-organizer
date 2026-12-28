@@ -500,7 +500,10 @@ export const mock: Api = {
     await wait(80)
     return themeList()
       .filter((t) => !hiddenThemes.has(t.title))
-      .map((t) => ({ title: t.title, count: t.ids.length, cover: card(rows.find((r) => r.id === t.ids[0])!) }))
+      .map((t) => {
+        const covers = t.ids.slice(0, 3).map((id) => card(rows.find((r) => r.id === id)!))
+        return { title: t.title, count: t.ids.length, cover: covers[0], covers }
+      })
       .filter((t) => t.count > 0)
   },
   async themePhotos(title) {

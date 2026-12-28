@@ -58,7 +58,7 @@ export function usePhotos() {
       clear: () => {
         turn.current++
         busy.current = null
-        show({ cards: [], start: 0, more: false, breaks: new Set() })
+        show({ cards: [], start: 0, more: true, breaks: new Set() })
       },
     }
   }, [])

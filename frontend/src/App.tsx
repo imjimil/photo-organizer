@@ -9,7 +9,7 @@ import { Scrubber } from './components/Scrubber'
 import { Icon, type IconName } from './components/Icon'
 import { Menu, type MenuEntry } from './components/Menu'
 import { SettingsSheet, type SettingsPage, type Theme } from './components/SettingsSheet'
-import { Sidebar } from './components/Sidebar'
+import { Sidebar, type Pinned } from './components/Sidebar'
 import { Toolbar } from './components/Toolbar'
 import { TitleBar } from './components/TitleBar'
 import { WindowControls } from './components/WindowControls'
@@ -27,15 +27,10 @@ import { PrintSheet } from './components/PrintSheet'
 import { shareTip } from './lib/exporting'
 import { Welcome } from './components/Welcome'
 import { Setup } from './components/Setup'
-import { Duplicates } from './components/Duplicates'
-import { Places } from './components/Places'
-import { Memories } from './components/Memories'
-import { Themes } from './components/Themes'
 import { WelcomeSheet } from './components/WelcomeSheet'
 import { memoryDates } from './lib/memories'
 import { placeQuery } from './lib/places'
 import { namedLike, personQuery } from './lib/people'
-import { People } from './components/People'
 import { AttentionSheet } from './components/AttentionSheet'
 import { ShortcutsSheet } from './components/ShortcutsSheet'
 import { KEY_COMMANDS, keyLabel, SHORTCUTS, type MenuId } from './lib/shortcuts'
@@ -49,7 +44,12 @@ import { type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
 import { LEVELS, type Level } from './lib/chapters'
 import { offsetOf } from './lib/photoWindow'
-import { chapterAt, showChapter, stage, type Point } from './lib/stage'
+import { chapterAt, pressedAt, showChapter, stage, type Point } from './lib/stage'
+import { readPins, savePins, togglePin, type Pin } from './lib/pins'
+import { CollectionPage, type CollectionKind } from './components/CollectionPage'
+import { Collections } from './components/Collections'
+import { IMPORT_ICON } from './lib/importCopy'
+import { indexState } from './lib/indexState'
 import { Months, Years } from './components/Chapters'
 import { Segmented } from './components/Segmented'
 import { remember } from './lib/recent'
@@ -65,6 +65,27 @@ import { cssMs } from './lib/motion'
 
 /** "1 item", "1,204 items" ("400+ items" while more may load). */
 const count = (n: number, plus = false) => `${n.toLocaleString()}${plus ? '+' : ''} ${n === 1 ? 'item' : 'items'}`
+
+/** Photos shown in place of the view: alike ones, a memory, or someone unnamed (`person`). */
+interface Similar {
+  cards: Card[]
+  title?: string
+  subtitle?: string
+  person?: number
+  theme?: string
+}
+/** Somewhere Back returns to. */
+interface Stop {
+  view: View
+  query: string
+  similarTo: Similar | null
+  result: SearchResult | null
+  top: number
+}
+
+/** Views that show something other than a grid of photos. */
+const PAGES = new Set<View['kind']>(['collections', 'memories', 'themes', 'people', 'places', 'duplicates'])
+const NAMES: Partial<Record<View['kind'], string>> = { all: 'Library', favorites: 'Favorites', recent: 'Recently Added', collections: 'Collections', duplicates: 'Duplicates', hidden: 'Hidden', places: 'Places', memories: 'Memories', themes: 'Themes', people: 'People' }
 
 /** Sidebar width bounds; dragging below SIDEBAR_SNAP collapses it (Finder, Photos). */
 const SIDEBAR_MIN = 190
@@ -191,8 +212,7 @@ export default function App() {
   const [themes, setThemes] = useState<PhotoTheme[] | string | null>(null)
   const [people, setPeople] = useState<Person[] | string | null>(null)
   /** A set of photos shown in place of the view: similar to one photo, or a memory (with its own title). */
-  /** Photos shown in place of the view: alike ones, a memory, or someone unnamed (`person`). */
-  const [similarTo, setSimilarTo] = useState<{ cards: Card[]; title?: string; subtitle?: string; person?: number; theme?: string } | null>(null)
+  const [similarTo, setSimilarTo] = useState<Similar | null>(null)
   const [models, setModels] = useState<ModelStatus | null>(null)
   const [download, setDownload] = useState<{ progress: DownloadEvent | null; running: boolean; error: string | null }>({
     progress: null,
@@ -379,65 +399,26 @@ export default function App() {
 
   /** Reads a view from its start; `again` reads in place what it already shows. */
   const load = useCallback(async (v: View, order: Sort, again = false) => {
-    if (v.kind === 'memories') {
-      let found: Memory[] | string
-      try {
-        found = await api.memories()
-      } catch (e) {
-        found = String(e)
-      }
-      if (viewRef.current.kind !== 'memories') return
+    const read = async <T,>(kind: View['kind'], get: () => Promise<T[]>, set: (list: T[] | string) => void) => {
+      const list = await get().catch((e) => String(e))
+      if (viewRef.current.kind !== kind) return // the user moved on
       clearPhotos()
-      setMemories(found)
-      return
+      set(list)
     }
-    if (v.kind === 'themes') {
-      let found: PhotoTheme[] | string
-      try {
-        found = await api.themes()
-      } catch (e) {
-        found = String(e)
-      }
-      if (viewRef.current.kind !== 'themes') return
-      clearPhotos()
-      setThemes(found)
-      return
-    }
-    if (v.kind === 'people') {
-      let found: Person[] | string
-      try {
-        found = await api.people()
-      } catch (e) {
-        found = String(e)
-      }
-      if (viewRef.current.kind !== 'people') return
-      clearPhotos()
-      setPeople(found)
-      return
-    }
-    if (v.kind === 'places') {
-      let found: City[] | string
-      try {
-        found = await api.places()
-      } catch (e) {
-        found = String(e)
-      }
-      if (viewRef.current.kind !== 'places') return
-      clearPhotos()
-      setPlaces(found)
-      return
-    }
-    if (v.kind === 'duplicates') {
-      let groups: DupGroup[] | string
-      try {
-        groups = await api.duplicates()
-      } catch (e) {
-        groups = String(e)
-      }
-      if (viewRef.current.kind !== 'duplicates') return // the user moved on while groups were computed
-      clearPhotos()
-      setDupes(groups)
-      return
+    switch (v.kind) {
+      case 'memories':
+        return read(v.kind, api.memories, setMemories)
+      case 'themes':
+        return read(v.kind, api.themes, setThemes)
+      case 'people':
+        return read(v.kind, api.people, setPeople)
+      case 'places':
+        return read(v.kind, api.places, setPlaces)
+      case 'duplicates':
+        return read(v.kind, api.duplicates, setDupes)
+      case 'collections':
+        await Promise.all([read(v.kind, api.memories, setMemories), read(v.kind, api.people, setPeople), read(v.kind, api.places, setPlaces), read(v.kind, api.themes, setThemes)])
+        return
     }
     await (again ? refreshPhotos(v, order) : openPhotos(v, order))
   }, [clearPhotos, openPhotos, refreshPhotos])
@@ -489,7 +470,7 @@ export default function App() {
   }, [view, sort, load])
 
   // New images appear while indexing.
-  const photoGrid = !searching && !viewer && view.kind !== 'duplicates' && view.kind !== 'places' && view.kind !== 'memories' && view.kind !== 'themes' && view.kind !== 'people'
+  const photoGrid = !searching && !viewer && !PAGES.has(view.kind)
   const live = useRef(photoGrid)
   useEffect(() => {
     live.current = photoGrid
@@ -611,6 +592,9 @@ export default function App() {
     setScrollTo((s) => ({ index: viewing, seq: (s?.seq ?? 0) + 1 }))
   }, [viewing, inView])
 
+  /** A search whose results are on screen already. */
+  const ready = useRef<string | null>(null)
+
   // Search as you type (newest query wins); filter chips add engine operators.
   const sent = useMemo(() => {
     const q = query.trim()
@@ -622,6 +606,10 @@ export default function App() {
   useEffect(() => {
     const id = ++seq.current
     if (!sent) return
+    if (ready.current === sent) {
+      ready.current = null
+      return
+    }
     const t = window.setTimeout(async () => {
       setBusy(true)
       try {
@@ -702,24 +690,72 @@ export default function App() {
   }, [])
 
   /** Typing a search leaves Similar. */
+  /** Where Back goes: what was on screen before each thing opened from Collections or one of its pages. */
+  const [trail, setTrail] = useState<Stop[]>([])
+  const entering = useRef<Stop[] | null>(null)
+  /** Opens something from a collection: the content zooms into it, and Back returns to where it was. */
+  const enter = async (open: () => void | Promise<void>) => {
+    entering.current = [...trail, { view, query, similarTo, result, top: scroller.current?.scrollTop ?? 0 }]
+    try {
+      await open()
+    } finally {
+      entering.current = null
+    }
+  }
+  /** Changes what the content shows; `enter` says whether that is a zoom. */
+  const show = (update: () => void) => {
+    const next = entering.current
+    const sc = scroller.current
+    if (!next || !sc) {
+      setTrail([])
+      return update()
+    }
+    stage(sc, 'in', pressedAt(), () => {
+      flushSync(() => {
+        update()
+        setTrail(next)
+      })
+      sc.scrollTop = 0
+    })
+  }
+  const back = () => {
+    const to = trail[trail.length - 1]
+    const sc = scroller.current
+    if (!to || !sc) return
+    stage(sc, 'out', null, () => {
+      flushSync(() => {
+        if (to.query.trim() !== query.trim()) ready.current = to.query.trim()
+        setQuery(to.query)
+        setResult(to.result)
+        setSimilarTo(to.similarTo)
+        setSelection(new Set())
+        setView(to.view)
+        setTrail(trail.slice(0, -1))
+      })
+      sc.scrollTop = to.top
+    })
+  }
+
   const onQuery = (q: string) => {
     setSimilarTo(null)
     setQuery(q)
+    // Clearing a search shows the view under it, so Back must not lead there again.
+    if (!q.trim()) setTrail((t) => t.slice(0, t.findLastIndex((x) => x.view !== view) + 1))
   }
 
   const goTo = (v: View) => {
-    setLevel('all')
-    if (JSON.stringify(v) !== JSON.stringify(view)) setChapters(null)
-    setSimilarTo(null)
-    if (v.kind === 'duplicates') setDupes(null)
-    if (v.kind === 'places') setPlaces(null)
-    if (v.kind === 'memories') setMemories(null)
-    if (v.kind === 'people') setPeople(null)
-    setQuery('')
-    setSelection(new Set())
-    setFilter('all')
-    setFolderFilter(null)
-    setView(v)
+    seq.current++ // a search still on its way must not open over it
+    show(() => {
+      setLevel('all')
+      if (JSON.stringify(v) !== JSON.stringify(view)) setChapters(null)
+      setSimilarTo(null)
+      if (v.kind === 'duplicates') setDupes(null)
+      setQuery('')
+      setSelection(new Set())
+      setFilter('all')
+      setFolderFilter(null)
+      setView(v)
+    })
   }
 
   /** Pushes something to undo and says what was done: after a change to several items the toast offers Undo. */
@@ -1114,13 +1150,18 @@ export default function App() {
     )
   }
 
+  const showSet = (set: Similar) =>
+    show(() => {
+      setSelection(new Set())
+      setSimilarTo(set)
+    })
+
   /** A named person's photos are a search the user can refine; someone unnamed shows as a set. */
   const openPerson = async (p: { id: number; name: string | null }) => {
     setViewer(null)
     if (p.name) return openSmartAlbum({ id: -1, name: p.name, query: personQuery(p.name) })
-    const shown = await api.personPhotos(p.id)
-    setSelection(new Set())
-    setSimilarTo({ cards: shown, title: 'Unnamed person', subtitle: `${count(shown.length)} · Name them in People`, person: p.id })
+    const cards = await api.personPhotos(p.id)
+    showSet({ cards, title: 'Unnamed person', subtitle: `${count(cards.length)} · Name them in People`, person: p.id })
   }
 
   const namePerson = async (p: Person, name: string) => {
@@ -1184,15 +1225,13 @@ export default function App() {
   }
 
   const openMemory = async (m: Memory) => {
-    const shown = await api.cards(m.ids)
-    setSelection(new Set())
-    setSimilarTo({ cards: shown, title: m.title, subtitle: `${memoryDates(m)} · ${count(shown.length)}` })
+    const cards = await api.cards(m.ids)
+    showSet({ cards, title: m.title, subtitle: `${memoryDates(m)} · ${count(cards.length)}` })
   }
 
   const openTheme = async (t: PhotoTheme) => {
-    const shown = await api.themePhotos(t.title)
-    setSelection(new Set())
-    setSimilarTo({ cards: shown, title: t.title, subtitle: count(shown.length), theme: t.title })
+    const cards = await api.themePhotos(t.title)
+    showSet({ cards, title: t.title, subtitle: count(cards.length), theme: t.title })
   }
 
   /** The open theme as a real album: the user's to keep, name and change; the theme goes on as it is. */
@@ -1240,12 +1279,27 @@ export default function App() {
       ],
     })
 
-  const openSmartAlbum = (a: SmartAlbum) => {
-    setSimilarTo(null)
-    setSelection(new Set())
-    setFilter('all')
-    setFolderFilter(null)
-    setQuery(a.query)
+  /** Shows a search the user picked by name. Its photos are found first, so it opens on them, not on an empty page. */
+  const openSmartAlbum = async (a: SmartAlbum) => {
+    const q = a.query.trim()
+    const id = ++seq.current
+    setBusy(true)
+    const r = await api.search(q, 300).catch(() => null) // the search runs again on failing, and says what is wrong
+    if (id !== seq.current) return
+    setBusy(false)
+    show(() => {
+      setSimilarTo(null)
+      setSelection(new Set())
+      setFilter('all')
+      setFolderFilter(null)
+      if (r) {
+        if (q !== sent) ready.current = q
+        setResult(r)
+        setWeakerToo(false)
+        setSearchError(null)
+      }
+      setQuery(q)
+    })
   }
 
   const saveSmartAlbum = async () => {
@@ -1457,6 +1511,9 @@ export default function App() {
       case 'view-themes':
         nav({ kind: 'themes' })
         break
+      case 'view-collections':
+        nav({ kind: 'collections' })
+        break
       case 'view-people':
         nav({ kind: 'people' })
         break
@@ -1513,6 +1570,7 @@ export default function App() {
       go('Library', 'photos', { kind: 'all' }, 'view-all'),
       go('Favorites', 'heart', { kind: 'favorites' }, 'view-favorites'),
       go('Recently Added', 'clock', { kind: 'recent' }, 'view-recent'),
+      go('Collections', 'collections', { kind: 'collections' }, 'view-collections'),
       go('Duplicates', 'copy', { kind: 'duplicates' }, 'view-duplicates'),
       go('Places', 'pin', { kind: 'places' }, 'view-places'),
       go('Memories', 'calendar', { kind: 'memories' }, 'view-memories'),
@@ -1564,6 +1622,7 @@ export default function App() {
       else if (isMac ? e.metaKey && e.ctrlKey && e.key.toLowerCase() === 's' : e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'b') command('sidebar')
       else if (cmd && e.key === 'a' && !typing) setSelection(new Set(shown.map((c) => c.id)))
       else if (e.key === 'Escape' && selection.size && !typing) setSelection(new Set())
+      else if (e.key === 'Escape' && trail.length && !typing) back()
       else if (e.key === 'Escape' && similarTo && !typing) setSimilarTo(null)
       else if (!cmd && !e.altKey && !typing && markTarget().length && markFor(e.key, markTarget()[0].rating ?? 0)) {
         const targets = markTarget()
@@ -1590,35 +1649,65 @@ export default function App() {
   const terms = useMemo(() => termsOf(query, result?.exact ?? []), [query, result])
   const openImport = view.kind === 'import' ? (importBatches.find((b) => b.id === view.id) ?? null) : null
   const viewName =
-    view.kind === 'all'
-      ? 'Library'
-      : view.kind === 'favorites'
-        ? 'Favorites'
-        : view.kind === 'recent'
-          ? 'Recently Added'
-          : view.kind === 'duplicates'
-            ? 'Duplicates'
-            : view.kind === 'hidden'
-            ? 'Hidden'
-            : view.kind === 'places'
-            ? 'Places'
-            : view.kind === 'memories'
-            ? 'Memories'
-            : view.kind === 'themes'
-            ? 'Themes'
-            : view.kind === 'people'
-            ? 'People'
-            : view.kind === 'album'
-              ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
-              : view.kind === 'import'
-                ? (openImport?.name ?? 'Import')
-                : (sources?.find((s) => s.id === view.id)?.name ?? 'Folder')
+    NAMES[view.kind] ??
+    (view.kind === 'album'
+      ? (albums.find((a) => a.id === view.id)?.name ?? 'Album')
+      : view.kind === 'import'
+        ? (openImport?.name ?? 'Import')
+        : (view.kind === 'folder' && sources?.find((s) => s.id === view.id)?.name) || 'Folder')
   /** The city whose photos are showing (opened from Places). */
   const openCity = searching && Array.isArray(places) ? (places.find((c) => placeQuery(c) === query.trim()) ?? null) : null
   /** The named person whose photos are showing (opened from People). */
   const openNamed = searching && Array.isArray(people) ? (people.find((p) => p.name !== null && personQuery(p.name) === query.trim()) ?? null) : null
   const openPersonId = similarTo ? (similarTo.person ?? null) : (openNamed?.id ?? null)
   const openType = searching ? (media.find(([t]) => MEDIA[t].query === query.trim())?.[0] ?? null) : null
+  // ---------- kept in the sidebar ----------
+
+  const [pins, setPins] = useState(() => readPins(localStorage))
+  const pinOrUnpin = (pin: Pin) => {
+    const next = togglePin(pins, pin)
+    savePins(localStorage, next)
+    setPins(next)
+  }
+  const pinEntry = (pin: Pin) => ({ label: pins.includes(pin) ? 'Remove from Sidebar' : 'Show in Sidebar', icon: 'sidebar' as const, run: () => pinOrUnpin(pin) })
+  const importMenu = (b: ImportBatch, e: MouseEvent) =>
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      entries: [
+        { label: 'Rename', icon: 'pencil', run: () => setRenamingImport(b.id) },
+        ...(b.path ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(b.path!).catch((err) => toast(String(err))) }] : []),
+        pinEntry(`import:${b.id}`),
+        'separator',
+        { label: b.removable ? 'Remove Import…' : 'Remove from Imports…', icon: 'trash', danger: true, run: () => void removeImport(b) },
+      ],
+    })
+  const openCityPhotos = (c: City) => openSmartAlbum({ id: -1, name: c.city, query: placeQuery(c) })
+  const openMediaType = (t: MediaType) => openSmartAlbum({ id: -1, name: MEDIA[t].label, query: MEDIA[t].query })
+  /** What is pinned and still there: a tag nobody uses now comes back with its next photo. */
+  const pinned = pins.flatMap((pin): Pinned[] => {
+    const menu = (e: MouseEvent) => setMenu({ x: e.clientX, y: e.clientY, entries: [pinEntry(pin)] })
+    const [kind, id] = [pin.split(':')[0], pin.slice(pin.indexOf(':') + 1)]
+    if (kind === 'media') {
+      const m = media.find(([t]) => t === id)
+      return m ? [{ key: pin, icon: MEDIA[m[0]].icon, label: MEDIA[m[0]].label, count: m[1], on: !similarTo && openType === m[0], onOpen: () => void openMediaType(m[0]), onMenu: menu }] : []
+    }
+    if (kind === 'tag') {
+      const t = tags.find(([x]) => x === id)
+      return t ? [{ key: pin, icon: 'tag', label: t[0], count: t[1], on: !similarTo && openTagged === t[0], onOpen: () => void openTag(t[0]), onMenu: menu }] : []
+    }
+    if (kind === 'import') {
+      const b = importBatches.find((x) => String(x.id) === id)
+      const naming = !!b && renamingImport === b.id && view.kind !== 'collections'
+      return b ? [{ key: pin, icon: IMPORT_ICON[b.kind], label: b.name, count: b.count, on: !searching && view.kind === 'import' && view.id === b.id, onOpen: () => goTo({ kind: 'import', id: b.id }), onMenu: (e) => importMenu(b, e), onRename: naming ? (name) => void renameImport(b.id, name) : undefined }] : []
+    }
+    const page = kind as CollectionKind | 'hidden'
+    if (page === 'hidden' && !overview?.hidden) return []
+    const icon = ({ people: 'person', places: 'pin', memories: 'calendar', themes: 'themes', duplicates: 'copy', hidden: 'hidden' } as const)[page]
+    return [{ key: pin, icon, label: NAMES[page]!, count: page === 'hidden' ? overview?.hidden : undefined, on: !searching && view.kind === page, onOpen: () => goTo({ kind: page }), onMenu: menu }]
+  })
+
+
   const title = similarTo ? (similarTo.title ?? 'Similar') : openType ? MEDIA[openType].label : openSmart ? openSmart.name : openTagged ? `#${openTagged}` : openCity ? openCity.city : openNamed ? (openNamed.name ?? 'Person') : searching ? 'Results' : viewName
   const shownRange = grouped && inView && shown[inView[0]] && shown[inView[1]] ? [dateOf(shown[inView[1]]), dateOf(shown[inView[0]])] : null
   const subtitle = similarTo
@@ -1635,6 +1724,8 @@ export default function App() {
       : 'Searching…'
     : at !== 'all'
     ? [...new Set([months[months.length - 1][0], months[0][0]].map((m) => m.slice(0, 4)))].join(' – ')
+    : view.kind === 'collections'
+    ? ''
     : view.kind === 'duplicates'
       ? Array.isArray(dupes)
         ? `${dupes.length.toLocaleString()} ${dupes.length === 1 ? 'group' : 'groups'}`
@@ -1691,7 +1782,7 @@ export default function App() {
         compact={!isMac && !side.open}
         onSettings={isMac ? undefined : () => setSettings(true)}
         view={view}
-        themes={Array.isArray(themes) ? themes.length : 0}
+        pinned={pinned}
         searching={searching}
         overview={overview}
         eta={eta}
@@ -1708,13 +1799,7 @@ export default function App() {
         smartAlbums={smartAlbums}
         openSmart={similarTo ? null : (openSmart?.id ?? null)}
         renamingSmart={renamingSmart}
-        onSmart={openSmartAlbum}
-        media={media}
-        openMedia={similarTo ? null : openType}
-        onMedia={(t) => openSmartAlbum({ id: -1, name: MEDIA[t].label, query: MEDIA[t].query })}
-        tags={tags}
-        openTag={similarTo ? null : openTagged}
-        onTag={openTag}
+        onSmart={(a) => void openSmartAlbum(a)}
         onRenameSmart={(id, name) => void onRenameSmart(id, name)}
         onStartRenameSmart={setRenamingSmart}
         onSmartMenu={(a, e) =>
@@ -1724,22 +1809,6 @@ export default function App() {
             entries: [
               { label: 'Rename', icon: 'pencil', run: () => setRenamingSmart(a.id) },
               { label: 'Delete Smart Album…', icon: 'trash', danger: true, run: () => void deleteSmartAlbum(a) },
-            ],
-          })
-        }
-        imports={importBatches}
-        renamingImport={renamingImport}
-        onRenameImport={(id, name) => void renameImport(id, name)}
-        onStartRenameImport={setRenamingImport}
-        onImportMenu={(b, e) =>
-          setMenu({
-            x: e.clientX,
-            y: e.clientY,
-            entries: [
-              { label: 'Rename', icon: 'pencil', run: () => setRenamingImport(b.id) },
-              ...(b.path ? [{ label: revealLabel, icon: 'reveal' as const, run: () => api.reveal(b.path!).catch((err) => toast(String(err))) }] : []),
-              'separator',
-              { label: b.removable ? 'Remove Import…' : 'Remove from Imports…', icon: 'trash', danger: true, run: () => void removeImport(b) },
             ],
           })
         }
@@ -1824,9 +1893,9 @@ export default function App() {
           zoom={zoom}
           selected={selection.size}
           onQuery={onQuery}
-          onBack={similarTo ? () => setSimilarTo(null) : undefined}
+          onBack={trail.length ? back : similarTo ? () => setSimilarTo(null) : undefined}
           onViewOptions={
-            at !== 'all' || searching || similarTo || view.kind === 'duplicates' || view.kind === 'places' || view.kind === 'memories' || view.kind === 'people'
+            at !== 'all' || searching || similarTo || (PAGES.has(view.kind) && view.kind !== 'themes')
               ? undefined
               : view.kind === 'themes'
               ? (r) =>
@@ -1878,7 +1947,7 @@ export default function App() {
               <Segmented label="Look at the library by" value={at} choices={[['years', 'Years'], ['months', 'Months'], ['all', 'All']] as const} onChange={(l) => void goLevel(l)} />
             ) : undefined
           }
-          sizes={at === 'all'}
+          sizes={at === 'all' && !(PAGES.has(view.kind) && ownPhotos)}
           onCommit={remember}
           search={isMac}
           settings={isMac}
@@ -2022,106 +2091,55 @@ export default function App() {
               onDownload={startDownload}
               onCancel={() => void api.cancelDownload()}
             />
-          ) : view.kind === 'memories' && !searching && !similarTo ? (
-            memories === null ? (
-              <div className="nothing">
-                <p>Looking back…</p>
-              </div>
-            ) : typeof memories === 'string' ? (
-              <div className="nothing">
-                <h2>Couldn’t gather memories</h2>
-                <p>{memories}</p>
-              </div>
-            ) : memories.length === 0 ? (
-              <div className="nothing">
-                <h2>No memories yet</h2>
-                <p>Photos from this week in past years, and trips away from home, gather here. Opal reads when and where each photo was taken.</p>
-              </div>
-            ) : (
-              <Memories memories={memories} onOpen={(m) => void openMemory(m)} />
-            )
-          ) : view.kind === 'themes' && !searching && !similarTo ? (
-            themes === null ? (
-              <div className="nothing">
-                <p>Gathering themes…</p>
-              </div>
-            ) : typeof themes === 'string' ? (
-              <div className="nothing">
-                <h2>Couldn’t gather themes</h2>
-                <p>{themes}</p>
-              </div>
-            ) : themes.length === 0 ? (
-              <div className="nothing">
-                <h2>No themes yet</h2>
-                <p>
-                  {models && !models.ready
-                    ? 'Themes appear once Opal has looked at your photos. That needs the one-time model download.'
-                    : status.running
-                      ? 'Opal is still looking through your photos. Themes appear when it finishes.'
-                      : 'A theme is a scene, mood or subject that recurs in at least six photos, like golden hour, your dog, or quotes about home. Add more photos and they gather here.'}
-                </p>
-              </div>
-            ) : (
-              <Themes themes={themes} onOpen={(t) => void openTheme(t)} onMenu={themeMenu} />
-            )
-          ) : view.kind === 'people' && !searching && !similarTo ? (
-            people === null ? (
-              <div className="nothing">
-                <p>Finding people…</p>
-              </div>
-            ) : typeof people === 'string' ? (
-              <div className="nothing">
-                <h2>Couldn’t gather people</h2>
-                <p>{people}</p>
-              </div>
-            ) : people.length === 0 ? (
-              <div className="nothing">
-                <h2>No people yet</h2>
-                <p>
-                  {status.running
-                    ? 'Faces are grouped into people as your photos are looked at. Someone shows up once they are in three or more photos.'
-                    : 'Someone shows up here once they are in three or more photos. Faces are found and grouped on this Mac or PC (People can be turned off in Settings).'}
-                </p>
-              </div>
-            ) : (
-              <People people={people} onOpen={(p) => void openPerson(p)} onName={(p, n) => void namePerson(p, n)} onMenu={personMenu} />
-            )
-          ) : view.kind === 'places' && !searching && !similarTo ? (
-            places === null ? (
-              <div className="nothing">
-                <p>Finding places…</p>
-              </div>
-            ) : typeof places === 'string' ? (
-              <div className="nothing">
-                <h2>Couldn’t read places</h2>
-                <p>{places}</p>
-              </div>
-            ) : places.length === 0 ? (
-              <div className="nothing">
-                <h2>No places yet</h2>
-                <p>Photos with a location (most phone photos have one) show up here on a map, by country and city.</p>
-              </div>
-            ) : (
-              <Places cities={places} onOpen={(c) => openSmartAlbum({ id: -1, name: c.city, query: placeQuery(c) })} />
-            )
-          ) : view.kind === 'duplicates' && !searching && !similarTo ? (
-            dupes === null ? (
-              <div className="nothing">
-                <p>Looking for duplicates…</p>
-              </div>
-            ) : typeof dupes === 'string' ? (
-              <div className="nothing">
-                <h2>Couldn’t check for duplicates</h2>
-                <p>{dupes}</p>
-              </div>
-            ) : dupes.length === 0 ? (
-              <div className="nothing">
-                <h2>No duplicates</h2>
-                <p>Everything in your library appears once.{status.running && ' Items still being indexed are checked when they finish.'}</p>
-              </div>
-            ) : (
-              <Duplicates key={dupes.map((g) => g.cards.map((c) => c.id).join()).join()} groups={dupes} onTrash={trashDuplicates} />
-            )
+          ) : view.kind === 'collections' && ownPhotos ? (
+            <Collections
+              memories={memories}
+              people={people}
+              places={places}
+              themes={themes}
+              media={media}
+              imports={importBatches}
+              tags={tags}
+              duplicates={Array.isArray(dupes) ? dupes.length : null}
+              hidden={overview?.hidden ?? 0}
+              failed={overview ? indexState(overview).failed : 0}
+              pins={pins}
+              renamingImport={renamingImport}
+              onPage={(kind) => void enter(() => goTo({ kind }))}
+              onMemory={(m) => void enter(() => openMemory(m))}
+              onPerson={(p) => void enter(() => openPerson(p))}
+              onPersonMenu={personMenu}
+              onPlace={(c) => void enter(() => openCityPhotos(c))}
+              onTheme={(t) => void enter(() => openTheme(t))}
+              onThemeMenu={themeMenu}
+              onMedia={(t) => void enter(() => openMediaType(t))}
+              onTag={(t) => void enter(() => openTag(t))}
+              onImport={(b) => void enter(() => goTo({ kind: 'import', id: b.id }))}
+              onImportMenu={importMenu}
+              onRenameImport={(id, name) => void renameImport(id, name)}
+              onAttention={openAttention}
+              onPin={pinOrUnpin}
+              onPinMenu={(pin, e) => setMenu({ x: e.clientX, y: e.clientY, entries: [pinEntry(pin)] })}
+            />
+          ) : PAGES.has(view.kind) && ownPhotos ? (
+            <CollectionPage
+              kind={view.kind as CollectionKind}
+              memories={memories}
+              themes={themes}
+              people={people}
+              places={places}
+              duplicates={dupes}
+              indexing={status.running}
+              noModels={!!models && !models.ready}
+              onMemory={(m) => void enter(() => openMemory(m))}
+              onTheme={(t) => void enter(() => openTheme(t))}
+              onThemeMenu={themeMenu}
+              onPerson={(p) => void enter(() => openPerson(p))}
+              onNamePerson={(p, n) => void namePerson(p, n)}
+              onPersonMenu={personMenu}
+              onPlace={(c) => void enter(() => openCityPhotos(c))}
+              onTrash={trashDuplicates}
+            />
           ) : similarTo && similarTo.cards.length === 0 && !similarTo.title ? (
             <div className="nothing">
               <h2>Nothing similar yet</h2>

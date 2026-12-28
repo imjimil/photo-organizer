@@ -54,7 +54,7 @@ export function Toolbar({ searchRef, sizes = true, search = true, settings = tru
         ) : (
           <>
             <h1>{p.title}</h1>
-            <p>{p.subtitle}</p>
+            {p.subtitle && <p>{p.subtitle}</p>}
           </>
         )}
       </div>

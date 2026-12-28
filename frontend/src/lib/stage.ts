@@ -5,6 +5,11 @@ export interface Point {
   y: number
 }
 
+let pressed: { at: Point; when: number } | null = null
+if (typeof window !== 'undefined') window.addEventListener('pointerdown', (e) => (pressed = { at: { x: e.clientX, y: e.clientY }, when: e.timeStamp }), { capture: true, passive: true })
+/** Where the pointer went down to start what is happening now; null when it came from the keyboard. */
+export const pressedAt = (): Point | null => (pressed && performance.now() - pressed.when < 1500 ? pressed.at : null)
+
 /**
  * Changes what the scroller shows as one zoom: going in, the old view grows past you out of `at` (the point clicked,
  * else the middle) and the new one comes up behind it; going out, the reverse. The old view is a copy, laid over the
