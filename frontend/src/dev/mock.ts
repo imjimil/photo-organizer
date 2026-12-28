@@ -14,6 +14,8 @@ const NOW = Math.floor(Date.now() / 1000)
 // `?big` previews a library of 100,000 photos (or `?big=20000`): the sample over and over.
 const big = new URLSearchParams(location.search).get('big')
 if (big !== null) for (let i = rows.length, n = +big || 100_000, m = rows.length; m && i < n; i++) rows.push({ ...rows[i % m], id: 1_000_000 + i })
+// `?shape=one|sparse|day`: one photo, one a month for decades, or all on one day.
+const shape = new URLSearchParams(location.search).get('shape')
 // Capture dates as real libraries have them: mostly a photo or two a day with gaps, now and then a full day.
 const PER_DAY = [1, 2, 1, 1, 2, 1, 1, 2, 9, 1, 2, 1, 3, 1, 2, 2, 1, 26, 2, 1, 3, 1, 1, 1]
 for (let i = 0, day = 0, n = 0; i < rows.length; n++) {
@@ -21,6 +23,7 @@ for (let i = 0, day = 0, n = 0; i < rows.length; n++) {
   for (let k = 0; k < count && i < rows.length; k++, i++) rows[i].taken = NOW - day * 86_400 - k * 420
   day += 1 + (n % 4)
 }
+if (shape) rows.forEach((r, i) => (r.taken = shape === 'sparse' ? NOW - i * 30.4 * 86_400 : NOW - i * 8))
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
 const ratings = new Map<number, number>(rows.slice(0, 12).map((r, i) => [r.id, (i % 5) + 1]))
@@ -40,6 +43,7 @@ let importBatches: (ImportBatch & { ids: number[] })[] = [
   { id: 2, kind: 'phone', name: 'Jamie’s iPhone', at: NOW - 3600, count: 24, path: '/Users/me/Pictures/Opal/2026/2026-12-12/IMG_0001.HEIC', removable: 24, ids: rows.slice(0, 24).map((r) => r.id) },
   { id: 1, kind: 'photos', name: 'Photos Library', at: NOW - 86400 * 9, count: 40, path: '/Users/me/Pictures/Opal/2025/2025-07-14/IMG_2231.JPG', removable: null, ids: rows.slice(24, 64).map((r) => r.id) },
 ]
+if (shape === 'one') rows.length = 1
 let importTo: ImportTarget = { path: '/Users/me/Pictures/Opal', label: 'Pictures ▸ Opal', chosen: !location.search.includes('firstimport'), online: true }
 const turns = new Map<number, number>()
 const crops = new Map<number, [number, number, number, number] | null>()
