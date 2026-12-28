@@ -1355,7 +1355,7 @@ mark {
   top: 2px;
   bottom: 2px;
   border-radius: 5px;
-  background: var(--control);
+  background: var(--segment);
   box-shadow: 0 0.5px 2px rgb(0 0 0 / 0.2);
 }
 

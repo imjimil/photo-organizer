@@ -10,6 +10,7 @@
   --fill: rgb(0 0 0 / 0.05);
   --fill-2: rgb(0 0 0 / 0.09);
   --control: #ffffff;
+  --segment: var(--control);
   --field: rgb(0 0 0 / 0.055);
   --tile-bg: rgb(0 0 0 / 0.04);
   --tile-edge: rgb(0 0 0 / 0.07);
@@ -82,6 +83,7 @@
     --fill: rgb(255 255 255 / 0.06);
     --fill-2: rgb(255 255 255 / 0.11);
     --control: #3a3a3c;
+    --segment: #636366;
     --field: rgb(255 255 255 / 0.07);
     --tile-bg: rgb(255 255 255 / 0.05);
     --tile-edge: rgb(255 255 255 / 0.06);
@@ -117,6 +119,7 @@
   --fill: rgb(255 255 255 / 0.06);
   --fill-2: rgb(255 255 255 / 0.11);
   --control: #3a3a3c;
+  --segment: #636366;
   --field: rgb(255 255 255 / 0.07);
   --tile-bg: rgb(255 255 255 / 0.05);
   --tile-edge: rgb(255 255 255 / 0.06);
