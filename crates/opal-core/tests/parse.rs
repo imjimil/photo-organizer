@@ -124,3 +124,22 @@ fn serializes_compatible_with_frontend() {
     assert_eq!(v["mode"], "vibe");
     assert_eq!(v["match"], "balanced");
 }
+
+/// Every filter the search page writes (`frontend/src/lib/filters.ts`, `components/Filters.tsx`) is one this reads.
+#[test]
+fn the_filters_the_search_page_writes_are_understood() {
+    let p = parse(r#"beach person:"Maya O'Neil" place:"Paris, FR" from 2024 videos in:"Family Photos""#);
+    assert_eq!((p.meaning_text.as_str(), p.exact_phrases.len()), ("beach", 0));
+    assert_eq!(p.people, ["Maya O'Neil"]);
+    assert!(p.place.is_some());
+    assert_eq!((p.date_after.as_deref(), p.date_before.as_deref()), (Some("2024-01-01"), Some("2025-01-01")));
+    assert_eq!(p.kinds, [opal_core::search::Kind::Video]);
+    assert_eq!(p.include_folders, ["Family Photos"]);
+    assert_eq!(parse(r#"-in:"Old scans""#).exclude_folders, ["Old scans"]);
+    assert_eq!(parse("beach August 2024").date_after.as_deref(), Some("2024-08-01"));
+    for kind in ["videos", "screenshots", "raw", "pets"] {
+        let p = parse(&format!("beach {kind}"));
+        assert_eq!((p.meaning_text.as_str(), p.kinds.len()), ("beach", 1), "{kind}");
+    }
+    assert_eq!((parse("beach has:text").has_text, parse("beach type:visual").has_text), (Some(true), Some(false)));
+}

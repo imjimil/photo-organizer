@@ -21,6 +21,7 @@ export type MenuId =
   | 'view-memories'
   | 'view-people'
   | 'view-themes'
+  | 'view-collections'
   | 'shortcuts'
   | 'welcome'
   | 'sidebar'
@@ -61,6 +62,7 @@ export const SHORTCUTS: Shortcut[] = [
   { context: 'Library', keys: 'Mod+6', label: 'Memories', menu: 'view-memories' },
   { context: 'Library', keys: 'Mod+7', label: 'People', menu: 'view-people' },
   { context: 'Library', keys: 'Mod+8', label: 'Themes', menu: 'view-themes' },
+  { context: 'Library', keys: 'Mod+9', label: 'Collections', menu: 'view-collections' },
   { context: 'Library', keys: 'Mod+=', label: 'Larger Thumbnails', menu: 'zoom-in' },
   { context: 'Library', keys: 'Mod+-', label: 'Smaller Thumbnails', menu: 'zoom-out' },
   { context: 'Library', keys: 'Mod+A', label: 'Select All (or drag across photos)' },
@@ -112,6 +114,7 @@ export const KEY_COMMANDS: Record<string, MenuId> = {
   '6': 'view-memories',
   '7': 'view-people',
   '8': 'view-themes',
+  '9': 'view-collections',
   I: 'import', // Mod+Shift+I: Shift makes the key a capital
   E: 'export',
   '/': 'shortcuts',

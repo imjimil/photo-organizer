@@ -123,6 +123,8 @@ pub fn run() {
             commands::open_default,
             commands::open_takeout,
             commands::months,
+            commands::chapters,
+            commands::position,
             commands::text_lines,
             commands::set_model_pack,
             commands::remove_model_pack,

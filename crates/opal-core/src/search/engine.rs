@@ -230,14 +230,16 @@ pub fn filter_only(store: &Store, plan: &SearchPlan, limit: usize) -> Result<Vec
 /// The first `limit` of `rows` that pass the plan's filters, in order. Reads only what the plan asks about.
 fn passing(store: &Store, plan: &SearchPlan, rows: Vec<ImageRow>, limit: usize) -> Result<Vec<ImageRow>> {
     let mut out = Vec::new();
+    let sources = if plan.include_folders.is_empty() && plan.exclude_folders.is_empty() { vec![] } else { store.list_sources()? };
     for row in rows {
         let h = &row.file.content_hash;
+        let source = sources.iter().find(|s| s.id == row.file.source_id).map_or("", |s| s.name.as_str());
         let text = if plan.has_text.is_some() || !plan.exclude_words.is_empty() { store.ocr_text(h)?.unwrap_or_default() } else { String::new() };
         let facts = if plan.camera.is_some() || plan.place.is_some() { store.facts(h)? } else { None };
         let tags = if plan.tags.is_empty() { vec![] } else { store.tags_for(h)? };
         let people = if plan.people.is_empty() { vec![] } else { store.people_in(h)? };
         let pet = plan.kinds.contains(&Kind::Pet) && store.pet_of(h)?.is_some();
-        if passes(plan, &row, &text, facts.as_ref(), &tags, &people, pet) {
+        if passes(plan, &row, &text, source, facts.as_ref(), &tags, &people, pet) {
             out.push(row);
             if out.len() == limit {
                 break;

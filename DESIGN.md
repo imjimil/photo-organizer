@@ -18,27 +18,27 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 
 ```
 ┌─────────────┬──────────────────────────────────────────────────────────────────────┐
-│ ● ● ●       │ Library                         − +  ≡ ⚙   ⌕ Search photos            │ toolbar, in title bar
+│ ● ● ●     ◧ │ Library              ( Years  Months  All )  −──o──+  ≡  ( ⌕ Search )  │ toolbar, in title bar
 │             │ Aug 14, 2019 – Dec 5, 2026                                            │ dates in view
-│ Library     ├──────────────────────────────────────────────────────────────────┬───┤
-│  ▦ Library  │ November                                                ◯        │2026│ section header (sticky)
-│  ♡ Favorites│ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢  justified / square / list                   │ ─  │ scrubber thumb
-│  ◷ Recent   │ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▶0:12                                              │2025│
-│  ⧉ Dupes    │ October                                                          │    │
-│ Albums    + │ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢                                               │2024│
+│  ▦ Library  │ Thu, Dec 24        Mon, Dec 21               Thu, Dec 17         │2026│ quiet days share a row
+│  ♡ Favorites│ ▢▢▢▢▢              ▢▢▢▢▢▢▢▢▢                 ▢▢▢▢▢▢              │ ─  │ scrubber thumb
+│  ◷ Recent   │                                                                  │    │
+│  ❏ Collect. │ Mon, Dec 7                                              ◯        │2025│ a full day has a header
+│  (pinned)   │ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢▢  justified / square / list                   │    │
+│ Albums    + │ ▢▢▢▢▢▢▢▢▢▢▢▢▢▢▶0:12                                              │2024│
 │ Folders   + │                                                                  │    │
-│             │                                                                  │    │
-│ Smart search│                                                                  │2019│
-│ Download    │                                                                  │    │
+│ Indexing 63%│                                                                  │2019│
 └─────────────┴──────────────────────────────────────────────────────────────────┴───┘
 ```
 
-- **Toolbar**: view title + dates in view (left); zoom; View Options (sort, layout, grouping); settings;
-  search (⌘F). Selection mode swaps it for `✕  3 selected   ♡ Favorite  ＋ Add to Album  ⧉ Copy Text`.
+- **Toolbar**: view title + dates in view (left); Years, Months, All (the library); photo size as one slider; View
+  Options (order, layout); search (⌘F). A control shows only where it does something. Windows keeps search in the
+  title bar and the levels as a pivot. Selection mode swaps it for `✕  3 selected   ♡ Favorite  ＋ Add to Album  ⧉ Copy Text`.
 - **Selecting**: a selected tile keeps its picture at full size inside a 3 px accent ring (a white hairline
   inside it on Mac). Dragging on empty space draws a band (accent 12 % fill, 1 px accent edge, radius 4); while
   it's drawn only the band and the rings show, with no scrims, empty circles or hearts.
-- **Sidebar**: Library (Library, Favorites, Recently Added, Duplicates), Albums, Folders. The foot shows
+- **Sidebar**: Library, Favorites, Recently Added, Collections, then what the user pinned from Collections; Albums
+  (smart albums among them); Folders. It stays short whatever the library holds. The foot shows
   indexing (phase, %, Pause), or, until the search models are downloaded, "Smart search · Download". Browsing
   never waits for models; searching before they exist shows the download in place of results.
   - Indexing takes the newest photos first, so search is useful early for the ones people look for most.
@@ -46,7 +46,7 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
     minute in a phase, its % gives way to "about 9 min left" (whole minutes, rounded up; hours past 90 min);
     it starts over with each phase and after a pause.
 - **Command palette** (⌘K / Ctrl+K, also View ▸ Command Palette…): go to any view, album or folder; switch
-  layout, grouping, zoom, sidebar, appearance; add folder, rescan, settings, shortcuts. Prefix, word-start,
+  layout, Years and Months, zoom, sidebar, appearance; add folder, rescan, settings, shortcuts. Prefix, word-start,
   substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
   group starts.
 
@@ -64,12 +64,28 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 - **Details list**: 52px rows; check, 40px thumbnail, name, date and time, kind (`JPG · 4032 × 3024`,
   `Video · 0:12`), folder, heart. Hairline separators start at the name. Folder drops below 820px of content,
   kind below 600px.
-- **Grouping** in the library and folders (newest first): Days ("Today", "Tue, Nov 18", "Nov 18, 2024"),
-  Months ("November", "November 2024"), Years ("2024"). Each section header selects its items.
+- **Days** in the library and folders, by date. A day with enough photos for a row of its own has a header ("Today",
+  "Tue, Nov 18", "Nov 18, 2024") that selects it. Quieter days share a row, each with a small date over its photos
+  and a gap between them, so a photo or two a day reads as a page and not a list of headers (`lib/layout.ts`).
 - **Scrubber** (library and folders, more than one month): a 48px rail replacing the scrollbar; years
   label their newest month, spaced by item count, colliding labels dropped; accent thumb marks the top of
-  the screen; hover draws a line and a "Feb 2024" bubble; click or drag jumps (pages load until the month is
-  there); ↑/↓ step a month, Home/End go to the ends.
+  the screen; hover draws a line and a "Feb 2024" bubble; click or drag jumps: the library opens at that date and
+  loads both ways from there, so any date is as near as today (`lib/photoWindow.ts`); ↑/↓ step a month, Home/End go to the ends.
+
+## Years, Months, All
+
+One zoom through the library (`components/Chapters.tsx`, `lib/stage.ts`). **Years** are cards with a cover, the year
+and its count; **Months** show each month's best photos, one large, with its place; quiet months sit side by side.
+Clicking goes in at that spot, a photo in Months opens All at that photo. Changing level keeps the place: the month
+on screen is the month you land on, and going back to All unchanged returns to the same pixel. Levels show only
+when the library spans more than one month. Covers prefer favorites, ratings and picks (`store/chapters.rs`).
+
+## Collections
+
+One page (⌘9) for everything Opal gathers, a shelf each, only those with something in them: Memories, People, Places,
+Themes (one row each, the title opens all), then lists: Media types, Tags, Imports, Utilities (Duplicates, Hidden,
+Couldn't be read). Pin (the pin on hover, or the right-click menu) keeps any of them in the sidebar. Opening one from here gives a
+Back that returns to the exact scroll.
 
 ## Tiles
 
@@ -117,7 +133,7 @@ folders can't tell before copying). "Copy to" names the import folder with Chang
 on the disk it says so and Import is off; when everything is already there the button reads Nothing New. A
 failure to look shows in the sheet with Try Again.
 
-**Imports in the sidebar.** Each import is a row under Imports (newest first, shown once there is one): its icon
+**Imports.** Each import is a row under Imports in Collections (newest first, shown once there is one): its icon
 (phone, Photos, camera for a card, folder), its name (the phone's name, "Photos Library", the card's volume or the
 folder) and how many of its photos are still in the library; the tooltip says when ("Imported today"). Clicking
 it shows exactly what that import brought in, titled by its name with "Imported <when> · N items". Double-click
@@ -192,8 +208,8 @@ photo. In the info panel the date under the name and the location row open the s
 
 Photos someone would rather not see while browsing or showing the screen. Hide (⌘L, Ctrl+L on Windows; the
 right-click and ⋯ menus; the palette) takes the selection or the open photo out of the library, favorites,
-albums, search, Memories, Places, People and Themes at once. The toast offers Undo. A Hidden row appears in the
-sidebar's Library section, with its count, only while something is hidden. In Hidden the same commands read
+albums, search, Memories, Places, People and Themes at once. The toast offers Undo. A Hidden row appears under
+Utilities in Collections, with its count, only while something is hidden. In Hidden the same commands read
 Unhide. Kept per content in `hidden`, so every copy hides together, and files are never touched. No lock: Opal has
 no accounts, and a lock it can't enforce would promise more than it keeps.
 
@@ -324,7 +340,7 @@ rule as Live Photos: same name, same folder.
 
 ## Media types
 
-The sidebar's Media Types section lists Videos, Screenshots and RAW with counts, only those the library
+Media types in Collections lists Videos, Screenshots and RAW with counts, only those the library
 holds. Each opens the plain-language search for it ("videos", "screenshots", "raw"), so the same rules apply
 (a screenshot is a file named like one) and the result can be refined or saved.
 
@@ -346,7 +362,7 @@ decoder that can seek.
 
 Keywords per content, one spelling per tag (the first used). The info panel lists them as chips (click opens
 the tag, × removes) with a field that adds (Enter or comma, known tags suggested); the selection bar's Tag
-button opens the same field for many photos. The sidebar's Tags section lists every tag with its count;
+button opens the same field for many photos. Tags in Collections lists every tag with its count;
 opening one searches `#tag` (`#"Road trip"` with spaces) and titles the window with it. Keywords in XMP
 (`dc:subject`) come in on scan for content that has no tags yet.
 
@@ -592,7 +608,7 @@ also clears a floor over all matches (3 robust sigmas for looks, 2 for meanings,
 joins at most its 3 best; a theme needs 6 photos (1 in 400 for big libraries); themes sharing half their
 photos merge; 40 at most. Calibrated by eye on Unsplash, COCO and quote screenshots (see the plan's
 calibration notes). Phrase vectors are cached per model; vectors stream in pages, only scores stay in memory.
-Never writes tags. The view (⌘8) appears in the sidebar once a theme exists: Memories' tiles, rising in 30 ms
+Never writes tags. The view (⌘8, or Collections) appears once a theme exists: Memories' tiles, rising in 30 ms
 apart; opening one shows its photos best match first with Keep as Album; Remove from Theme on a selection,
 Hide Theme on a tile, Show Hidden Themes in View Options. Corrections survive every recompute.
 
@@ -602,6 +618,17 @@ First launch with no folders: a centered "Welcome to Opal" sheet over the Add Fo
 four rows (icon, bold title, one line), fine print with the model download's size, one Continue (Return or
 Escape). Continue remembers it (`opal.welcomed`) and starts the model download if needed. Help ▸ Welcome to
 Opal shows it again. Backdrop fades 200 ms; the sheet springs from .96; rows rise 6 px, 60 ms apart.
+
+## Search panel and filters
+
+Opening search on an empty field shows what this library can answer (`components/SearchPanel.tsx`): up to three
+example feelings, each with three of the user's own photos; people; places; recent searches; the exact-search marks.
+A feeling is offered only when its search has three strong results, tried one at a time while the panel is open and
+never while someone types. Arrow keys and Return reach everything.
+
+Filters over results are menus: Date (years, then months), People, Place, Kind, Folder; only those the library has.
+Each writes words the search understands at the end of the query (`lib/filters.ts`), so a filter can be typed, seen,
+undone and saved in a smart album. With nothing found, the page says the filters may be why and offers Clear Filters.
 
 ## Search results
 
@@ -616,7 +643,7 @@ matched.
 
 ## Smart albums
 
-A saved search in the sidebar (Smart Albums, sparkle glyph), run each time it opens, so it keeps up with new
+A saved search among the albums in the sidebar (sparkle glyph), run each time it opens, so it keeps up with new
 photos, ratings and indexing. "Save as Smart Album" in the filter row of any search; the name comes from the
 understood filters ("Summer 2026 · Screenshots") or the query, and is ready to edit in place. While open, the
 toolbar shows the album's name; editing the query turns it back into plain Results. Context menu: Rename,
@@ -643,9 +670,9 @@ Open in Default App. RAW and (on Windows) HEIC/TIFF show a 4096px JPEG display c
 
 ## Settings
 
-⌘, (Ctrl+,), the toolbar's gear or the palette. A sheet with its pages in the sidebar, in three groups:
+⌘, (Ctrl+,), the app menu (Windows: the foot of the sidebar) or the palette. A sheet with its pages in the sidebar, in three groups:
 
-- **General**: Appearance (Automatic, Light, Dark as pictures); Library: Layout, Group by, Photo size (the
+- **General**: Appearance (Automatic, Light, Dark as pictures); Library: Layout, Photo size (the
   grid's zoom as a slider), Feature some photos larger, Stack bursts; Viewer: Show details beside photos,
   Slideshow time per photo. The same state as View Options and the menus, so a change in one shows in the other.
 - **Library**: Folders (with cloud notes and Remove… that confirms in its row), Imports (Copy to), Index: each
@@ -678,6 +705,10 @@ Each page has its name and a line saying what it holds; changing page crossfades
 
 Answers actions only. Curves: `--ease`, `--spring-*` in tokens. Viewer zoom 580ms (Windows 333ms); selection 120ms; popovers
 and the palette scale .98→1 + fade 160ms; layout changes move tiles (FLIP) ~260ms; scrubber thumb 120ms.
+A move animates only `transform` and `opacity`: tiles glide from where they were (`lib/visible.ts`), the sidebar
+slides, and the photo at the top of the screen stays put while sizes change. Changing level lays a copy of the old
+view over the live new one and zooms both, so clicks and a next change land at once. Measured on 100,000 photos in an
+optimised build: no task over 50 ms.
 Exits are quicker than entrances: the viewer flies back to its tile in 440ms (Mac; 250ms on Windows, where
 its zoom is quicker too), and sheets, Settings, menus and the palette scale to .97 and fade in 160ms
 (`components/Exit.tsx` keeps them on screen meanwhile, inert: a closing menu takes no keys). Settings pages

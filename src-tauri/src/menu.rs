@@ -87,6 +87,7 @@ pub fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
             &item(app, "view-memories", "Memories", Some("CmdOrCtrl+6"))?,
             &item(app, "view-people", "People", Some("CmdOrCtrl+7"))?,
             &item(app, "view-themes", "Themes", Some("CmdOrCtrl+8"))?,
+            &item(app, "view-collections", "Collections", Some("CmdOrCtrl+9"))?,
             &sep()?,
             &item(app, "zoom-in", "Larger Thumbnails", Some("CmdOrCtrl+="))?,
             &item(app, "zoom-out", "Smaller Thumbnails", Some("CmdOrCtrl+-"))?,

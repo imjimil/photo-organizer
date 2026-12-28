@@ -2,7 +2,7 @@ use super::{Kind, SearchPlan};
 use crate::library::{decode::RAW_EXTENSIONS, is_video, meta::Facts};
 use crate::store::ImageRow;
 
-fn is_kind(rel: &str, kind: Kind) -> bool {
+pub(crate) fn is_kind(rel: &str, kind: Kind) -> bool {
     let path = std::path::Path::new(rel);
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
     match kind {
@@ -24,9 +24,13 @@ pub fn kind_counts(store: &crate::store::Store) -> crate::error::Result<Vec<(Kin
     Ok(out.into_iter().filter(|(_, n)| *n > 0).collect())
 }
 
-fn in_folder(rel: &str, folder: &str) -> bool {
-    let (rel, folder) = (rel.to_lowercase(), folder.to_lowercase().trim_matches('/').to_string());
-    rel == folder || rel.starts_with(&format!("{folder}/"))
+/// Whether a photo is in `folder`: a folder inside a library folder (`2024/trip`), a library folder by its name
+/// (`source`), alone or before the rest, or a full path.
+fn in_folder(row: &ImageRow, source: &str, folder: &str) -> bool {
+    let plain = |s: &str| s.to_lowercase().replace('\\', "/").trim_matches('/').to_string();
+    let folder = plain(folder);
+    let within = |path: &str| plain(path).strip_prefix(&folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    within(&row.file.rel_path) || within(&format!("{source}/{}", row.file.rel_path)) || within(&row.abs_path.to_string_lossy())
 }
 
 /// The calendar day (`YYYY-MM-DD`) of `secs` on this machine, the day the timeline shows it under.
@@ -39,8 +43,9 @@ pub(crate) fn has_text(ocr: &str) -> bool {
 }
 
 /// Every non-ranking constraint of the plan, applied to one image row, its OCR text and (when the plan needs
-/// them) its facts, tags, the names of the people in it and whether it shows a pet.
-pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option<&Facts>, tags: &[String], people: &[String], pet: bool) -> bool {
+/// them) its library folder's name, facts, tags, the names of the people in it and whether it shows a pet.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, source: &str, facts: Option<&Facts>, tags: &[String], people: &[String], pet: bool) -> bool {
     let rel = &row.file.rel_path;
     if !plan.tags.iter().all(|t| tags.iter().any(|have| have.to_lowercase() == t.to_lowercase())) {
         return false;
@@ -72,10 +77,10 @@ pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, facts: Option
             return false;
         }
     }
-    if !plan.include_folders.is_empty() && !plan.include_folders.iter().any(|f| in_folder(rel, f)) {
+    if !plan.include_folders.is_empty() && !plan.include_folders.iter().any(|f| in_folder(row, source, f)) {
         return false;
     }
-    if plan.exclude_folders.iter().any(|f| in_folder(rel, f)) {
+    if plan.exclude_folders.iter().any(|f| in_folder(row, source, f)) {
         return false;
     }
     let hay = format!("{ocr} {rel}").to_lowercase();

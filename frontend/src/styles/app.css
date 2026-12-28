@@ -352,6 +352,7 @@ mark {
 
 .content {
   position: relative;
+  overflow: clip; /* a view zooming in or out stays off the sidebar */
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -368,7 +369,7 @@ mark {
 .topbar {
   position: absolute;
   inset: 0 0 auto;
-  z-index: 3;
+  z-index: 4; /* over the year rail too: the search panel opens from here */
 }
 
 .topbar::before {
@@ -385,7 +386,8 @@ mark {
   pointer-events: none;
 }
 
-.topbar.scrolled::before {
+.topbar.scrolled::before,
+.content:has(> .stage-ghost) .topbar::before {
   opacity: 1;
 }
 
@@ -703,13 +705,6 @@ mark {
   }
 }
 
-.pop-title {
-  padding: 6px 8px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--label-3);
-}
-
 .pop-item {
   display: flex;
   align-items: center;
@@ -726,17 +721,6 @@ mark {
   color: var(--label-2);
 }
 
-.pop-item .note {
-  margin-left: auto;
-  color: var(--label-2);
-  font-size: 12px;
-}
-
-.pop-item code {
-  font: inherit;
-  font-weight: 500;
-}
-
 .pop-item[aria-selected='true'],
 .pop-item:hover {
   background: var(--accent);
@@ -744,9 +728,7 @@ mark {
 }
 
 .pop-item[aria-selected='true'] .icon,
-.pop-item:hover .icon,
-.pop-item[aria-selected='true'] .note,
-.pop-item:hover .note {
+.pop-item:hover .icon {
   color: rgb(255 255 255 / 0.8);
 }
 
@@ -806,6 +788,7 @@ mark {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none; /* the grid holds its own place */
   padding: 0 20px 24px;
   outline: none;
 }
@@ -824,6 +807,33 @@ mark {
   padding-bottom: 8px;
   font-size: 13px;
   font-weight: 600;
+}
+
+/* A quiet day's date, over its first photo: small, so a row of them reads as one line. */
+.day.quiet {
+  right: auto;
+  gap: 6px;
+  align-items: center;
+  padding-bottom: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--label-2);
+}
+
+.day.quiet span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.day.quiet .check {
+  width: 15px;
+  height: 15px;
+}
+
+.day.quiet .check .icon {
+  width: 9px;
+  height: 9px;
 }
 
 .day .sub {
@@ -891,15 +901,7 @@ mark {
   overflow: hidden;
   border-radius: 4px;
   background: var(--tile-bg);
-  transition:
-    top var(--t-smooth) var(--spring-smooth),
-    left var(--t-smooth) var(--spring-smooth),
-    width var(--t-smooth) var(--spring-smooth),
-    height var(--t-smooth) var(--spring-smooth);
-}
-
-.grid.no-anim .tile {
-  transition: none;
+  transform-origin: 0 0; /* moves run from Grid.tsx, as transforms */
 }
 
 .tile img {
@@ -1147,6 +1149,8 @@ mark {
   position: fixed;
   z-index: 60;
   min-width: 200px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 5px;
   border-radius: 9px;
   background: var(--menu);
@@ -1178,6 +1182,12 @@ mark {
   margin-left: auto;
   padding-left: 18px;
   color: var(--label-3);
+}
+
+.menu .icon.shortcut {
+  width: 11px;
+  height: 11px;
+  padding: 0;
 }
 
 .pop-item:hover .shortcut,
@@ -1328,6 +1338,7 @@ mark {
 }
 
 .segmented {
+  position: relative;
   display: inline-flex;
   padding: 2px;
   border-radius: 7px;
@@ -1335,13 +1346,18 @@ mark {
 }
 
 .segmented button {
+  position: relative; /* over the mark */
   height: 24px;
   padding: 0 14px;
   border-radius: 5px;
 }
 
-.segmented button[aria-pressed='true'] {
-  background: var(--control);
+.segmented-mark {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 5px;
+  background: var(--segment);
   box-shadow: 0 0.5px 2px rgb(0 0 0 / 0.2);
 }
 
@@ -1434,6 +1450,10 @@ mark {
   margin: 0 auto;
   max-width: 380px;
   line-height: 1.5;
+}
+
+.nothing .btn {
+  margin-top: 14px;
 }
 
 .nothing code {
@@ -1916,6 +1936,19 @@ mark {
   align-items: center;
   gap: 8px;
   color: var(--label-3);
+}
+
+.size-slider button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  color: var(--label-2);
+}
+
+.size-slider button:disabled {
+  opacity: 0.4;
 }
 
 .size-slider .icon {
@@ -3636,4 +3669,717 @@ mark {
   margin: 0 0 8px;
   color: var(--label);
   font-weight: 500;
+}
+
+/* ---------------- years and months ---------------- */
+
+/* The view being left, zooming away over the new one (lib/stage.ts). */
+.stage-ghost {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.years {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.year {
+  position: relative;
+  grid-column: span 2;
+  height: clamp(170px, 26vh, 280px);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  text-align: left;
+  background: var(--tile-bg);
+}
+
+.year:nth-child(-n + 2) {
+  grid-column: span 3;
+  height: clamp(230px, 38vh, 420px);
+}
+
+/* The last row is filled too, whatever is left for it. */
+.year:nth-child(3n):nth-last-child(2),
+.year:nth-child(3n + 1):last-child {
+  grid-column: span 3;
+}
+
+.year:nth-child(3n):last-child,
+.year:only-child {
+  grid-column: span 6;
+}
+
+.year img,
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.year-text {
+  position: absolute;
+  inset: 0;
+  padding: 12px 16px;
+  color: #fff;
+  background: linear-gradient(rgb(0 0 0 / 0.62), rgb(0 0 0 / 0.25) 32%, transparent 58%);
+}
+
+.year-text strong {
+  display: block;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+
+.year-text span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.month-row {
+  display: flex;
+  gap: 24px;
+  height: 352px; /* ROW in Chapters.tsx */
+  padding-top: 8px;
+}
+
+.month {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.month-name {
+  display: block;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.month-name h2,
+.month-name p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.month-name h2 {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+
+.month-name h2 span {
+  font-weight: 400;
+  color: var(--label-2);
+}
+
+.month-name p {
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.month-covers {
+  display: grid;
+  grid-template-rows: 134px 134px;
+  grid-auto-flow: column;
+  gap: 4px;
+}
+
+.cover {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--tile-bg);
+}
+
+.year:focus-visible,
+.cover:focus-visible,
+.month-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.year img,
+.cover img {
+  transition: transform 400ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.year:hover img,
+.cover:hover img {
+  transform: scale(1.03);
+}
+
+/* In the toolbar, between the title and the controls. */
+.toolbar > .segmented {
+  flex: none;
+  height: 32px;
+  border-radius: 16px;
+}
+
+.toolbar > .segmented button {
+  height: 28px;
+  border-radius: 14px;
+  font-weight: 500;
+}
+
+.toolbar > .segmented .segmented-mark {
+  border-radius: 14px;
+}
+
+.toolbar:has(> .segmented) .tb-title {
+  flex: 1 1 0;
+  margin: 0;
+}
+
+.toolbar:has(> .segmented) .tb-controls {
+  flex: 1 0 0;
+  min-width: max-content;
+  justify-content: flex-end;
+}
+
+/* ---------------- collections ---------------- */
+
+.collections {
+  padding: 4px 0 24px;
+}
+
+.shelf {
+  margin-bottom: 30px;
+}
+
+.shelf > header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  margin-bottom: 8px;
+}
+
+.shelf-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border-radius: 5px;
+}
+
+.shelf h2,
+.lists h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+
+.shelf-title .icon {
+  width: 12px;
+  height: 12px;
+  color: var(--label-3);
+  transition: transform var(--t-snappy) var(--spring-snappy), color var(--t-fast);
+}
+
+.shelf-title:hover .icon {
+  color: var(--label);
+  transform: translateX(3px);
+}
+
+.shelf-none {
+  max-width: 52ch;
+  margin: 8px 0 28px;
+  color: var(--label-2);
+}
+
+.line {
+  display: grid;
+  gap: 12px;
+}
+
+.shelf-tile {
+  position: relative;
+  min-width: 0;
+  height: 120px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  text-align: left;
+  background: var(--tile-bg);
+}
+
+.shelf-tile.tall {
+  height: 230px;
+}
+
+.shelf-tile img,
+.shelf-face img,
+.mosaic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.shelf-tile img,
+.mosaic img {
+  transition: transform 400ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.shelf-tile:hover img,
+.shelf-theme:hover .mosaic img {
+  transform: scale(1.03);
+}
+
+.shelf-text {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 56px 14px 11px;
+  color: #fff;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.3) 45%, rgb(0 0 0 / 0.68));
+}
+
+.shelf-text > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf-text strong {
+  font-size: 17px;
+  line-height: 1.3;
+}
+
+.shelf-text span {
+  font-size: 12px;
+}
+
+.shelf-text.one {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.shelf-text.one strong {
+  font-size: 13px;
+}
+
+.shelf-text.one span {
+  opacity: 0.85;
+}
+
+.line:has(> .shelf-face) {
+  gap: 22px;
+}
+
+.shelf-face {
+  min-width: 0;
+  padding: 0;
+  text-align: center;
+}
+
+.shelf-face .face {
+  display: block;
+  width: 100%;
+  max-width: 104px;
+  aspect-ratio: 1;
+  margin: 0 auto 7px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--fill);
+  transition: transform var(--t-snappy) var(--spring-snappy);
+}
+
+.shelf-face:hover .face {
+  transform: scale(1.04);
+}
+
+.shelf-face .who,
+.shelf-theme .under {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf-face .unnamed {
+  color: var(--label-2);
+}
+
+.shelf-theme {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+
+.mosaic {
+  display: grid;
+  grid-template: 1fr 1fr / 2fr 1fr;
+  gap: 2px;
+  height: 128px;
+  margin-bottom: 7px;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.mosaic img {
+  min-height: 0;
+}
+
+.mosaic img:first-child {
+  grid-row: 1 / 3;
+}
+
+.mosaic img:nth-child(2):last-child {
+  grid-row: 1 / 3;
+}
+
+.mosaic img:only-child {
+  grid-column: 1 / 3;
+}
+
+.shelf-theme strong {
+  font-weight: 600;
+}
+
+.shelf-theme .under span,
+.lists .count {
+  font-size: 12px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.shelf-tile:focus-visible,
+.shelf-theme:focus-visible .mosaic,
+.shelf-face:focus-visible .face,
+.shelf-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shelf-theme:focus-visible,
+.shelf-face:focus-visible {
+  outline: none;
+}
+
+.lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 24px 28px;
+}
+
+.lists h2 {
+  margin-bottom: 4px;
+}
+
+.coll-row {
+  position: relative;
+}
+
+.coll-row + .coll-row,
+.lists-more {
+  border-top: 0.5px solid var(--sep);
+}
+
+.lists .side-row {
+  width: 100%;
+  height: 38px;
+  margin: 0;
+  padding: 0 6px;
+}
+
+.lists .side-row .count {
+  transition: opacity var(--t-fast);
+}
+
+.lists-more {
+  width: 100%;
+  height: 38px;
+  padding: 0 6px;
+  text-align: left;
+  color: var(--accent);
+}
+
+/* Show in Sidebar: there on hover, and wherever it is on. */
+.pin-toggle {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--label-2);
+  opacity: 0;
+  transition: opacity var(--t-fast), background var(--t-fast);
+}
+
+.pin-toggle .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.pin-toggle[aria-pressed='true'] {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.pin-toggle:hover {
+  background: var(--fill);
+}
+
+.shelf > header:hover .pin-toggle,
+.coll-row:hover .pin-toggle,
+.pin-toggle:focus-visible {
+  opacity: 1;
+}
+
+.coll-row .pin-toggle {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+}
+
+/* It takes the count's place. */
+.coll-row:hover .side-row .count,
+.coll-row:has(.pin-toggle:focus-visible) .count {
+  opacity: 0;
+}
+
+.coll-row:not(:has(.pin-toggle)):hover .side-row .count {
+  opacity: 1;
+}
+
+/* In the toolbar the slider is small, and its knob too. */
+.size-group {
+  padding: 0 6px;
+}
+
+.size-group .size-slider {
+  gap: 2px;
+}
+
+.size-group .size-slider input {
+  width: 76px;
+}
+
+.size-group .size-slider input::-webkit-slider-runnable-track {
+  height: 3px;
+}
+
+.size-group .size-slider input::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5.5px;
+}
+
+/* ---------------- the search panel ---------------- */
+
+.search-panel {
+  left: auto;
+  width: 470px;
+  max-height: calc(100vh - 76px);
+  background: color-mix(in srgb, var(--menu), var(--window) 45%); /* it holds photos: little of the ones behind shows */
+  overflow-y: auto;
+  padding: 14px 18px;
+  border-radius: 14px;
+  transform-origin: top right;
+}
+
+.search-panel section + section {
+  margin-top: 16px;
+}
+
+.search-panel h3 {
+  display: flex;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.search-panel h3 button {
+  margin-left: auto;
+  padding: 0;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.feel,
+.panel-recent {
+  display: flex;
+  align-items: center;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.feel {
+  gap: 12px;
+}
+
+.feel-photos {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  width: 136px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--fill);
+}
+
+.feel-photos img {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  animation: fade-in 200ms ease-out;
+}
+
+.feel-words {
+  font-family: var(--words);
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.feel:not(.waiting):hover,
+.panel-recent:hover,
+.search-panel [aria-selected='true'] {
+  background: var(--fill);
+}
+
+.search-panel [aria-selected='true'] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.panel-faces {
+  display: flex;
+  gap: 16px;
+}
+
+.panel-face {
+  width: 56px;
+  padding: 0;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.panel-face .face {
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--fill);
+}
+
+.panel-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.panel-face .who {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.panel-place {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--fill);
+}
+
+.panel-place:hover {
+  background: var(--fill-2);
+}
+
+.panel-recent {
+  gap: 8px;
+  min-height: 28px;
+}
+
+.panel-recent .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--label-2);
+}
+
+.panel-recent span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-tips {
+  display: flex;
+  gap: 4px;
+  margin-left: -8px;
+}
+
+.panel-tip {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.panel-tip:hover {
+  background: var(--fill);
+  color: var(--label);
+}
+
+/* Filters are menus; one in use says what it is set to. */
+.chip.pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chip.pick .icon {
+  width: 9px;
+  height: 9px;
+  transform: rotate(90deg);
+  opacity: 0.55;
+}
+
+.filters .save-smart {
+  margin-left: auto;
+}
+
+/* Out of the way until there is room again: the filters scroll, the title gives way first. */
+.filters > * {
+  flex: none;
+}
+
+@media (max-width: 1080px) {
+  .toolbar .size-group {
+    display: none;
+  }
 }

@@ -24,7 +24,7 @@ export function People({
   const tile = (p: Person) => (
     <div key={p.id} className={p.hidden ? 'person hidden' : 'person'} onContextMenu={(e) => (e.preventDefault(), onMenu(p, e))}>
       <button className="person-face" onClick={() => onOpen(p)} aria-label={`${p.name ?? 'Unnamed person'}, ${p.photos} photos`}>
-        <img src={api.src(p.face)} alt="" draggable={false} loading="lazy" />
+        <img src={api.src(p.face)} alt="" draggable={false} loading="lazy" onError={(e) => (e.currentTarget.style.display = 'none')} />
       </button>
       {naming === p.id ? (
         <input

@@ -12,3 +12,11 @@ export function toMs(v: string): number | null {
 export function cssMs(name: string, fallback: number): number {
   return toMs(getComputedStyle(document.body).getPropertyValue(name)) ?? fallback
 }
+
+const known = new Map<string, string>()
+/** A curve token for `element.animate`, or a plain ease-out where the browser can't read it (`linear()` came with macOS 14). */
+export function easing(name: string): string {
+  const v = getComputedStyle(document.body).getPropertyValue(name).trim()
+  if (!known.has(v)) known.set(v, v && CSS.supports('transition-timing-function', v) ? v : 'cubic-bezier(0.2, 0.8, 0.2, 1)')
+  return known.get(v)!
+}

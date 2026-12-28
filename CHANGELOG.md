@@ -3,8 +3,16 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
-## Unreleased
+## 0.4.0
 
+- **A new library.** Years, Months and All: zoom from a whole life to one afternoon and back, and land where you were.
+  Quiet days share a row, so the page is photos, not dates.
+- **Collections.** Memories, People, Places, Themes, media types, tags, imports and duplicates on one page. The
+  sidebar is short; pin what you use most.
+- **Search shows you what to ask.** Open it for example feelings with your own photos, people, places and recent
+  searches. Filter results by date, person, place, kind or folder.
+- **Smooth at any size.** Photos glide when you resize them or slide the sidebar, and what you're looking at stays
+  put. Jumping to an old date in a library of 100,000 photos is immediate.
 - **Search by feeling.** Describe a moment and how it felt, like "blurry sunset after the worst day", and Opal
   finds photos and quotes with that mood.
 - **The right photo first.** Search for what's in a photo is far more accurate: stray words on a sign or a shirt no
@@ -12,9 +20,6 @@ their version.
 - **Faster in big libraries.** A search through 100,000 photos takes about a fifth of a second.
 - **Weak matches step back.** Strong matches show first; the rest wait behind one button.
 - Similar photos no longer pairs pictures just because they share a word or two.
-
-## 0.3.4
-
 - **Fix a photo's date and place.** Adjust Date and Time and Adjust Location (in the right-click menu, the ⋯ menu
   and View) correct scans, Google Takeout exports and cameras with the wrong clock. Several photos move together
   and keep their order. Places lists cities as you type, or takes coordinates. Click the date or place in a

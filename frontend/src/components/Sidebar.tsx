@@ -1,14 +1,25 @@
 import { indexState } from '../lib/indexState'
 import { useState, type MouseEvent } from 'react'
-import { isMac, type Album, type DownloadEvent, type ImportBatch, type IndexStatus, type MediaType, type Overview, type SmartAlbum, type Source, type View } from '../api'
-import { MEDIA } from '../lib/media'
-import { IMPORT_ICON, importedOn } from '../lib/importCopy'
+import { isMac, type Album, type DownloadEvent, type IndexStatus, type Overview, type SmartAlbum, type Source, type View } from '../api'
 import { Icon, type IconName } from './Icon'
+import { NameRow } from './NameRow'
+
+export interface Pinned {
+  key: string
+  icon: IconName
+  label: string
+  count?: number
+  on: boolean
+  onOpen: () => void
+  onMenu: (e: MouseEvent) => void
+  /** Set while its name is being changed here. */
+  onRename?: (name?: string) => void
+}
 
 interface Props {
   view: View
-  /** How many themes the library has: the Themes row shows once there is one. */
-  themes: number
+  /** What the user keeps here from Collections. */
+  pinned: Pinned[]
   searching: boolean
   overview: Overview | null
   /** "about 9 min left" for the current indexing phase, once it can be told. */
@@ -22,12 +33,6 @@ interface Props {
   /** Shows the name field for a new album or for renaming one. */
   onStartRename: (id: number | 'new') => void
   onAlbumMenu: (a: Album, e: MouseEvent) => void
-  /** File ▸ Import's history, newest first. */
-  imports: ImportBatch[]
-  renamingImport: number | null
-  onRenameImport: (id: number | null, name?: string) => void
-  onStartRenameImport: (id: number) => void
-  onImportMenu: (b: ImportBatch, e: MouseEvent) => void
   smartAlbums: SmartAlbum[]
   /** The smart album whose search is showing. */
   openSmart: number | null
@@ -36,16 +41,6 @@ interface Props {
   onRenameSmart: (id: number | null, name?: string) => void
   onStartRenameSmart: (id: number) => void
   onSmartMenu: (a: SmartAlbum, e: MouseEvent) => void
-  /** Media types the library holds, with counts. */
-  media: [MediaType, number][]
-  /** The media type whose search is showing. */
-  openMedia: MediaType | null
-  onMedia: (t: MediaType) => void
-  /** Every tag and how many photos carry it. */
-  tags: [string, number][]
-  /** The tag whose photos are showing. */
-  openTag: string | null
-  onTag: (tag: string) => void
   onFolderMenu: (s: Source, e: MouseEvent) => void
   onAddFolder: () => void
   /** Windows has no File menu: + opens a menu of ways to bring photos in. */
@@ -132,34 +127,32 @@ export function Sidebar(p: Props) {
     <nav className={p.compact ? 'sidebar compact' : 'sidebar'} aria-label="Sidebar" {...(isMac && { 'data-tauri-drag-region': '' })}>
       <div className="side-scroll">
         <div className="side-section">
-          {title('library', 'Library')}
-          {open('library') && (
-            <>
-              {row({ kind: 'all' }, 'photos', 'Library', o?.images)}
-              {row({ kind: 'favorites' }, 'heart', 'Favorites')}
-              {row({ kind: 'recent' }, 'clock', 'Recently Added')}
-              {row({ kind: 'memories' }, 'calendar', 'Memories')}
-              {p.themes > 0 && row({ kind: 'themes' }, 'themes', 'Themes')}
-              {row({ kind: 'people' }, 'person', 'People')}
-              {row({ kind: 'places' }, 'pin', 'Places')}
-              {row({ kind: 'duplicates' }, 'copy', 'Duplicates')}
-              {(o?.hidden ?? 0) > 0 && row({ kind: 'hidden' }, 'hidden', 'Hidden', o?.hidden)}
-            </>
+          {row({ kind: 'all' }, 'photos', 'Library', o?.images)}
+          {row({ kind: 'favorites' }, 'heart', 'Favorites')}
+          {row({ kind: 'recent' }, 'clock', 'Recently Added')}
+          {row({ kind: 'collections' }, 'collections', 'Collections')}
+          {p.pinned.map((x) =>
+            x.onRename ? (
+              <NameRow key={x.key} initial={x.label} icon={x.icon} placeholder="Name" onDone={x.onRename} />
+            ) : (
+              <button
+                key={x.key}
+                className="side-row"
+                aria-current={x.on}
+                onClick={x.onOpen}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  x.onMenu(e)
+                }}
+                title={p.compact ? x.label : undefined}
+              >
+                <Icon name={x.icon} />
+                <span className="label">{x.label}</span>
+                {!!x.count && <span className="count">{n(x.count)}</span>}
+              </button>
+            ),
           )}
         </div>
-
-        {p.media.length > 0 && (
-          <div className="side-section">
-            {title('media', 'Media Types')}
-            {open('media') && p.media.map(([t, count]) => (
-              <button key={t} className="side-row" aria-current={p.openMedia === t} onClick={() => p.onMedia(t)} title={p.compact ? MEDIA[t].label : undefined}>
-                <Icon name={MEDIA[t].icon} />
-                <span className="label">{MEDIA[t].label}</span>
-                <span className="count">{n(count)}</span>
-              </button>
-            ))}
-          </div>
-        )}
 
         <div className="side-section">
           {title(
@@ -185,70 +178,28 @@ export function Sidebar(p: Props) {
               </div>
             ),
           )}
+          {(open('albums') || p.renamingSmart !== null) && p.smartAlbums.map((a) =>
+            p.renamingSmart === a.id ? (
+              <NameRow key={`s${a.id}`} initial={a.name} icon="sparkle" onDone={(name) => p.onRenameSmart(a.id, name)} />
+            ) : (
+              <div
+                key={`s${a.id}`}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  p.onSmartMenu(a, e)
+                }}
+                onDoubleClick={() => p.onStartRenameSmart(a.id)}
+              >
+                <button className="side-row" aria-current={p.openSmart === a.id} onClick={() => p.onSmart(a)} title={p.compact ? a.name : a.query}>
+                  <Icon name="sparkle" />
+                  <span className="label">{a.name}</span>
+                </button>
+              </div>
+            ),
+          )}
           {p.renaming === 'new' && <NameRow initial="" onDone={(name) => p.onRename('new', name)} />}
-          {open('albums') && !p.albums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
+          {open('albums') && !p.albums.length && !p.smartAlbums.length && p.renaming !== 'new' && <div className="side-empty">Group photos you return to</div>}
         </div>
-
-        {p.imports.length > 0 && (
-          <div className="side-section">
-            {title('imports', 'Imports')}
-            {(open('imports') || p.renamingImport !== null) && p.imports.map((b) =>
-              p.renamingImport === b.id ? (
-                <NameRow key={b.id} initial={b.name} onDone={(name) => p.onRenameImport(b.id, name)} />
-              ) : (
-                <div
-                  key={b.id}
-                  title={importedOn(b.at)}
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    p.onImportMenu(b, e)
-                  }}
-                  onDoubleClick={() => p.onStartRenameImport(b.id)}
-                >
-                  {row({ kind: 'import', id: b.id }, IMPORT_ICON[b.kind], b.name, b.count)}
-                </div>
-              ),
-            )}
-          </div>
-        )}
-
-        {p.smartAlbums.length > 0 && (
-          <div className="side-section">
-            {title('smart', 'Smart Albums')}
-            {(open('smart') || p.renamingSmart !== null) && p.smartAlbums.map((a) =>
-              p.renamingSmart === a.id ? (
-                <NameRow key={a.id} initial={a.name} onDone={(name) => p.onRenameSmart(a.id, name)} />
-              ) : (
-                <div
-                  key={a.id}
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    p.onSmartMenu(a, e)
-                  }}
-                  onDoubleClick={() => p.onStartRenameSmart(a.id)}
-                >
-                  <button className="side-row" aria-current={p.openSmart === a.id} onClick={() => p.onSmart(a)} title={p.compact ? a.name : a.query}>
-                    <Icon name="sparkle" />
-                    <span className="label">{a.name}</span>
-                  </button>
-                </div>
-              ),
-            )}
-          </div>
-        )}
-
-        {p.tags.length > 0 && (
-          <div className="side-section">
-            {title('tags', 'Tags')}
-            {open('tags') && p.tags.map(([t, count]) => (
-              <button key={t} className="side-row" aria-current={p.openTag === t} onClick={() => p.onTag(t)} title={p.compact ? t : undefined}>
-                <Icon name="tag" />
-                <span className="label">{t}</span>
-                <span className="count">{n(count)}</span>
-              </button>
-            ))}
-          </div>
-        )}
 
         <div className="side-section">
           {title(
@@ -359,26 +310,5 @@ export function Sidebar(p: Props) {
         </div>
       ) : null}
     </nav>
-  )
-}
-
-function NameRow({ initial, onDone }: { initial: string; onDone: (name?: string) => void }) {
-  const [v, setV] = useState(initial)
-  return (
-    <div className="side-row" aria-current="true">
-      <Icon name="album" />
-      <input
-        autoFocus
-        value={v}
-        placeholder="Album name"
-        onFocus={(e) => e.target.select()}
-        onChange={(e) => setV(e.target.value)}
-        onBlur={() => onDone(v.trim() || undefined)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') onDone(v.trim() || undefined)
-          if (e.key === 'Escape') onDone(undefined)
-        }}
-      />
-    </div>
   )
 }

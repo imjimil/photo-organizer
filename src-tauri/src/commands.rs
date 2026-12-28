@@ -26,7 +26,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static
     tauri::async_runtime::spawn_blocking(f).await.map_err(s)?
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
     id: i64,
@@ -183,11 +183,38 @@ pub async fn page(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, offset:
     blocking(move || Ok(e.store.page_sorted(&view.into(), sort, offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
 }
 
+/// How many photos come before this one in a view; none when it isn't there.
+#[tauri::command]
+pub async fn position(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, id: i64) -> Res<Option<usize>> {
+    let e = engine.inner().clone();
+    let sort = sort.unwrap_or_default().into();
+    blocking(move || e.store.position(&view.into(), sort, opal_core::types::ImageId(id)).map_err(s)).await
+}
+
 /// Items per month (`"2024-11"`), newest first, for the timeline scrubber.
 #[tauri::command]
 pub async fn months(engine: Eng<'_>, view: ViewArg) -> Res<Vec<(String, usize)>> {
     let e = engine.inner().clone();
     blocking(move || e.store.months(&view.into()).map_err(s)).await
+}
+
+#[derive(Serialize)]
+pub struct ChapterDto {
+    month: String,
+    count: usize,
+    covers: Vec<Card>,
+    place: Option<String>,
+}
+
+/// The library's months with their best photos, for Years and Months.
+#[tauri::command]
+pub async fn chapters(engine: Eng<'_>, view: ViewArg) -> Res<Vec<ChapterDto>> {
+    let e = engine.inner().clone();
+    blocking(move || {
+        let list = e.store.chapters(&view.into(), 7).map_err(s)?;
+        Ok(list.into_iter().map(|c| ChapterDto { month: c.month, count: c.count, covers: c.covers.into_iter().map(|r| card(&e, r)).collect(), place: c.place }).collect())
+    })
+    .await
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -1478,6 +1505,8 @@ pub struct ThemeDto {
     title: String,
     count: usize,
     cover: Card,
+    /// Its three best matches, the cover first.
+    covers: Vec<Card>,
 }
 
 /// The scenes, moods and subjects that recur in the library, strongest first.
@@ -1486,9 +1515,17 @@ pub async fn themes(engine: Eng<'_>) -> Res<Vec<ThemeDto>> {
     let e = engine.inner().clone();
     blocking(move || {
         let mut out = Vec::new();
-        for t in e.store.themes(&e.themes_basis()).map_err(s)? {
-            if let Some(r) = e.store.image(t.cover).map_err(s)? {
-                out.push(ThemeDto { title: t.title, count: t.count, cover: card(&e, r) });
+        let basis = e.themes_basis();
+        for t in e.store.themes(&basis).map_err(s)? {
+            let mut ids = e.store.theme_images(&basis, &t.title).map_err(s)?;
+            ids.retain(|id| *id != t.cover);
+            ids.insert(0, t.cover);
+            let mut covers = Vec::new();
+            for id in ids.into_iter().take(3) {
+                covers.extend(e.store.image(id).map_err(s)?.map(|r| card(&e, r)));
+            }
+            if let Some(cover) = covers.first().cloned() {
+                out.push(ThemeDto { title: t.title, count: t.count, cover, covers });
             }
         }
         Ok(out)

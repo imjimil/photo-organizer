@@ -2,16 +2,28 @@ import type { Flag } from '../lib/marks'
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
 // Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
-import type { Album, Api, Backup, Card, DownloadEvent, ImportBatch, ImportReport, ImportTarget, IndexStatus, Settings, SmartAlbum } from '../api'
+import type { Album, Api, Backup, Card, DownloadEvent, ImportBatch, ImportReport, ImportTarget, IndexStatus, Settings, SmartAlbum, Sort, View } from '../api'
 import { isMac } from '../lib/platform'
+import { FEELINGS } from '../lib/feelings'
 
 type Row = Omit<Card, 'matched'> & { text: string }
 // Optional: absent on a clean checkout (CI), where the mock simply shows an empty library.
 const data = import.meta.glob<Row[]>('./mock-data.json', { import: 'default' })
 const rows: Row[] = data['./mock-data.json'] ? await data['./mock-data.json']() : []
-// Spread the sample over a few years of capture dates, so the timeline has history to show.
 const NOW = Math.floor(Date.now() / 1000)
-rows.forEach((r, i) => (r.taken = NOW - i * 6 * 86_400 - (i % 5) * 3_600))
+// `?big` previews a library of 100,000 photos (or `?big=20000`): the sample over and over.
+const big = new URLSearchParams(location.search).get('big')
+if (big !== null) for (let i = rows.length, n = +big || 100_000, m = rows.length; m && i < n; i++) rows.push({ ...rows[i % m], id: 1_000_000 + i })
+// `?shape=one|sparse|day|busy`: one photo, one a month for decades, all on one day, or 1,500 a month.
+const shape = new URLSearchParams(location.search).get('shape')
+// Capture dates as real libraries have them: mostly a photo or two a day with gaps, now and then a full day.
+const PER_DAY = [1, 2, 1, 1, 2, 1, 1, 2, 9, 1, 2, 1, 3, 1, 2, 2, 1, 26, 2, 1, 3, 1, 1, 1]
+for (let i = 0, day = 0, n = 0; i < rows.length; n++) {
+  const count = PER_DAY[n % PER_DAY.length] * (big !== null ? 3 : 1)
+  for (let k = 0; k < count && i < rows.length; k++, i++) rows[i].taken = NOW - day * 86_400 - k * 420
+  day += 1 + (n % 4)
+}
+if (shape) rows.forEach((r, i) => (r.taken = NOW - i * (shape === 'sparse' ? 30.4 * 86_400 : shape === 'busy' ? 1800 : 8)))
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
 const ratings = new Map<number, number>(rows.slice(0, 12).map((r, i) => [r.id, (i % 5) + 1]))
@@ -31,6 +43,7 @@ let importBatches: (ImportBatch & { ids: number[] })[] = [
   { id: 2, kind: 'phone', name: 'Jamie’s iPhone', at: NOW - 3600, count: 24, path: '/Users/me/Pictures/Opal/2026/2026-12-12/IMG_0001.HEIC', removable: 24, ids: rows.slice(0, 24).map((r) => r.id) },
   { id: 1, kind: 'photos', name: 'Photos Library', at: NOW - 86400 * 9, count: 40, path: '/Users/me/Pictures/Opal/2025/2025-07-14/IMG_2231.JPG', removable: null, ids: rows.slice(24, 64).map((r) => r.id) },
 ]
+if (shape === 'one') rows.length = 1
 let importTo: ImportTarget = { path: '/Users/me/Pictures/Opal', label: 'Pictures ▸ Opal', chosen: !location.search.includes('firstimport'), online: true }
 const turns = new Map<number, number>()
 const crops = new Map<number, [number, number, number, number] | null>()
@@ -143,6 +156,21 @@ async function fakeImport(name: string, kind: ImportBatch['kind']): Promise<Impo
   }
   return { copied: 37, already: 3, failed: [], stopped: false, import: add(37) }
 }
+
+const listed = (view: View, sort?: Sort) => {
+  const shownRows = rows.filter((r) => !hidden.has(r.id))
+  let list = shownRows
+  if (sort?.kind === 'oldest') list = [...shownRows].reverse()
+  if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
+  if (view.kind === 'favorites') list = shownRows.filter((r) => favs.has(r.id))
+  if (view.kind === 'album') list = shownRows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
+  if (view.kind === 'import') list = shownRows.filter((r) => importBatches.find((b) => b.id === view.id)?.ids.includes(r.id))
+  if (view.kind === 'recent') list = shownRows.slice(0, 60)
+  if (view.kind === 'hidden') list = rows.filter((r) => hidden.has(r.id))
+  return list
+}
+/** For checks in the browser: `n` new photos arrive, newest first. */
+export const arrive = (n: number) => rows.unshift(...Array.from({ length: n }, (_, i) => ({ ...rows[i % 50], id: 5_000_000 + rows.length + i, taken: NOW + (n - i) * 60 })))
 
 export const mock: Api = {
   onMenu() {
@@ -303,18 +331,31 @@ export const mock: Api = {
     }
     return [...counts]
   },
+  async chapters(view) {
+    if (view.kind !== 'all' && view.kind !== 'folder') return []
+    await wait(60)
+    const months = new Map<string, typeof rows>()
+    for (const r of rows) {
+      const d = new Date(r.taken! * 1000)
+      const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      if (!months.has(m)) months.set(m, [])
+      months.get(m)!.push(r)
+    }
+    const places = ['Lisbon', 'Ericeira', null, 'Fanø', 'Trieste', null]
+    return [...months].map(([month, list], i) => {
+      const step = Math.max(1, Math.floor(list.length / 7))
+      const best = [...list.filter((r) => favs.has(r.id)), ...list.filter((_, k) => k % step === 0)]
+      return { month, count: list.length, covers: [...new Set(best)].slice(0, 7).map((r) => card(r)), place: places[i % places.length] }
+    })
+  },
   async page(view, offset, limit, sort) {
     await wait(40)
-    const shownRows = rows.filter((r) => !hidden.has(r.id))
-    let list = shownRows
-    if (sort?.kind === 'oldest') list = [...shownRows].reverse()
-    if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
-    if (view.kind === 'favorites') list = shownRows.filter((r) => favs.has(r.id))
-    if (view.kind === 'album') list = shownRows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
-    if (view.kind === 'import') list = shownRows.filter((r) => importBatches.find((b) => b.id === view.id)?.ids.includes(r.id))
-    if (view.kind === 'recent') list = shownRows.slice(0, 60)
-    if (view.kind === 'hidden') list = rows.filter((r) => hidden.has(r.id))
-    return list.slice(offset, offset + limit).map((r) => card(r))
+    return listed(view, sort).slice(offset, offset + limit).map((r) => card(r))
+  },
+  async position(view, id, sort) {
+    await wait(20)
+    const at = listed(view, sort).findIndex((r) => r.id === id)
+    return at < 0 ? null : at
   },
   async search(query, limit) {
     await wait(220)
@@ -322,6 +363,10 @@ export const mock: Api = {
     const who = named && people.find((p) => p.name?.toLowerCase() === named.toLowerCase())
     if (query.trim().toLowerCase() === 'videos') return { cards: rows.filter((r) => videos.has(r.id)).map((r) => card(r)), exact: [], understood: [{ what: 'kind' as const, label: 'Videos', text: 'videos' }], elapsedMs: 3 }
     if (who) return { cards: rows.filter((_, i) => personIn(who, i)).slice(0, limit).map((r) => card(r)), exact: [], understood: [], elapsedMs: 3 }
+    // A few feelings, and places, so the search panel and Collections can be previewed.
+    const at = FEELINGS.indexOf(query.trim())
+    if (at >= 0) return { cards: at % 3 === 2 ? [] : rows.slice(20 + at * 23, 60 + at * 23).map((r) => ({ ...card(r, ['look']), weak: false })), exact: [], understood: [], elapsedMs: 80 }
+    if (/^place:"[^"]+"$/.test(query.trim())) return { cards: rows.slice(query.length * 3, query.length * 3 + 31).map((r) => card(r)), exact: [], understood: [], elapsedMs: 3 }
     const exact = [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1])
     const words = query
       .replace(/"[^"]*"/g, ' ')
@@ -475,7 +520,10 @@ export const mock: Api = {
     await wait(80)
     return themeList()
       .filter((t) => !hiddenThemes.has(t.title))
-      .map((t) => ({ title: t.title, count: t.ids.length, cover: card(rows.find((r) => r.id === t.ids[0])!) }))
+      .map((t) => {
+        const covers = t.ids.slice(0, 3).map((id) => card(rows.find((r) => r.id === id)!))
+        return { title: t.title, count: t.ids.length, cover: covers[0], covers }
+      })
       .filter((t) => t.count > 0)
   },
   async themePhotos(title) {
