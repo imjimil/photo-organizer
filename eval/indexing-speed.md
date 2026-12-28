@@ -41,3 +41,18 @@ Gemma ran 32 texts at a time, each padded to the longest. Sorting by length and 
 
 Compact's peak is 3.8 GB, not the 2.5 GB the spec hoped for: what remains is the image step with the text
 model resident for search. Settings states each pack's memory need.
+
+## Searching 100,000 photos (2026-12-27)
+
+`cargo run --release -p opal-core --example search_speed`, random vectors, one photo in five with words, 600 results,
+without the models (about 75 ms more on the same M4):
+
+| | p50 | p95 |
+|---|---|---|
+| Nearest neighbours from sqlite-vec, repeated deeper: plain search | 964 ms | 997 ms |
+| the same with three moods | 1,301 ms | 1,365 ms |
+| **Vectors in memory, every photo scored: plain** | **73 ms** | **77 ms** |
+| **the same with three moods** | **103 ms** | **119 ms** |
+
+The first search after a start reads the vectors, 0.3 to 0.8 s at this size, beside about 1.5 s for the models. They take
+about 260 MB at 100,000 photos and are freed with the models after ten idle minutes.

@@ -8,7 +8,7 @@ use opal_core::jobs::Tier1;
 use opal_core::library::{scan_source, CancelToken};
 use opal_core::models::Ranking;
 use opal_core::ocr::FakeOcr;
-use opal_core::search::{parse, rrf, Baseline, Hit, SearchEngine};
+use opal_core::search::{parse, rrf, Hit, SearchEngine, Tuning};
 use opal_core::store::{ImageFile, Store};
 use opal_core::types::{ContentHash, VecKind};
 
@@ -47,8 +47,8 @@ impl Lib {
     }
 
     fn search(&self, q: &str) -> Vec<String> {
-        let baseline = Baseline::load(&self.store, &self.text, &self.image, PLAIN).unwrap();
-        let engine = SearchEngine { store: &self.store, text: &self.text, image_text: &self.image, baseline: &baseline };
+        let tuning = Tuning::load(&self.store, &self.text, &self.image, PLAIN).unwrap();
+        let engine = SearchEngine { store: &self.store, text: &self.text, image_text: &self.image, tuning: &tuning };
         engine.search(&parse(q), 20).unwrap().into_iter().map(|h| h.rel_path).collect()
     }
 }
@@ -74,8 +74,8 @@ fn rrf_matches_hand_computed() {
 #[test]
 fn exact_phrase_ranks_first() {
     let lib = corpus();
-    let baseline = Baseline::load(&lib.store, &lib.text, &lib.image, PLAIN).unwrap();
-    let engine = SearchEngine { store: &lib.store, text: &lib.text, image_text: &lib.image, baseline: &baseline };
+    let tuning = Tuning::load(&lib.store, &lib.text, &lib.image, PLAIN).unwrap();
+    let engine = SearchEngine { store: &lib.store, text: &lib.text, image_text: &lib.image, tuning: &tuning };
     let hits = engine.search(&parse("\"sun will rise\" hope"), 20).unwrap();
     assert_eq!(hits[0].rel_path, "grief/sun.png");
     assert!(hits[0].kinds.exact);
@@ -131,8 +131,8 @@ fn latency_under_budget() {
         store.put_vector(VecKind::TextQuote, "fake-text", &h, &opal_core::embed::TextEmbedder::embed_query(&text, &t).unwrap()).unwrap();
         store.put_vector(VecKind::Image, "fake-image", &h, &opal_core::embed::TextEmbedder::embed_query(&text, &t).unwrap()).unwrap();
     }
-    let baseline = Baseline::load(&store, &text, &image, PLAIN).unwrap();
-    let engine = SearchEngine { store: &store, text: &text, image_text: &image, baseline: &baseline };
+    let tuning = Tuning::load(&store, &text, &image, PLAIN).unwrap();
+    let engine = SearchEngine { store: &store, text: &text, image_text: &image, tuning: &tuning };
     let mut times: Vec<f64> = (0..50)
         .map(|i| {
             let t = Instant::now();
@@ -342,8 +342,8 @@ impl Chosen {
 
     fn search(&self, q: &str, limit: usize) -> Vec<Hit> {
         let ranking = Ranking { words_floor: Some(0.25), mood_floor: Some(0.42) };
-        let baseline = Baseline::load(&self.store, &Axes, &Axes, ranking).unwrap();
-        SearchEngine { store: &self.store, text: &Axes, image_text: &Axes, baseline: &baseline }.search(&parse(q), limit).unwrap()
+        let tuning = Tuning::load(&self.store, &Axes, &Axes, ranking).unwrap();
+        SearchEngine { store: &self.store, text: &Axes, image_text: &Axes, tuning: &tuning }.search(&parse(q), limit).unwrap()
     }
 }
 
@@ -428,4 +428,24 @@ fn a_library_of_one_photo_is_searched() {
     let hits = lib.search("sunset", 10);
     assert_eq!(hits.len(), 1);
     assert!(hits[0].score.is_finite());
+}
+
+#[test]
+fn photos_indexed_after_the_first_search_are_found_too() {
+    let lib = Chosen::new(60);
+    assert_ne!(lib.search("sunset", 100)[0].rel_path, "later"); // search has now read the library into memory
+    lib.add("later", Some([0.4, 0.0]), None);
+    assert_eq!(lib.search("sunset", 100)[0].rel_path, "later");
+    lib.add("later", Some([-0.4, 0.0]), None); // looked at again, after an edit
+    assert_eq!(lib.search("sunset", 100).last().unwrap().rel_path, "later");
+}
+
+#[test]
+fn words_that_changed_stop_counting() {
+    let lib = Chosen::new(60);
+    lib.add("quote", Some([0.02, 0.0]), Some((QUOTE, [0.7, 0.0])));
+    assert!(lib.search("missing people", 100)[0].kinds.text_vec);
+    let h = ContentHash::from_bytes(b"quote");
+    lib.store.put_ocr(&h, "fake", "").unwrap();
+    assert!(lib.search("missing people", 100).iter().all(|h| !h.kinds.text_vec));
 }

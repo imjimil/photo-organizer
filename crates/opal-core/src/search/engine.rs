@@ -1,24 +1,21 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::filters::passes;
 use super::mood::{mood_score, read_moods, MoodVectors};
-use super::score::{says_all, word_gate, words_score, Signals, Spread, LITERAL, LOOK_SPREAD, STRONG, WORDS_SPREAD};
+use super::score::{says_all, words_score, Signals, Spread, LITERAL, LOOK_SPREAD, STRONG, WORDS_SPREAD};
 use super::{Kind, SearchMode, SearchPlan};
 use crate::embed::{ImageTextEmbedder, TextEmbedder};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::models::Ranking;
 use crate::store::{FtsQuery, Store};
 use crate::types::{ContentHash, ImageId, VecKind};
 
-const DEPTH: usize = 100;
-/// Filters/offline sources are applied after retrieval, so depth grows 4x per pass until enough hits survive.
-/// 4096 is sqlite-vec's KNN ceiling.
-const MAX_DEPTH: usize = 4096;
 const EXACT_DEPTH: usize = 1000;
-/// Vectors that stand for the library when asking what is ordinary in it.
-const SAMPLE: usize = 2000;
 /// Without a measured floor, words count when they stand out this many robust standard deviations.
 const FLOOR_SIGMAS: f32 = 2.5;
+// shortcut: a filter is checked photo by photo, best match first, this far down; a rare filter in a library of
+// hundreds of thousands could miss its weakest matches. Filter in SQL first if that ever shows.
+const MAX_CHECKED: usize = 10_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MatchKinds {
@@ -42,74 +39,58 @@ pub struct Hit {
     pub strong: bool,
 }
 
-/// What is ordinary in this library, which every score is measured against. Made when the search models load and
-/// again after indexing: about 15 MB.
-pub struct Baseline {
+/// How to rank with the loaded models: the pack's floors, and the moods as its models read them.
+pub struct Tuning {
     ranking: Ranking,
-    looks: Vec<Vec<f32>>,
-    words: Vec<Vec<f32>>,
-    moods: Vec<MoodRange>,
+    moods: MoodVectors,
 }
 
-/// A mood as both models read it, and how much of it is ordinary here.
-struct MoodRange {
-    look: (Vec<f32>, Spread),
-    words: (Vec<f32>, Spread),
-}
-
-impl Baseline {
-    pub fn load(store: &Store, text: &dyn TextEmbedder, image_text: &dyn ImageTextEmbedder, ranking: Ranking) -> Result<Baseline> {
-        let looks = store.sample_vectors(VecKind::Image, image_text.model_id(), SAMPLE)?;
-        let words = store.sample_vectors(VecKind::TextQuote, text.model_id(), SAMPLE)?;
-        let moods = if ranking.mood_floor.is_none() {
-            vec![]
-        } else {
-            let v = MoodVectors::load(store, text, image_text)?;
-            let look = v.look.into_iter().map(|m| (ordinary(&m, &looks, LOOK_SPREAD), m));
-            let said = v.words.into_iter().map(|m| (ordinary(&m, &words, WORDS_SPREAD), m));
-            look.zip(said).map(|((ls, l), (ws, w))| MoodRange { look: (l, ls), words: (w, ws) }).collect()
-        };
-        Ok(Baseline { ranking, looks, words, moods })
+impl Tuning {
+    pub fn load(store: &Store, text: &dyn TextEmbedder, image_text: &dyn ImageTextEmbedder, ranking: Ranking) -> Result<Tuning> {
+        let moods = if ranking.mood_floor.is_some() { MoodVectors::load(store, text, image_text)? } else { MoodVectors { look: vec![], words: vec![] } };
+        Ok(Tuning { ranking, moods })
     }
-}
-
-/// Unit vectors' cosine similarity.
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-fn ordinary(q: &[f32], sample: &[Vec<f32>], fallback: Spread) -> Spread {
-    Spread::of(&sample.iter().map(|v| dot(q, v)).collect::<Vec<_>>(), fallback)
 }
 
 pub struct SearchEngine<'a> {
     pub store: &'a Store,
     pub text: &'a dyn TextEmbedder,
     pub image_text: &'a dyn ImageTextEmbedder,
-    pub baseline: &'a Baseline,
+    pub tuning: &'a Tuning,
 }
 
-/// What a query asks for, as the models read it.
-struct Asked {
-    look: Vec<f32>,
-    look_spread: Spread,
-    words: Vec<f32>,
-    words_floor: f32,
-    /// `(index, strength)`.
-    moods: Vec<(usize, f32)>,
-    /// Its words of three letters or more.
-    literal: Vec<String>,
-    /// Every video's best moment: `(seconds, cosine)`, and the same videos best first.
-    moments: HashMap<ContentHash, (f64, f32)>,
-    videos: Vec<ContentHash>,
-}
-
-/// What a photo's own words and vectors say about a query, kept between passes.
-#[derive(Clone, Default)]
-struct Scored {
+/// One photo against the query.
+struct Candidate {
+    /// `hashes.id`.
+    id: i64,
     signals: Signals,
     kinds: MatchKinds,
     at: Option<f64>,
+    /// Its place among the exact matches.
+    exact: usize,
+}
+
+/// Every photo that has been read, each once.
+#[derive(Default)]
+struct Candidates {
+    all: Vec<Candidate>,
+    rows: HashMap<i64, usize>,
+}
+
+impl Candidates {
+    fn of(&mut self, id: i64) -> &mut Candidate {
+        let i = *self.rows.entry(id).or_insert_with(|| {
+            self.all.push(Candidate { id, signals: Signals::default(), kinds: MatchKinds::default(), at: None, exact: usize::MAX });
+            self.all.len() - 1
+        });
+        &mut self.all[i]
+    }
+}
+
+/// How far each photo stands out: its cosines, and what is ordinary among them.
+fn standing(cosines: Vec<f32>, fallback: Spread) -> (Vec<f32>, Spread) {
+    let s = Spread::of(&cosines, fallback);
+    (cosines, s)
 }
 
 fn hashes<T>(list: Vec<(ContentHash, T)>) -> Vec<ContentHash> {
@@ -117,131 +98,104 @@ fn hashes<T>(list: Vec<(ContentHash, T)>) -> Vec<ContentHash> {
 }
 
 impl SearchEngine<'_> {
-    /// A model that has not indexed anything yet contributes nothing instead of failing the search.
-    fn knn(&self, kind: VecKind, model_id: &str, q: &[f32], k: usize) -> Result<Vec<ContentHash>> {
-        match self.store.knn(kind, model_id, q, k) {
-            Ok(v) => Ok(hashes(v)),
-            Err(Error::NotFound(_)) => Ok(vec![]),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn ask(&self, meaning: &str) -> Result<Asked> {
-        let (look, words) = (self.image_text.embed_text(meaning)?, self.text.embed_query(meaning)?);
-        let Baseline { ranking, looks, words: said, moods } = self.baseline;
-        let frames = self.store.frame_matches(self.image_text.model_id(), &look, usize::MAX)?;
-        Ok(Asked {
-            look_spread: ordinary(&look, looks, LOOK_SPREAD),
-            words_floor: ranking.words_floor.unwrap_or_else(|| {
-                let s = ordinary(&words, said, WORDS_SPREAD);
-                s.median + FLOOR_SIGMAS * s.sigma
-            }),
-            moods: ranking.mood_floor.map_or(vec![], |f| read_moods(&words, &moods.iter().map(|m| m.words.0.clone()).collect::<Vec<_>>(), f)),
-            literal: meaning.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect(),
-            videos: frames.iter().map(|f| f.0.clone()).collect(),
-            moments: frames.into_iter().map(|(h, t, c)| (h, (t, c))).collect(),
-            look,
-            words,
-        })
-    }
-
     pub fn search(&self, plan: &SearchPlan, limit: usize) -> Result<Vec<Hit>> {
         if plan.mode == SearchMode::FilterOnly {
             return filter_only(self.store, plan, limit);
         }
-        let asked = if plan.meaning_text.is_empty() { None } else { Some(self.ask(&plan.meaning_text)?) };
-        let mut depth = DEPTH;
-        // Neither a photo's score nor which of its files pass the filters changes with depth: each is worked out
-        // once, not per pass.
-        let (mut scored, mut passing) = (HashMap::new(), HashMap::new());
-        loop {
-            let (hits, exhausted) = self.retrieve(plan, asked.as_ref(), depth, &mut scored, &mut passing)?;
-            if hits.len() >= limit || exhausted || depth >= MAX_DEPTH {
-                return Ok(hits.into_iter().take(limit).collect());
-            }
-            depth = (depth * 4).min(MAX_DEPTH);
-        }
-    }
-
-    /// One retrieval pass at `depth`: the photos nearest in any one reading, each then scored on all of them.
-    /// `exhausted` means no list was cut off, so a deeper pass finds nothing new.
-    fn retrieve(
-        &self,
-        plan: &SearchPlan,
-        asked: Option<&Asked>,
-        depth: usize,
-        scored: &mut HashMap<ContentHash, Scored>,
-        passing: &mut HashMap<ContentHash, Vec<(ImageId, String)>>,
-    ) -> Result<(Vec<Hit>, bool)> {
-        let exact_depth = EXACT_DEPTH.max(depth);
-        let exact = if plan.exact_phrases.is_empty() && plan.include_words.is_empty() {
-            vec![]
-        } else {
+        let mut found = Candidates::default();
+        if !plan.exact_phrases.is_empty() || !plan.include_words.is_empty() {
             let q = FtsQuery { phrases: plan.exact_phrases.clone(), words: plan.include_words.clone(), any_word: false };
-            hashes(self.store.fts(&q, exact_depth)?)
-        };
-        let mut lists = vec![];
-        if let Some(a) = asked {
-            let (look, words) = (self.image_text.model_id(), self.text.model_id());
-            lists.push(self.knn(VecKind::Image, look, &a.look, depth)?);
-            lists.push(self.knn(VecKind::TextQuote, words, &a.words, depth)?);
-            lists.push(hashes(self.store.fts(&FtsQuery { words: a.literal.clone(), ..Default::default() }, depth)?));
-            lists.push(a.videos.iter().take(depth).cloned().collect());
-            for (m, _) in &a.moods {
-                let m = &self.baseline.moods[*m];
-                lists.push(self.knn(VecKind::Image, look, &m.look.0, depth)?);
-                lists.push(self.knn(VecKind::TextQuote, words, &m.words.0, depth)?);
+            let exact = hashes(self.store.fts(&q, EXACT_DEPTH)?);
+            let ids = self.store.ids_of(&exact)?;
+            for (i, id) in exact.iter().filter_map(|h| ids.get(h)).enumerate() {
+                let c = found.of(*id);
+                (c.kinds.exact, c.exact) = (true, i);
             }
         }
-        let exhausted = exact.len() < exact_depth && lists.iter().all(|l| l.len() < depth);
-        let exact: HashSet<ContentHash> = exact.into_iter().collect();
-        let mut found = exact.clone();
-        if plan.mode != SearchMode::Exact {
-            found.extend(lists.into_iter().flatten());
+        if !plan.meaning_text.is_empty() {
+            self.score(&plan.meaning_text, &mut found)?;
         }
-        if let Some(a) = asked {
-            self.score(a, found.iter().filter(|h| !scored.contains_key(*h)).cloned().collect(), scored)?;
-        }
-        let mut hits = Vec::new();
-        for h in found {
-            if !passing.contains_key(&h) {
-                let rows = self.passing(plan, &h)?;
-                passing.insert(h.clone(), rows);
-            }
-            let Scored { signals, mut kinds, at } = scored.get(&h).cloned().unwrap_or_default();
-            kinds.exact = exact.contains(&h);
-            let (score, strong) = (signals.total(), kinds.exact || signals.total() >= STRONG);
-            for (id, rel_path) in &passing[&h] {
-                hits.push(Hit { image_id: id.clone(), content_hash: h.clone(), rel_path: rel_path.clone(), score, kinds: kinds.clone(), at, strong });
-            }
+        let mut all = found.all;
+        if plan.mode == SearchMode::Exact {
+            all.retain(|c| c.kinds.exact);
         }
         // Exact matches first, then by score; the rest only keeps equal ones in a steady order.
-        hits.sort_by(|a, b| b.kinds.exact.cmp(&a.kinds.exact).then(b.score.total_cmp(&a.score)).then_with(|| (&a.content_hash.0, &a.rel_path).cmp(&(&b.content_hash.0, &b.rel_path))));
-        Ok((hits, exhausted))
+        all.sort_unstable_by(|a, b| b.kinds.exact.cmp(&a.kinds.exact).then(b.signals.total().total_cmp(&a.signals.total())).then(a.exact.cmp(&b.exact)).then(a.id.cmp(&b.id)));
+        let mut hits = Vec::new();
+        for c in all.into_iter().take(MAX_CHECKED) {
+            let Some(h) = self.store.hash_of(c.id)? else { continue };
+            let score = c.signals.total();
+            for (image_id, rel_path) in self.passing(plan, &h)? {
+                hits.push(Hit { image_id, content_hash: h.clone(), rel_path, score, kinds: c.kinds.clone(), at: c.at, strong: c.kinds.exact || score >= STRONG });
+            }
+            if hits.len() >= limit {
+                break;
+            }
+        }
+        hits.truncate(limit);
+        Ok(hits)
     }
 
-    /// Reads `photos` against everything `asked`, into `scored`.
-    fn score(&self, asked: &Asked, photos: Vec<ContentHash>, scored: &mut HashMap<ContentHash, Scored>) -> Result<()> {
-        let looks = self.store.vectors_of(VecKind::Image, self.image_text.model_id(), &photos)?;
-        let said = self.store.vectors_of(VecKind::TextQuote, self.text.model_id(), &photos)?;
-        for h in photos {
-            let (look, words) = (looks.get(&h), said.get(&h));
-            let text = self.store.ocr_text(&h)?.unwrap_or_default();
-            let gate = word_gate(&text);
-            let poster = look.map(|v| dot(v, &asked.look));
-            let moment = asked.moments.get(&h).filter(|m| poster.is_none_or(|p| m.1 > p));
-            let z = moment.map(|m| m.1).or(poster).map_or(0.0, |c| asked.look_spread.z(c));
-            let literal = !asked.literal.is_empty() && (says_all(&text, &asked.literal) || says_all(&self.store.note(&h)?.unwrap_or_default(), &asked.literal));
-            let meaning = words.map_or(0.0, |v| words_score(dot(v, &asked.words), asked.words_floor, gate));
-            let felt = |(m, strength): &(usize, f32)| {
-                let m = &self.baseline.moods[*m];
-                let z = |v: Option<&Vec<f32>>, (q, s): &(Vec<f32>, Spread)| v.map_or(0.0, |v| s.z(dot(v, q)));
-                mood_score(*strength, z(look, &m.look), z(words, &m.words), gate)
-            };
-            let mood = asked.moods.iter().map(felt).sum::<f32>();
-            let kinds = MatchKinds { exact: false, fts: literal, text_vec: meaning > 0.0, image_vec: z >= 1.0, mood: mood > 0.0 };
-            let signals = Signals { look: z, words: meaning + if literal { LITERAL } else { 0.0 }, mood };
-            scored.insert(h, Scored { signals, kinds, at: moment.map(|m| m.0) });
+    /// Measures every photo against what `meaning` looks like, means and feels like.
+    fn score(&self, meaning: &str, found: &mut Candidates) -> Result<()> {
+        let (look, words) = (self.image_text.embed_text(meaning)?, self.text.embed_query(meaning)?);
+        let Tuning { ranking, moods } = self.tuning;
+        let felt = ranking.mood_floor.map_or(vec![], |f| read_moods(&words, &moods.words, f));
+
+        // A video by its poster or its best moment, whichever is closer.
+        let frames = self.store.frame_matches(self.image_text.model_id(), &look, usize::MAX)?;
+        let ids = self.store.ids_of(&frames.iter().map(|f| f.0.clone()).collect::<Vec<_>>())?;
+        let mut moments: HashMap<i64, (f64, f32)> = frames.into_iter().filter_map(|(h, t, c)| Some((*ids.get(&h)?, (t, c)))).collect();
+
+        let looks = self.store.matrix(VecKind::Image, self.image_text.model_id())?;
+        let looks = looks.read().unwrap_or_else(|p| p.into_inner());
+        let (cosines, spread) = standing(looks.cosines(&look), LOOK_SPREAD);
+        let seen = |c: &mut Candidate, cosine: Option<f32>, moment: Option<(f64, f32)>| {
+            let moment = moment.filter(|m| cosine.is_none_or(|p| m.1 > p));
+            let Some(cosine) = moment.map(|m| m.1).or(cosine) else { return };
+            c.at = moment.map(|m| m.0);
+            c.signals.look = spread.z(cosine);
+            c.kinds.image_vec = c.signals.look >= 1.0;
+        };
+        for (id, cosine) in looks.ids().iter().zip(cosines) {
+            seen(found.of(*id), Some(cosine), moments.remove(id));
+        }
+        for (id, m) in moments {
+            seen(found.of(id), None, Some(m));
+        }
+
+        let said = self.store.matrix(VecKind::TextQuote, self.text.model_id())?;
+        let said = said.read().unwrap_or_else(|p| p.into_inner());
+        let (cosines, spread) = standing(said.cosines(&words), WORDS_SPREAD);
+        let floor = ranking.words_floor.unwrap_or(spread.median + FLOOR_SIGMAS * spread.sigma);
+        for (row, (id, cosine)) in said.ids().iter().zip(cosines).enumerate() {
+            let c = found.of(*id);
+            c.signals.words = words_score(cosine, floor, said.gate(row));
+            c.kinds.text_vec = c.signals.words > 0.0;
+        }
+
+        for (m, strength) in felt {
+            let (look_cos, look_spread) = standing(looks.cosines(&moods.look[m]), LOOK_SPREAD);
+            let (word_cos, word_spread) = standing(said.cosines(&moods.words[m]), WORDS_SPREAD);
+            for c in &mut found.all {
+                let z_look = looks.row(c.id).map_or(0.0, |r| look_spread.z(look_cos[r]));
+                let (z_words, gate) = said.row(c.id).map_or((0.0, 0.0), |r| (word_spread.z(word_cos[r]), said.gate(r)));
+                c.signals.mood += mood_score(strength, z_look, z_words, gate);
+                c.kinds.mood = c.signals.mood > 0.0;
+            }
+        }
+        drop((looks, said));
+
+        // The words themselves: the index finds them anywhere in the text, `says_all` keeps whole words.
+        let literal: Vec<String> = meaning.split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect();
+        let near = hashes(self.store.fts(&FtsQuery { words: literal.clone(), ..Default::default() }, EXACT_DEPTH)?);
+        let ids = self.store.ids_of(&near)?;
+        for (h, id) in &ids {
+            if says_all(&self.store.ocr_text(h)?.unwrap_or_default(), &literal) || says_all(&self.store.note(h)?.unwrap_or_default(), &literal) {
+                let c = found.of(*id);
+                c.kinds.fts = true;
+                c.signals.words += LITERAL;
+            }
         }
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! App state around `opal-core`: one store, lazily loaded models, one background indexing job.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use opal_core::embed::{ImageEmbedder, ImageTextEmbedder, TextEmbedder};
@@ -13,7 +13,7 @@ use opal_core::models::download::{download, missing, HttpFetch};
 use opal_core::models::custom::{check_custom, load_custom};
 use opal_core::models::{choose_pack, load_image_embedder, load_image_text_embedder, load_text_embedder, ModelConfig, Pack, FACES, PACKS};
 use opal_core::ocr::native_ocr;
-use opal_core::search::Baseline;
+use opal_core::search::Tuning;
 use opal_core::store::Store;
 use opal_core::types::Stage;
 use serde::Serialize;
@@ -61,13 +61,7 @@ struct Active {
 pub struct SearchModels {
     pub text: Arc<dyn TextEmbedder>,
     pub image_text: Box<dyn ImageTextEmbedder>,
-    baseline: RwLock<Arc<Baseline>>,
-}
-
-impl SearchModels {
-    pub fn baseline(&self) -> Arc<Baseline> {
-        self.baseline.read().unwrap_or_else(|p| p.into_inner()).clone()
-    }
+    pub tuning: Tuning,
 }
 
 /// The image tower (~1.7 GB file), loaded on the first image batch and freed when the job ends.
@@ -503,20 +497,10 @@ impl Engine {
         let cfg = self.config();
         let text = self.text_model()?;
         let image_text = load_image_text_embedder(&cfg, &self.models_dir()).map_err(|e| self.missing(e))?;
-        let baseline = Baseline::load(&self.store, text.as_ref(), image_text.as_ref(), cfg.ranking).map_err(|e| e.to_string())?;
-        let m = Arc::new(SearchModels { text, image_text, baseline: RwLock::new(Arc::new(baseline)) });
+        let tuning = Tuning::load(&self.store, text.as_ref(), image_text.as_ref(), cfg.ranking).map_err(|e| e.to_string())?;
+        let m = Arc::new(SearchModels { text, image_text, tuning });
         *slot = Some((m.clone(), Instant::now()));
         Ok(m)
-    }
-
-    /// What is ordinary in the library changes as it grows: read again after indexing, if search is loaded.
-    fn refresh_baseline(&self) {
-        let loaded = self.search_models.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(|(m, _)| m.clone());
-        let Some(m) = loaded else { return };
-        match Baseline::load(&self.store, m.text.as_ref(), m.image_text.as_ref(), self.config().ranking) {
-            Ok(b) => *m.baseline.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(b),
-            Err(e) => tracing::warn!("search keeps its older baseline: {e}"),
-        }
     }
 
     /// Frees models nobody used for [`IDLE_UNLOAD`]. Called once a minute by the idle ticker.
@@ -526,6 +510,7 @@ impl Engine {
             let idle = slot.as_ref().is_some_and(|(_, used)| used.elapsed() >= IDLE_UNLOAD);
             if idle {
                 *slot = None;
+                self.store.forget_matrices();
             }
             slot.is_none()
         };
@@ -669,7 +654,6 @@ impl Engine {
                     break r;
                 }
             };
-            me.refresh_baseline();
             *me.job.lock().unwrap_or_else(|p| p.into_inner()) = None;
             me.rewatch(app.clone()); // re-arms roots that came back online
             // A change or start request that landed while the job was finishing (even one that was cancelled,

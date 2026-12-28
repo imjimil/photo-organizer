@@ -10,4 +10,4 @@ without saying which ranking found them. 2 = yes, that feeling; 1 = close; 0 = n
     python3 eval/bakeoff/make_mood.py --page <out dir> --photos <photos> --photos <quotes> a.jsonl b.jsonl
     python3 eval/bakeoff/make_mood.py --labels ~/Downloads/opal-mood-grades.json
 
-A photo nobody graded counts as 0, so a new ranking needs its new photos graded before its score is fair.
+`make_mood.py --page` asks only about photos in the pools. A photo nobody graded counts as 0, so a new ranking needs its new photos graded before its score is fair.

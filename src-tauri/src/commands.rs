@@ -1091,8 +1091,7 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
             filter_only(&e.store, &plan, limit * 2).map_err(s)?
         } else {
             let m = e.search_models()?;
-            let baseline = m.baseline();
-            let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), baseline: &baseline };
+            let se = SearchEngine { store: &e.store, text: m.text.as_ref(), image_text: m.image_text.as_ref(), tuning: &m.tuning };
             se.search(&plan, limit * 2).map_err(s)?
         };
         let mut seen = HashSet::new();

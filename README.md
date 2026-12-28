@@ -227,7 +227,7 @@ and visual searches (nDCG@10 primary), measured on a 16 GB M4 MacBook:
 | Keyword search (FTS) alone | 0.407 | 0.461 | 0.667 |
 
 The models were chosen with rank fusion (RRF). The one-scale score that replaced it holds the quote set (0.735) and
-nearly doubles a second set of 60 searches over 2,000 everyday photos, from 0.460 to 0.837. The full report is in [`eval/bakeoff-report.md`](eval/bakeoff-report.md).
+nearly doubles a second set of 60 searches over 2,000 everyday photos, from 0.460 to 0.835. The full report is in [`eval/bakeoff-report.md`](eval/bakeoff-report.md).
 
 ## Building from source
 

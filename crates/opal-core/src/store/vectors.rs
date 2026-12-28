@@ -52,7 +52,8 @@ impl Store {
         let rowid: i64 = conn.query_row("SELECT id FROM hashes WHERE content_hash = ?", [&h.0], |r| r.get(0))?;
         conn.execute(&format!("DELETE FROM {table} WHERE rowid = ?"), [rowid])?;
         conn.execute(&format!("INSERT INTO {table} (rowid, embedding) VALUES (?, ?)"), params![rowid, to_blob(v)])?;
-        Ok(())
+        drop(conn);
+        self.matrix_put(kind, model_id, rowid, v)
     }
 
     /// The stored vector for `h`, or `None` when it has none for this model.
@@ -71,38 +72,6 @@ impl Store {
             )
             .optional()?;
         Ok(blob.as_deref().map(from_blob))
-    }
-
-    /// The stored vectors of `hashes`; those without one for this model are left out.
-    pub fn vectors_of(&self, kind: VecKind, model_id: &str, hashes: &[ContentHash]) -> Result<HashMap<ContentHash, Vec<f32>>> {
-        let table = match self.vec_table(kind, model_id) {
-            Ok(t) => t,
-            Err(Error::NotFound(_)) => return Ok(HashMap::new()),
-            Err(e) => return Err(e),
-        };
-        let conn = self.conn();
-        let mut stmt = conn.prepare(&format!("SELECT embedding FROM {table} WHERE rowid = (SELECT id FROM hashes WHERE content_hash = ?)"))?;
-        let mut out = HashMap::with_capacity(hashes.len());
-        for h in hashes {
-            if let Some(b) = stmt.query_row([&h.0], |r| r.get::<_, Vec<u8>>(0)).optional()? {
-                out.insert(h.clone(), from_blob(&b));
-            }
-        }
-        Ok(out)
-    }
-
-    /// Up to `n` of the library's vectors, evenly spread over it. Empty for a model that has indexed nothing.
-    pub fn sample_vectors(&self, kind: VecKind, model_id: &str, n: usize) -> Result<Vec<Vec<f32>>> {
-        let table = match self.vec_table(kind, model_id) {
-            Ok(t) => t,
-            Err(Error::NotFound(_)) => return Ok(vec![]),
-            Err(e) => return Err(e),
-        };
-        let conn = self.conn();
-        let ids: Vec<i64> = conn.prepare(&format!("SELECT rowid FROM {table}"))?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        let mut stmt = conn.prepare(&format!("SELECT embedding FROM {table} WHERE rowid = ?"))?;
-        let picks = ids.len().min(n);
-        (0..picks).map(|i| Ok(from_blob(&stmt.query_row([ids[i * ids.len() / picks]], |r| r.get::<_, Vec<u8>>(0))?))).collect()
     }
 
     /// Replaces `h`'s frames (any model's) with `frames`: `(seconds, L2-normalized vector)`.
