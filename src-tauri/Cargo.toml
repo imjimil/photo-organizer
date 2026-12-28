@@ -1,6 +1,6 @@
 [package]
 name = "opal"
-version = "0.3.4"
+version = "0.4.0"
 description = "Opal: search your saved quotes by words, meaning and look"
 authors = ["Opal"]
 edition = "2021"

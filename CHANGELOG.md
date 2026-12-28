@@ -3,7 +3,7 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
-## Unreleased
+## 0.4.0
 
 - **A new library.** Years, Months and All: zoom from a whole life to one afternoon and back, and land where you were.
   Quiet days share a row, so the page is photos, not dates.
@@ -20,9 +20,6 @@ their version.
 - **Faster in big libraries.** A search through 100,000 photos takes about a fifth of a second.
 - **Weak matches step back.** Strong matches show first; the rest wait behind one button.
 - Similar photos no longer pairs pictures just because they share a word or two.
-
-## 0.3.4
-
 - **Fix a photo's date and place.** Adjust Date and Time and Adjust Location (in the right-click menu, the ⋯ menu
   and View) correct scans, Google Takeout exports and cameras with the wrong clock. Several photos move together
   and keep their order. Places lists cities as you type, or takes coordinates. Click the date or place in a
