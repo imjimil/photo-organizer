@@ -183,6 +183,14 @@ pub async fn page(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, offset:
     blocking(move || Ok(e.store.page_sorted(&view.into(), sort, offset, limit).map_err(s)?.into_iter().map(|r| card(&e, r)).collect())).await
 }
 
+/// How many photos come before this one in a view; none when it isn't there.
+#[tauri::command]
+pub async fn position(engine: Eng<'_>, view: ViewArg, sort: Option<SortArg>, id: i64) -> Res<Option<usize>> {
+    let e = engine.inner().clone();
+    let sort = sort.unwrap_or_default().into();
+    blocking(move || e.store.position(&view.into(), sort, opal_core::types::ImageId(id)).map_err(s)).await
+}
+
 /// Items per month (`"2024-11"`), newest first, for the timeline scrubber.
 #[tauri::command]
 pub async fn months(engine: Eng<'_>, view: ViewArg) -> Res<Vec<(String, usize)>> {

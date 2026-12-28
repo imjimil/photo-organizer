@@ -4132,6 +4132,7 @@ mark {
 
 .pin-toggle[aria-pressed='true'] {
   color: var(--accent);
+  opacity: 1;
 }
 
 .pin-toggle:hover {

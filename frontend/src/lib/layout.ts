@@ -124,14 +124,14 @@ export function layoutSections(cards: Sized[], width: number, rowHeight: number,
   const cols = Math.max(1, Math.round((width + gap) / (rowHeight + gap)))
   const square = (width - gap * (cols - 1)) / cols
 
-  const groups: { key: string; date: Date; start: number; end: number; cut: boolean }[] = []
+  const groups: { key: string; day: string; date: Date; start: number; end: number; cut: boolean }[] = []
   cards.forEach((c, i) => {
     const date = dateOf(c)
     const day = grouped ? dayKey(date) : ''
     const cut = opts.breaks?.has(c.id) ?? false
     const last = groups[groups.length - 1]
-    if (last?.key === day && !cut) last.end = i + 1
-    else groups.push({ key: last?.key === day ? `${day}+` : day, date, start: i, end: i + 1, cut })
+    if (last?.day === day && !cut) last.end = i + 1
+    else groups.push({ key: last?.day === day ? `${last.key}+` : day, day, date, start: i, end: i + 1, cut })
   })
   const idsOf = (g: { start: number; end: number }) => cards.slice(g.start, g.end).map((c) => c.id)
 

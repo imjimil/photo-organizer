@@ -24,12 +24,19 @@ export const FEELINGS = [
   'too much good food with people I love',
 ]
 
-/** The sentences a library has a good answer to, one at a time: a search each, made only while someone is listening. */
-export async function* feelings(search: (q: string) => Promise<SearchResult>, queries: string[], want = 3): AsyncGenerator<Feeling> {
+/** This session's examples: found once, the first time search is opened. */
+let kept: { found: Feeling[]; done: boolean } = { found: [], done: false }
+export const keptFeelings = () => kept
+export const keepFeelings = (found: Feeling[]) => (kept = { found, done: true })
+/** When what they show may have changed: a photo was hidden, or indexing finished. */
+export const forgetFeelings = () => void (kept = { found: [], done: false })
+
+/** The sentences a library has a good answer to, one at a time: a search each, made only while `wanted`. */
+export async function* feelings(search: (q: string) => Promise<SearchResult>, queries: string[], want = 3, wanted = () => true): AsyncGenerator<Feeling> {
   const used = new Set<number>()
   let given = 0
   for (const query of queries) {
-    if (given === want) return
+    if (given === want || !wanted()) return
     const r = await search(query).catch(() => null)
     if (!r || r.closest) continue
     // No photo stands for two feelings.

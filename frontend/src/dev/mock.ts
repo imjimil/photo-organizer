@@ -2,7 +2,7 @@ import type { Flag } from '../lib/marks'
 // Dev-only stand-in for the Tauri backend so the UI can be reviewed in a browser.
 // mock-data.json is generated locally from a real index (gitignored).
 // Types only from ../api: it loads this module with top-level await, so a value import would deadlock.
-import type { Album, Api, Backup, Card, DownloadEvent, ImportBatch, ImportReport, ImportTarget, IndexStatus, Settings, SmartAlbum } from '../api'
+import type { Album, Api, Backup, Card, DownloadEvent, ImportBatch, ImportReport, ImportTarget, IndexStatus, Settings, SmartAlbum, Sort, View } from '../api'
 import { isMac } from '../lib/platform'
 import { FEELINGS } from '../lib/feelings'
 
@@ -14,7 +14,7 @@ const NOW = Math.floor(Date.now() / 1000)
 // `?big` previews a library of 100,000 photos (or `?big=20000`): the sample over and over.
 const big = new URLSearchParams(location.search).get('big')
 if (big !== null) for (let i = rows.length, n = +big || 100_000, m = rows.length; m && i < n; i++) rows.push({ ...rows[i % m], id: 1_000_000 + i })
-// `?shape=one|sparse|day`: one photo, one a month for decades, or all on one day.
+// `?shape=one|sparse|day|busy`: one photo, one a month for decades, all on one day, or 1,500 a month.
 const shape = new URLSearchParams(location.search).get('shape')
 // Capture dates as real libraries have them: mostly a photo or two a day with gaps, now and then a full day.
 const PER_DAY = [1, 2, 1, 1, 2, 1, 1, 2, 9, 1, 2, 1, 3, 1, 2, 2, 1, 26, 2, 1, 3, 1, 1, 1]
@@ -23,7 +23,7 @@ for (let i = 0, day = 0, n = 0; i < rows.length; n++) {
   for (let k = 0; k < count && i < rows.length; k++, i++) rows[i].taken = NOW - day * 86_400 - k * 420
   day += 1 + (n % 4)
 }
-if (shape) rows.forEach((r, i) => (r.taken = shape === 'sparse' ? NOW - i * 30.4 * 86_400 : NOW - i * 8))
+if (shape) rows.forEach((r, i) => (r.taken = NOW - i * (shape === 'sparse' ? 30.4 * 86_400 : shape === 'busy' ? 1800 : 8)))
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const favs = new Set<number>(rows.slice(3, 9).map((r) => r.id))
 const ratings = new Map<number, number>(rows.slice(0, 12).map((r, i) => [r.id, (i % 5) + 1]))
@@ -156,6 +156,21 @@ async function fakeImport(name: string, kind: ImportBatch['kind']): Promise<Impo
   }
   return { copied: 37, already: 3, failed: [], stopped: false, import: add(37) }
 }
+
+const listed = (view: View, sort?: Sort) => {
+  const shownRows = rows.filter((r) => !hidden.has(r.id))
+  let list = shownRows
+  if (sort?.kind === 'oldest') list = [...shownRows].reverse()
+  if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
+  if (view.kind === 'favorites') list = shownRows.filter((r) => favs.has(r.id))
+  if (view.kind === 'album') list = shownRows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
+  if (view.kind === 'import') list = shownRows.filter((r) => importBatches.find((b) => b.id === view.id)?.ids.includes(r.id))
+  if (view.kind === 'recent') list = shownRows.slice(0, 60)
+  if (view.kind === 'hidden') list = rows.filter((r) => hidden.has(r.id))
+  return list
+}
+/** For checks in the browser: `n` new photos arrive, newest first. */
+export const arrive = (n: number) => rows.unshift(...Array.from({ length: n }, (_, i) => ({ ...rows[i % 50], id: 5_000_000 + rows.length + i, taken: NOW + (n - i) * 60 })))
 
 export const mock: Api = {
   onMenu() {
@@ -335,16 +350,12 @@ export const mock: Api = {
   },
   async page(view, offset, limit, sort) {
     await wait(40)
-    const shownRows = rows.filter((r) => !hidden.has(r.id))
-    let list = shownRows
-    if (sort?.kind === 'oldest') list = [...shownRows].reverse()
-    if (sort?.kind === 'shuffle') list = [...rows].sort((a, b) => Math.sin(a.id * 12.9898 + sort.seed) - Math.sin(b.id * 12.9898 + sort.seed)) // any stable per-seed order
-    if (view.kind === 'favorites') list = shownRows.filter((r) => favs.has(r.id))
-    if (view.kind === 'album') list = shownRows.filter((r) => albums.find((a) => a.id === view.id)?.ids.includes(r.id))
-    if (view.kind === 'import') list = shownRows.filter((r) => importBatches.find((b) => b.id === view.id)?.ids.includes(r.id))
-    if (view.kind === 'recent') list = shownRows.slice(0, 60)
-    if (view.kind === 'hidden') list = rows.filter((r) => hidden.has(r.id))
-    return list.slice(offset, offset + limit).map((r) => card(r))
+    return listed(view, sort).slice(offset, offset + limit).map((r) => card(r))
+  },
+  async position(view, id, sort) {
+    await wait(20)
+    const at = listed(view, sort).findIndex((r) => r.id === id)
+    return at < 0 ? null : at
   },
   async search(query, limit) {
     await wait(220)

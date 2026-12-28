@@ -233,4 +233,11 @@ describe('days that flow', () => {
     const shift = tiles(all).find((t) => t.index === from)!.top - tiles(below)[0].top
     expect(tiles(all).filter((t) => t.index >= from).map((t) => [t.index - from, t.top - shift, t.left, t.width])).toEqual(tiles(below).map((t) => [t.index, t.top, t.left, t.width]))
   })
+
+  it('a page that starts in the middle of a day splits that day once, under keys of its own', () => {
+    const cs = days(9)
+    const headers = layoutSections(cs, W, H, 'day', { breaks: new Set([cs[3].id, cs[6].id]) }).items.filter((i) => i.kind === 'header')
+    expect(headers.map((h) => h.ids.length)).toEqual([3, 3, 3])
+    expect(new Set(headers.map((h) => h.key)).size).toBe(3)
+  })
 })

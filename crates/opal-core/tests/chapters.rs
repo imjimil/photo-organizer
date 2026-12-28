@@ -1,7 +1,7 @@
 //! Years and Months: how many photos a month holds, which ones show it, and where it was spent.
 use chrono::{Local, NaiveDate, TimeZone};
 use opal_core::library::meta::{Facts, Meta, TakenFrom};
-use opal_core::store::{Flag, ImageFile, Source, Store, View};
+use opal_core::store::{Flag, ImageFile, Sort, Source, Store, View};
 use opal_core::types::ContentHash;
 
 const PARIS: (f64, f64) = (48.8566, 2.3522);
@@ -43,6 +43,37 @@ impl Lib {
         let c = self.store.chapters(view, n).unwrap().into_iter().find(|c| c.month == month).unwrap();
         c.covers.into_iter().map(|r| r.file.rel_path).collect()
     }
+}
+
+#[test]
+fn a_photo_knows_its_place_in_a_view() {
+    let l = lib();
+    for (name, day) in [("new", "2026-05-02"), ("mid", "2026-05-01"), ("old", "2020-01-01")] {
+        l.add(&l.a, name, day, None);
+    }
+    l.add(&l.b, "other", "2026-06-01", None);
+    for (view, sort) in [(View::All, Sort::Newest), (View::All, Sort::Oldest), (View::All, Sort::Shuffle(7)), (View::Folder(l.a.id.clone()), Sort::Newest)] {
+        let page = l.store.page_sorted(&view, sort, 0, 10).unwrap();
+        for (at, row) in page.iter().enumerate() {
+            assert_eq!(l.store.position(&view, sort, row.id.clone()).unwrap(), Some(at));
+        }
+    }
+    let other = l.store.page_sorted(&View::All, Sort::Newest, 0, 1).unwrap()[0].id.clone();
+    assert_eq!(l.store.position(&View::Folder(l.a.id.clone()), Sort::Newest, other).unwrap(), None);
+}
+
+/// Filters name library folders; two of the same name are told apart by their path.
+#[test]
+fn a_search_finds_a_library_folder_by_its_name_or_path() {
+    let l = lib();
+    l.add(&l.a, "trip/one.jpg", "2026-05-02", None);
+    l.add(&l.b, "two.jpg", "2026-05-01", None);
+    let found = |q: String| -> Vec<String> { opal_core::search::filter_only(&l.store, &opal_core::search::parse(&q), 10).unwrap().into_iter().map(|h| h.rel_path).collect() };
+    assert_eq!(found(r#"in:"A""#.into()), ["trip/one.jpg"]);
+    assert_eq!(found("in:a/trip".into()), ["trip/one.jpg"]);
+    assert_eq!(found("in:trip".into()), ["trip/one.jpg"]);
+    assert_eq!(found(r#"-in:"a""#.into()), ["two.jpg"]);
+    assert_eq!(found(format!(r#"in:"{}""#, l.b.path.display())), ["two.jpg"]);
 }
 
 #[test]
@@ -105,9 +136,10 @@ fn chapters_of_a_hundred_thousand_photos() {
         let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap() - chrono::Days::new(i / 20);
         l.add(&l.a, &format!("{i}.jpg"), &day.to_string(), (i % 3 == 0).then_some((40.0 + (i % 97) as f64 / 10.0, 2.0)));
     }
-    for name in ["months", "chapters", "chapters again"] {
+    let last = l.store.page_sorted(&View::All, Sort::Oldest, 0, 1).unwrap()[0].id.clone();
+    for name in ["months", "chapters", "chapters again", "position"] {
         let t = std::time::Instant::now();
-        let n = if name == "months" { l.store.months(&View::All).unwrap().len() } else { l.store.chapters(&View::All, 7).unwrap().len() };
+        let n = if name == "months" { l.store.months(&View::All).unwrap().len() } else if name == "position" { l.store.position(&View::All, Sort::Newest, last.clone()).unwrap().unwrap() } else { l.store.chapters(&View::All, 7).unwrap().len() };
         println!("{name}: {n} in {:?}", t.elapsed());
     }
 }

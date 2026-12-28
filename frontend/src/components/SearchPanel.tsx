@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type City, type Person } from '../api'
-import { feelings, FEELINGS, type Feeling } from '../lib/feelings'
+import { feelings, FEELINGS, keepFeelings, keptFeelings, type Feeling } from '../lib/feelings'
 import { Icon } from './Icon'
 
 export interface Suggestions {
@@ -8,6 +8,8 @@ export interface Suggestions {
   places: City[]
   /** The search models are on this computer, so feelings can be tried on this library. */
   ready: boolean
+  /** Nothing is being indexed: what has no answer now won't have one in a minute. */
+  settled: boolean
   onPerson: (p: Person) => void
   onPlace: (c: City) => void
 }
@@ -23,27 +25,31 @@ const TIPS = [
   { insert: 'in:', label: 'in:folder', note: 'Only this folder' },
 ]
 
-/** This session's examples: found once, the first time search is opened. */
-let tried: { found: Feeling[]; done: boolean } = { found: [], done: false }
 /** A different few each day. */
 const today = () => {
   const from = Math.floor(Date.now() / 86_400_000) % FEELINGS.length
   return [...FEELINGS.slice(from), ...FEELINGS.slice(0, from)]
 }
 
-function useFeelings(ready: boolean) {
-  const [state, setState] = useState(tried)
+function useFeelings(ready: boolean, settled: boolean) {
+  const [state, setState] = useState(keptFeelings)
+  const sure = useRef(settled)
   useEffect(() => {
-    if (!ready || tried.done) return
+    sure.current = settled
+  }, [settled])
+  useEffect(() => {
+    if (!ready || keptFeelings().done) return
     let live = true
     void (async () => {
       const found: Feeling[] = []
-      for await (const f of feelings((q) => api.search(q, 12), today())) {
+      for await (const f of feelings((q) => api.search(q, 12), today(), 3, () => live)) {
         if (!live) return // typing closes the panel: the search it starts goes first
         found.push(f)
         setState({ found: [...found], done: false })
       }
-      if (live) setState((tried = { found, done: true }))
+      if (!live) return
+      if (sure.current || found.length === 3) keepFeelings(found)
+      setState({ found, done: true })
     })()
     return () => {
       live = false
@@ -64,7 +70,7 @@ export function SearchPanel({ s, recents, active, onOptions, onText, onRun, onFo
   onRun: (q: string) => void
   onForget: () => void
 }) {
-  const { found, done } = useFeelings(s.ready)
+  const { found, done } = useFeelings(s.ready, s.settled)
   const people = s.people.filter((p) => !p.hidden && p.name !== null).sort((a, b) => b.photos - a.photos).slice(0, 6)
   const places = [...s.places].sort((a, b) => b.count - a.count).slice(0, 5)
 

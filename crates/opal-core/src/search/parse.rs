@@ -184,6 +184,13 @@ pub fn parse_people(raw: &str, today: NaiveDate, people: &[String]) -> SearchPla
                 continue;
             }
         }
+        if lower == "in:" || lower == "-in:" {
+            if let Some(Token::Phrase(name)) = tokens.get(i) {
+                i += 1;
+                push_nonempty(if lower == "in:" { &mut p.include_folders } else { &mut p.exclude_folders }, name);
+                continue;
+            }
+        }
         if lower == "place:" {
             if let Some(Token::Phrase(name)) = tokens.get(i) {
                 i += 1;

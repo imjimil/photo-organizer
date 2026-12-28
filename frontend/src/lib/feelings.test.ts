@@ -34,4 +34,9 @@ describe('feelings', () => {
     }
     expect(asked).toEqual(['x', 'y'])
   })
+  it('stops at once when it is no longer wanted, even while nothing answers', async () => {
+    const asked: string[] = []
+    for await (const f of feelings(async (q) => (asked.push(q), found([])), ['x', 'y', 'z'], 3, () => asked.length < 1)) expect(f).toBeUndefined()
+    expect(asked).toEqual(['x'])
+  })
 })

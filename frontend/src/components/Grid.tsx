@@ -41,8 +41,8 @@ interface Props {
   /** Drag selection: the full new selection. */
   onSelect: (ids: Set<number>) => void
   onContext: (index: number, e: MouseEvent) => void
-  /** Scrolls so this item (or its section header, when it starts one) is at the top; `seq` repeats a jump. */
-  scrollTo?: { index: number; seq: number }
+  /** Scrolls so this item (or its section header, when it starts one) is at the top, or `down` from it; `seq` repeats a jump. */
+  scrollTo?: { index: number; seq: number; down?: number }
   /** First and last item indices on screen (null when none), for "dates in view". */
   onInView?: (range: [number, number] | null) => void
   onEnd?: () => void
@@ -182,7 +182,7 @@ export function Grid(p: Props) {
     for (const it of layout.items) {
       if (it.kind === 'header') header = it.quiet ? it.top - 4 : it.top
       else if (it.index === scrollTo.index) {
-        to = header !== null && it.top - header <= HEADER + 1 ? header : it.top - 8
+        to = scrollTo.down !== undefined ? it.top - scrollTo.down : header !== null && it.top - header <= HEADER + 1 ? header : it.top - 8
         break
       } else if (header !== null && it.top - header > HEADER) header = null
     }

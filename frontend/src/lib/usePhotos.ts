@@ -1,13 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
 import { api, type Card, type Sort, type View } from '../api'
-import { appended, before, opened, prepended, type PhotoWindow } from './photoWindow'
+import { appended, before, opened, prepended, shifted, type PhotoWindow } from './photoWindow'
 import type { Month } from './timeline'
 
 export const PAGE = 400
 
 /** The photos of the view on screen: a window that opens at the top or at a date, and grows as the user scrolls. */
 export function usePhotos() {
-  const [win, setWin] = useState<PhotoWindow<Card>>(() => ({ cards: [], start: 0, more: true, breaks: new Set() }))
+  const [win, setWin] = useState<PhotoWindow<Card>>(() => ({ cards: [], start: 0, end: 0, more: true, breaks: new Set() }))
   const now = useRef(win)
   /** Goes up with every open: a page that comes back for an earlier one is dropped. */
   const turn = useRef(0)
@@ -31,34 +31,37 @@ export function usePhotos() {
       read('open', () => api.page(view, start, limit, sort), (page) => show(opened(page, start, limit, breaks)))
     return {
       open,
-      /** Reads again what is loaded, in place. Leaves an open that is still on its way alone. */
-      refresh: async (view: View, sort: Sort) => {
+      /** Reads again what is loaded, keeping hold of the photos in `near` when others came in above them. Leaves an open that is still on its way alone. */
+      refresh: async (view: View, sort: Sort, near: number[]) => {
         if (busy.current === 'open') return
-        const { start, cards, breaks } = now.current
-        await open(view, sort, start, Math.max(PAGE, cards.length), breaks)
+        const w = now.current
+        const limit = Math.max(PAGE, w.cards.length)
+        let start = w.start
+        await read('open', async () => {
+          const at = await Promise.all(near.map(async (id): Promise<[number, number | null]> => [id, await api.position(view, id, sort)]))
+          start = shifted(w, at)
+          return api.page(view, start, limit, sort)
+        }, (page) => show(opened(page, start, limit, w.breaks)))
         if (start > 0 && !now.current.cards.length) await open(view, sort)
       },
       below: async (view: View, sort: Sort) => {
         if (busy.current || !now.current.more) return
-        const { start, cards } = now.current
-        await read('grow', () => api.page(view, start + cards.length, PAGE, sort), (page) => show(appended(now.current, page, PAGE)))
+        await read('grow', () => api.page(view, now.current.end, PAGE, sort), (page) => show(appended(now.current, page, PAGE)))
       },
-      /** `onAdded` hears how many cards came in above, in the same update: positions in the list move by that many. */
-      above: async (view: View, sort: Sort, months: Month[], onAdded: (n: number) => void) => {
+      above: async (view: View, sort: Sort, months: Month[]) => {
         if (busy.current || now.current.start === 0) return
         const [offset, limit] = before(months, now.current.start, PAGE)
-        await read('grow', () => api.page(view, offset, limit, sort), (page) => {
-          const next = prepended(now.current, page, offset)
-          onAdded(next.cards.length - now.current.cards.length)
-          show(next)
-        })
+        await read('grow', () => api.page(view, offset, limit, sort), (page) => show(prepended(now.current, page, offset)))
       },
-      edit: (change: (cards: Card[]) => Card[]) => show({ ...now.current, cards: change(now.current.cards) }),
+      edit: (change: (cards: Card[]) => Card[]) => {
+        const cards = change(now.current.cards)
+        show({ ...now.current, cards, end: now.current.end + cards.length - now.current.cards.length })
+      },
       /** Leaves the photos, for a view that has none of its own. */
       clear: () => {
         turn.current++
         busy.current = null
-        show({ cards: [], start: 0, more: true, breaks: new Set() })
+        show({ cards: [], start: 0, end: 0, more: true, breaks: new Set() })
       },
     }
   }, [])

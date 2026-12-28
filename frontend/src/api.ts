@@ -444,6 +444,8 @@ export interface Api {
   months(view: View): Promise<[string, number][]>
   /** The same months, each with the photos to show it by. */
   chapters(view: View): Promise<Chapter[]>
+  /** How many photos come before this one in a view; null when it isn't there. */
+  position(view: View, id: number, sort?: Sort): Promise<number | null>
   search(query: string, limit: number): Promise<SearchResult>
   imageDetail(id: number): Promise<Detail>
   textLines(id: number): Promise<TextLine[]>
@@ -617,6 +619,7 @@ const tauri: Api = {
   page: (view, offset, limit, sort) => invoke('page', { view, sort, offset, limit }),
   months: (view) => invoke('months', { view }),
   chapters: (view) => invoke('chapters', { view }),
+  position: (view, id, sort) => invoke('position', { view, sort, id }),
   search: (query, limit) => invoke('search', { query, limit }),
   imageDetail: (id) => invoke('image_detail', { id }),
   textLines: (id) => invoke('text_lines', { id }),

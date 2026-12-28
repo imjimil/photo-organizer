@@ -43,7 +43,7 @@ import { type Month } from './lib/timeline'
 import { pictureRect, type Layout } from './lib/layout'
 import { LEVELS, type Level } from './lib/chapters'
 import { offsetOf } from './lib/photoWindow'
-import { chapterAt, pressedAt, showChapter, stage, type Point } from './lib/stage'
+import { chapterAt, pressedAt, showChapter, stage, stopZoom, type Point } from './lib/stage'
 import { readPins, savePins, togglePin, type Pin } from './lib/pins'
 import { CollectionPage, type CollectionKind } from './components/CollectionPage'
 import { Collections } from './components/Collections'
@@ -54,11 +54,12 @@ import { indexState } from './lib/indexState'
 import { Months, Years } from './components/Chapters'
 import { Segmented } from './components/Segmented'
 import { remember } from './lib/recent'
-import { usePhotos } from './lib/usePhotos'
+import { PAGE, usePhotos } from './lib/usePhotos'
 import { resultsShown } from './lib/results'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
 import { clampZoom, DEFAULT_ZOOM, rowHeightOf, stepZoom } from './lib/zoom'
+import { forgetFeelings } from './lib/feelings'
 import { createUndo, groupIds, type UndoEntry } from './lib/undo'
 import { inTauri } from './lib/platform'
 import { cssMs } from './lib/motion'
@@ -130,7 +131,7 @@ export default function App() {
   const [anchor, setAnchor] = useState<number | null>(null)
   const [zoom, setZoomState] = useState(() => clampZoom(stored('opal.zoom', DEFAULT_ZOOM)))
   const [following, setFollowing] = useState(false)
-  const [viewer, setViewer] = useState<{ index: number; origin: DOMRect } | null>(null)
+  const [viewer, setViewer] = useState<{ id: number; index: number; origin: DOMRect } | null>(null)
   // The viewer opens on the photo alone; the details panel is one click (or ⌘I) away and remembered.
   const [infoOpen, setInfoOpen] = useState(() => stored('opal.details', false))
   const [features, setFeatures] = useState(() => stored('opal.features', true))
@@ -165,7 +166,7 @@ export default function App() {
   /** The slideshow running: its photos and where it started. */
   const [slideshow, setSlideshow] = useState<{ cards: Card[]; start: number } | null>(null)
   /** Photos side by side in Compare (2 to 4). */
-  const [comparing, setComparing] = useState<number[] | null>(null)
+  const [comparing, setComparing] = useState<Card[] | null>(null)
   /** Photos in the print sheet. */
   const [printFor, setPrintFor] = useState<Card[] | null>(null)
   const [dateFor, setDateFor] = useState<Card[] | null>(null)
@@ -187,7 +188,7 @@ export default function App() {
   const [inView, setInView] = useState<[number, number] | null>(null)
   /** Items per month for the timeline scrubber (library and folders in date order). */
   const [months, setMonths] = useState<Month[]>([])
-  const [scrollTo, setScrollTo] = useState<{ index: number; seq: number } | undefined>(undefined)
+  const [scrollTo, setScrollTo] = useState<{ index: number; seq: number; down?: number } | undefined>(undefined)
   const topbar = useRef<HTMLDivElement>(null)
   /** Years, Months or every photo; kept while a search is open over it. */
   const [level, setLevel] = useState<Level>('all')
@@ -237,6 +238,14 @@ export default function App() {
     () => expandBurst(similarTo ? similarTo.cards : searching && found ? found.cards : grouped ? byDateDesc(cards) : cards, openBurst),
     [similarTo, searching, found, grouped, cards, openBurst],
   )
+
+  /** Where the photo open in the viewer is now: the list moves under it. One that has left gives way to the next. */
+  const viewing = useMemo(() => {
+    if (!viewer) return -1
+    const now = shown[viewer.index]?.id === viewer.id ? viewer.index : shown.findIndex((c) => c.id === viewer.id)
+    return now >= 0 ? now : Math.min(viewer.index, shown.length - 1)
+  }, [viewer, shown])
+  const viewed: Card | undefined = shown[viewing]
 
   // The sidebar and the photos move together: the grid takes its final width at once and its tiles glide there.
   const settle = useRef(0)
@@ -395,6 +404,9 @@ export default function App() {
     viewRef.current = view
   }, [view])
 
+  /** A few of the photos a refresh must not move; none at the top, where new ones should show. */
+  const onScreen = useRef<() => number[]>(() => [])
+
   /** Reads a view from its start; `again` reads in place what it already shows. */
   const load = useCallback(async (v: View, order: Sort, again = false) => {
     const read = async <T,>(kind: View['kind'], get: () => Promise<T[]>, set: (list: T[] | string) => void) => {
@@ -418,7 +430,7 @@ export default function App() {
         await Promise.all([read(v.kind, api.memories, setMemories), read(v.kind, api.people, setPeople), read(v.kind, api.places, setPlaces), read(v.kind, api.themes, setThemes)])
         return
     }
-    await (again ? refreshPhotos(v, order) : openPhotos(v, order))
+    await (again ? refreshPhotos(v, order, onScreen.current()) : openPhotos(v, order))
   }, [clearPhotos, openPhotos, refreshPhotos])
 
   useEffect(() => {
@@ -441,6 +453,7 @@ export default function App() {
         setEta(null)
       } else setEta(timeLeft(m, now, s.total))
       if (!s.running) {
+        forgetFeelings()
         refreshMeta()
         // An import's photos are counted once the scan has reached them.
         api.imports().then(setImportBatches, () => {})
@@ -545,35 +558,52 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `haveChapters` turning true is this effect's own doing
   }, [timeline, view, overview, chaptersOn])
 
+  /** Where the grid was left: its first photo, and how far down it was. */
+  const left = useRef<{ month: string; id: number; down: number } | null>(null)
   const shownNow = useRef(shown)
   useLayoutEffect(() => {
     shownNow.current = shown
+    onScreen.current = () => {
+      if (at !== 'all') return left.current ? [left.current.id] : []
+      if (!inView || (start === 0 && (scroller.current?.scrollTop ?? 0) < 5)) return []
+      return shown.slice(inView[0], inView[1] + 1).filter((c) => !selection.has(c.id)).slice(0, 2).map((c) => c.id)
+    }
   })
-  /** Where the grid was left, to come back to exactly; and the month the last change landed on, until it is scrolled. */
-  const left = useRef<{ month: string; top: number } | null>(null)
+  /** The month the last change of level landed on, until it is scrolled. */
   const landed = useRef<{ month: string; top: number } | null>(null)
   /** Moves between Years, Months and all photos, staying at the same time in the library or going to `month`. */
   const goLevel = async (to: Level, month?: string, from: Point | null = null, photo?: number) => {
     const sc = scroller.current
     if (!sc || (to === at && !month)) return
-    const here = inView && shown[inView[0]] ? monthKey(dateOf(shown[inView[0]])) : null
+    const turn = ++nav.current
+    stopZoom(sc)
+    const first = inView ? shown[inView[0]] : undefined
+    const here = first ? monthKey(dateOf(first)) : null
     const m = month ?? (at === 'all' ? here : landed.current && Math.abs(landed.current.top - sc.scrollTop) < 2 ? landed.current.month : chapterAt(sc, topH)) ?? months[0][0]
-    if (at === 'all') left.current = { month: m, top: sc.scrollTop }
-    const back = to === 'all' && photo === undefined && left.current?.month === m ? left.current : null
+    if (at === 'all') {
+      const tile = first && sc.querySelector(`.tile[data-id="${first.id}"]`)
+      left.current = tile ? { month: m, id: first.id, down: tile.getBoundingClientRect().top - tile.closest('.grid')!.getBoundingClientRect().top - sc.scrollTop } : null
+    }
+    const back = to === 'all' && photo === undefined && left.current?.month === m && shown.some((c) => c.id === left.current!.id) ? left.current : null
     // The photos are there before anything moves, so the zoom never lands on an empty page.
-    if (to === 'all' && !back && loadedAt(m) < 0 && !(await openPhotos(view, sort, offsetOf(months, m)))) return
+    if (to === 'all' && !back && (photo === undefined ? loadedAt(m) < 0 : !shown.some((c) => c.id === photo))) {
+      const month = offsetOf(months, m)
+      const deep = photo === undefined ? null : await api.position(view, photo, sort).catch(() => null)
+      // Far into a big month: from the photo itself, as the start of the month would not reach it.
+      if (turn !== nav.current || !(await openPhotos(view, sort, deep !== null && deep > month + PAGE / 2 ? deep : month))) return
+    }
+    if (turn !== nav.current) return
     stage(sc, LEVELS.indexOf(to) > LEVELS.indexOf(at) ? 'in' : 'out', from, () => {
       flushSync(() => {
         setLevel(to)
         setSelection(new Set())
         setScrollTo(undefined)
       })
-      if (back) sc.scrollTop = back.top
-      else if (to === 'all') {
+      if (to === 'all') {
         const list = shownNow.current
-        const i = list.findIndex((c) => c.id === photo)
+        const i = list.findIndex((c) => c.id === (back?.id ?? photo))
         const index = i >= 0 ? i : list.findIndex((c) => monthKey(dateOf(c)) <= m)
-        flushSync(() => setScrollTo({ index: Math.max(0, index), seq: 1 }))
+        flushSync(() => setScrollTo({ index: Math.max(0, index), seq: 1, down: back?.down }))
       } else {
         showChapter(sc, topH, m)
         landed.current = { month: m, top: sc.scrollTop }
@@ -583,9 +613,8 @@ export default function App() {
 
   // Paging in the viewer keeps the grid on the photo showing (Photos), so closing flies back to a tile that's
   // drawn: the grid only draws tiles near the screen, and without one the close can only fade.
-  const viewing = viewer?.index
   useEffect(() => {
-    if (viewing === undefined || !inView || (viewing >= inView[0] && viewing <= inView[1])) return
+    if (viewing < 0 || !inView || (viewing >= inView[0] && viewing <= inView[1])) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the viewer, which the grid can't see
     setScrollTo((s) => ({ index: viewing, seq: (s?.seq ?? 0) + 1 }))
   }, [viewing, inView])
@@ -686,37 +715,47 @@ export default function App() {
   /** Where Back goes: what was on screen before each thing opened from Collections or one of its pages. */
   const [trail, setTrail] = useState<Stop[]>([])
   const entering = useRef<Stop[] | null>(null)
+  /** Goes up each time the user goes somewhere: a slower thing asked for earlier no longer opens over it. */
+  const nav = useRef(0)
   /** Opens something from a collection: the content zooms into it, and Back returns to where it was. */
-  const enter = async (open: () => void | Promise<void>) => {
+  const enter = (open: () => void | Promise<void>) => {
     entering.current = [...trail, { view, query, similarTo, result, top: scroller.current?.scrollTop ?? 0 }]
-    try {
-      await open()
-    } finally {
-      entering.current = null
-    }
+    void open()
+    entering.current = null
   }
-  /** Changes what the content shows; `enter` says whether that is a zoom. */
-  const show = (update: () => void) => {
+  /**
+   * Starts going somewhere, before anything is waited for. What it returns shows the place (a zoom when `enter`
+   * asked), unless the user has gone somewhere else meanwhile.
+   */
+  const going = () => {
+    const turn = ++nav.current
     const next = entering.current
-    const sc = scroller.current
-    if (!next || !sc) {
-      setTrail([])
-      return update()
-    }
-    stage(sc, 'in', pressedAt(), () => {
-      flushSync(() => {
-        update()
-        setTrail(next)
+    return (update: () => void) => {
+      if (turn !== nav.current) return
+      const sc = scroller.current
+      if (!next || !sc) {
+        setTrail([])
+        setScrollTo(undefined)
+        return update()
+      }
+      stage(sc, 'in', pressedAt(), () => {
+        flushSync(() => {
+          update()
+          setTrail(next)
+          setScrollTo(undefined)
+        })
+        sc.scrollTop = 0
       })
-      sc.scrollTop = 0
-    })
+    }
   }
   const back = () => {
     const to = trail[trail.length - 1]
     const sc = scroller.current
     if (!to || !sc) return
+    nav.current++
     stage(sc, 'out', null, () => {
       flushSync(() => {
+        setScrollTo(undefined)
         if (to.query.trim() !== query.trim()) ready.current = to.query.trim()
         setQuery(to.query)
         setResult(to.result)
@@ -730,6 +769,7 @@ export default function App() {
   }
 
   const onQuery = (q: string) => {
+    nav.current++
     setSimilarTo(null)
     setQuery(q)
     // Clearing a search shows the view under it, so Back must not lead there again.
@@ -738,7 +778,7 @@ export default function App() {
 
   const goTo = (v: View) => {
     seq.current++ // a search still on its way must not open over it
-    show(() => {
+    going()(() => {
       setLevel('all')
       if (JSON.stringify(v) !== JSON.stringify(view)) setChapters(null)
       setSimilarTo(null)
@@ -755,11 +795,21 @@ export default function App() {
     if (msg) toast(msg, items > 1 ? 5000 : 2000, items > 1 ? { label: 'Undo', run: () => void step('undo') } : null)
   }
 
-  /** The value each photo had before a change, grouped: undo sets each group back. */
-  const before = <T,>(ids: number[], of: (c: Card) => T) => {
-    const byId = new Map(shown.map((c) => [c.id, c]))
-    return groupIds(ids.flatMap((id) => (byId.has(id) ? [[id, of(byId.get(id)!)] as [number, T]] : [])))
+  /** The selected photos as last seen: a jump to another date unloads them, and they stay selected. */
+  const kept = useRef(new Map<number, Card>())
+  useEffect(() => {
+    if (!selection.size) return kept.current.clear()
+    for (const c of shown) if (selection.has(c.id)) kept.current.set(c.id, c)
+  }, [shown, selection])
+  /** The cards of these photos, on screen or selected. */
+  const cardsOf = (ids: number[]) => {
+    const want = new Set(ids)
+    const here = shown.filter((c) => want.delete(c.id))
+    return want.size ? byDateDesc([...here, ...[...want].flatMap((id) => kept.current.get(id) ?? [])]) : here
   }
+
+  /** The value each photo had before a change, grouped: undo sets each group back. */
+  const before = <T,>(ids: number[], of: (c: Card) => T) => groupIds(cardsOf(ids).map((c): [number, T] => [c.id, of(c)]))
   const each = <T,>(groups: [T, number[]][], f: (v: T, ids: number[]) => Promise<unknown>) => async () => void (await Promise.all(groups.map(([v, ids]) => f(v, ids))))
 
   /** After an undo or redo: everything on screen is read again. */
@@ -815,12 +865,17 @@ export default function App() {
     return () => window.removeEventListener('keydown', key)
   }, [step])
 
-  const patchCards = (ids: number[], patch: Partial<Card>) => {
-    const set = new Set(ids)
-    const fix = (c: Card) => (set.has(c.id) ? { ...c, ...patch } : c)
+  /** Changes cards wherever they are listed. */
+  const fixCards = (fix: (c: Card) => Card) => {
     editCards((cs) => cs.map(fix))
     setResult((r) => r && { ...r, cards: r.cards.map(fix) })
     setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+    setComparing((x) => x && x.map(fix))
+    kept.current.forEach((c, id) => kept.current.set(id, fix(c)))
+  }
+  const patchCards = (ids: number[], patch: Partial<Card>) => {
+    const set = new Set(ids)
+    fixCards((c) => (set.has(c.id) ? { ...c, ...patch } : c))
   }
 
   const setFavorite = async (ids: number[], on: boolean) => {
@@ -850,6 +905,7 @@ export default function App() {
     editCards(drop)
     setResult((r) => r && { ...r, cards: drop(r.cards) })
     setSimilarTo((x) => x && { ...x, cards: drop(x.cards) })
+    forgetFeelings()
     void refreshMeta()
     const flip = (v: boolean) => async () => {
       await api.setHidden(ids, v)
@@ -861,7 +917,7 @@ export default function App() {
 
   /** What a mark key applies to: the selection, else the focused tile. */
   const markTarget = (): Card[] => {
-    if (selection.size) return shown.filter((c) => selection.has(c.id))
+    if (selection.size) return cardsOf([...selection])
     const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
     return Number.isFinite(i) && shown[i] ? [shown[i]] : []
   }
@@ -870,10 +926,7 @@ export default function App() {
     const ids = targets.filter((c) => !c.video).map((c) => c.id)
     if (!ids.length) return
     const turned = new Map((await api.rotate(ids, quarters)).map((c) => [c.id, c]))
-    const fix = (c: Card) => turned.get(c.id) ?? c
-    editCards((cs) => cs.map(fix))
-    setResult((r) => r && { ...r, cards: r.cards.map(fix) })
-    setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
+    fixCards((c) => turned.get(c.id) ?? c)
     record({ label: 'Rotate', undo: async () => void (await api.rotate(ids, -quarters)), redo: async () => void (await api.rotate(ids, quarters)) }, ids.length > 1 ? `${ids.length} items rotated` : undefined, ids.length)
   }
 
@@ -905,7 +958,7 @@ export default function App() {
   }
 
   /** What Adjust Date and Location act on: the selection, else the photo open in the viewer. */
-  const adjustTargets = () => (selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : markTarget())
+  const adjustTargets = () => (selection.size ? cardsOf([...selection]) : viewed ? [viewed] : markTarget())
 
   const mark = async (ids: number[], m: Mark) => {
     if (!ids.length) return
@@ -1043,13 +1096,13 @@ export default function App() {
 
   /** Export ▸ the sheet, for the selection or the photo open in the viewer. */
   const openPrint = () => {
-    const ids = selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : []
+    const ids = selection.size ? cardsOf([...selection]) : viewed ? [viewed] : []
     if (!ids.some((c) => !c.video && !c.unreadable)) return toast('Select the photos to print')
     setPrintFor(ids)
   }
 
   const openExport = () => {
-    const ids = selection.size ? shown.filter((c) => selection.has(c.id)) : viewer && shown[viewer.index] ? [shown[viewer.index]] : []
+    const ids = selection.size ? cardsOf([...selection]) : viewed ? [viewed] : []
     if (!ids.length) return toast('Select the photos to export')
     if (exporting) return toast('An export is already running')
     setExportFor(ids)
@@ -1057,7 +1110,7 @@ export default function App() {
 
   /** A slideshow of the selection (2 or more), else of everything showing, from `from` or the start. */
   const playSlideshow = (from?: Card) => {
-    const picked = selection.size > 1 ? shown.filter((c) => selection.has(c.id) && !c.unreadable) : shown.filter((c) => !c.unreadable)
+    const picked = (selection.size > 1 ? cardsOf([...selection]) : shown).filter((c) => !c.unreadable)
     if (!picked.length) return toast('Nothing to show')
     setViewer(null)
     setSlideshow({ cards: picked, start: Math.max(0, from ? picked.findIndex((c) => c.id === from.id) : 0) })
@@ -1141,18 +1194,22 @@ export default function App() {
     )
   }
 
-  const showSet = (set: Similar) =>
-    show(() => {
-      setSelection(new Set())
-      setSimilarTo(set)
-    })
+  /** Shows a set of photos once they are read, unless the user has gone elsewhere by then. */
+  const showSet = async (read: Promise<Similar>) => {
+    const show = going()
+    const set = await read.catch((e) => toast(String(e)))
+    if (set)
+      show(() => {
+        setSelection(new Set())
+        setSimilarTo(set)
+      })
+  }
 
   /** A named person's photos are a search the user can refine; someone unnamed shows as a set. */
-  const openPerson = async (p: { id: number; name: string | null }) => {
+  const openPerson = (p: { id: number; name: string | null }) => {
     setViewer(null)
     if (p.name) return openSmartAlbum({ id: -1, name: p.name, query: personQuery(p.name) })
-    const cards = await api.personPhotos(p.id)
-    showSet({ cards, title: 'Unnamed person', subtitle: `${count(cards.length)} · Name them in People`, person: p.id })
+    return showSet(api.personPhotos(p.id).then((cards) => ({ cards, title: 'Unnamed person', subtitle: `${count(cards.length)} · Name them in People`, person: p.id })))
   }
 
   const namePerson = async (p: Person, name: string) => {
@@ -1208,22 +1265,11 @@ export default function App() {
   }
 
   /** Shows a photo's new card (after an edit) wherever it is listed. */
-  const replaceCard = (next: Card) => {
-    const fix = (x: Card) => (x.id === next.id ? next : x)
-    editCards((cs) => cs.map(fix))
-    setResult((r) => r && { ...r, cards: r.cards.map(fix) })
-    setSimilarTo((x) => x && { ...x, cards: x.cards.map(fix) })
-  }
+  const replaceCard = (next: Card) => fixCards((c) => (c.id === next.id ? next : c))
 
-  const openMemory = async (m: Memory) => {
-    const cards = await api.cards(m.ids)
-    showSet({ cards, title: m.title, subtitle: `${memoryDates(m)} · ${count(cards.length)}` })
-  }
+  const openMemory = (m: Memory) => showSet(api.cards(m.ids).then((cards) => ({ cards, title: m.title, subtitle: `${memoryDates(m)} · ${count(cards.length)}` })))
 
-  const openTheme = async (t: PhotoTheme) => {
-    const cards = await api.themePhotos(t.title)
-    showSet({ cards, title: t.title, subtitle: count(cards.length), theme: t.title })
-  }
+  const openTheme = (t: PhotoTheme) => showSet(api.themePhotos(t.title).then((cards) => ({ cards, title: t.title, subtitle: count(cards.length), theme: t.title })))
 
   /** The open theme as a real album: the user's to keep, name and change; the theme goes on as it is. */
   const keepThemeAsAlbum = async (title: string, ids: number[]) => {
@@ -1274,6 +1320,7 @@ export default function App() {
   const openSmartAlbum = async (a: SmartAlbum) => {
     const q = a.query.trim()
     const id = ++seq.current
+    const show = going()
     setBusy(true)
     const r = await api.search(q, 300).catch(() => null) // the search runs again on failing, and says what is wrong
     if (id !== seq.current) return
@@ -1352,7 +1399,7 @@ export default function App() {
 
   const openAt = (index: number) => {
     const el = document.querySelector<HTMLElement>(`.tile[data-index="${index}"]`)
-    setViewer({ index, origin: pictureRect(el) ?? new DOMRect(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50, 100, 100) })
+    setViewer({ index, id: shown[index].id, origin: pictureRect(el) ?? new DOMRect(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50, 100, 100) })
   }
 
   const onTile = (index: number, e: MouseEvent<HTMLElement>) => {
@@ -1367,12 +1414,14 @@ export default function App() {
   /** Shows images like `c` in the grid; `open` opens one of them in the viewer. */
   const showSimilar = useCallback(
     async (c: Card, open?: { cards: Card[]; index: number }) => {
+      const turn = ++nav.current
       try {
         const cards = open?.cards ?? (await api.similar(c.id, 120))
+        if (turn !== nav.current) return
         setSelection(new Set())
         setSimilarTo({ cards })
         scroller.current?.scrollTo({ top: 0 })
-        if (open) setViewer((v) => v && { ...v, index: open.index })
+        if (open) setViewer((v) => v && { ...v, index: open.index, id: cards[open.index].id })
         else setViewer(null)
       } catch (e) {
         toast(String(e))
@@ -1395,29 +1444,30 @@ export default function App() {
   const tileMenu = (index: number, e: MouseEvent) => {
     const c = shown[index]
     const ids = selection.has(c.id) ? [...selection] : [c.id]
-    const allFav = ids.every((id) => shown.find((x) => x.id === id)?.favorite)
+    const targets = cardsOf(ids)
+    const allFav = targets.every((x) => x.favorite)
     setMenu({
       x: e.clientX,
       y: e.clientY,
       entries: [
         ...(ids.length === 1 ? [{ label: 'Open', icon: 'image' as const, run: () => openAt(index) }, 'separator' as const] : []),
         { label: 'Copy Text', icon: 'copy', run: () => void doCopyText(ids) },
-        { label: 'Export…', icon: 'export', run: () => setExportFor(shown.filter((x) => ids.includes(x.id))) },
-        { label: 'Print…', icon: 'print', run: () => setPrintFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: 'Export…', icon: 'export', run: () => setExportFor(targets) },
+        { label: 'Print…', icon: 'print', run: () => setPrintFor(targets) },
         { label: 'Play Slideshow', icon: 'play', run: () => playSlideshow(c) },
         ...(ids.length === 1 ? [{ label: 'Show Similar', icon: 'photos' as const, run: () => void showSimilar(c) }] : []),
         ...(ids.length === 1 ? [{ label: 'Copy Image', icon: 'image' as const, run: () => void doCopyImage(c) }] : []),
         'separator',
         { label: allFav ? 'Unfavorite' : 'Favorite', icon: 'heart', run: () => void setFavorite(ids, !allFav) },
         { label: 'Add to Album', icon: 'album', submenu: albumEntries(ids) },
-        ...(shown.some((x) => ids.includes(x.id) && !x.video)
+        ...(targets.some((x) => !x.video)
           ? [
-              { label: 'Rotate Left', icon: 'turnLeft' as const, run: () => void rotate(shown.filter((x) => ids.includes(x.id)), -1) },
-              { label: 'Rotate Right', icon: 'turnRight' as const, run: () => void rotate(shown.filter((x) => ids.includes(x.id)), 1) },
+              { label: 'Rotate Left', icon: 'turnLeft' as const, run: () => void rotate(targets, -1) },
+              { label: 'Rotate Right', icon: 'turnRight' as const, run: () => void rotate(targets, 1) },
             ]
           : []),
-        { label: 'Adjust Date and Time…', icon: 'calendar', run: () => setDateFor(shown.filter((x) => ids.includes(x.id))) },
-        { label: 'Adjust Location…', icon: 'pin', run: () => setPlaceFor(shown.filter((x) => ids.includes(x.id))) },
+        { label: 'Adjust Date and Time…', icon: 'calendar', run: () => setDateFor(targets) },
+        { label: 'Adjust Location…', icon: 'pin', run: () => setPlaceFor(targets) },
         { label: view.kind === 'hidden' ? 'Unhide' : 'Hide', icon: 'hidden', run: () => void setHidden(ids, view.kind !== 'hidden') },
         ...(view.kind === 'album' && !searching ? [{ label: 'Remove from Album', icon: 'minus' as const, run: () => void removeFromAlbum(ids) }] : []),
         ...(openPersonId !== null ? [{ label: 'Not This Person', icon: 'minus' as const, run: () => void removeFromPerson(ids) }] : []),
@@ -1471,7 +1521,7 @@ export default function App() {
         break
       case 'rotate-left':
       case 'rotate-right':
-        void rotate(viewer ? shown.slice(viewer.index, viewer.index + 1) : markTarget(), id === 'rotate-left' ? -1 : 1)
+        void rotate(viewed ? [viewed] : markTarget(), id === 'rotate-left' ? -1 : 1)
         break
       case 'info':
         setInfoOpen((o) => {
@@ -1584,7 +1634,7 @@ export default function App() {
       act('Move from Google Photos…', 'download', 'google-photos'),
       act('Rescan Folders', 'refresh', 'rescan'),
       ...(selection.size ? [act(selection.size === 1 ? 'Print…' : `Print ${selection.size.toLocaleString()} Photos…`, 'print', 'print')] : []),
-      ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing([...selection]) }] : []),
+      ...(selection.size >= 2 && selection.size <= 4 ? [{ label: `Compare ${selection.size} Photos`, group: 'Library', icon: 'compare' as const, run: () => setComparing(cardsOf([...selection])) }] : []),
       ...(shown.length ? [{ label: selection.size > 1 ? `Play Slideshow of ${selection.size.toLocaleString()} Items` : 'Play Slideshow', group: 'Library', icon: 'play' as const, run: () => playSlideshow() }] : []),
       ...(selection.size ? [act('Adjust Date and Time…', 'calendar', 'adjust-date'), act('Adjust Location…', 'pin', 'adjust-place'), act(inHidden ? 'Unhide' : 'Hide', 'hidden', 'hide')] : []),
       ...(selection.size ? [act(selection.size === 1 ? 'Export Photo…' : `Export ${selection.size.toLocaleString()} Items…`, 'export', 'export')] : []),
@@ -1620,7 +1670,7 @@ export default function App() {
           markFor(e.key, targets.every((c) => c.rating === targets[0].rating) ? (targets[0].rating ?? 0) : -1)!,
         )
       }
-      else if (e.altKey && !cmd && e.code === 'KeyC' && !typing && selection.size >= 2 && selection.size <= 4) setComparing([...selection])
+      else if (e.altKey && !cmd && e.code === 'KeyC' && !typing && selection.size >= 2 && selection.size <= 4) setComparing(cardsOf([...selection]))
       else if (e.key === ' ' && !typing && selection.size > 1) playSlideshow()
       else if ((e.key === ' ' || e.key === 'Enter') && !typing) {
         const i = Number((document.activeElement as HTMLElement | null)?.dataset.index)
@@ -1769,6 +1819,7 @@ export default function App() {
         people: Array.isArray(people) ? people : [],
         places: Array.isArray(places) ? places : [],
         ready: !!models?.ready && !!overview && overview.seen > 0,
+        settled: !status.running,
         onPerson: (p) => void openPerson(p),
         onPlace: (c) => void openCityPhotos(c),
       }}
@@ -2030,7 +2081,7 @@ export default function App() {
                 <span className="lbl">Copy Text</span>
               </button>
               {sel.length >= 2 && sel.length <= 4 && (
-                <button onClick={() => setComparing(sel)} title={isMac ? 'Compare (⌥C)' : 'Compare (Alt+C)'}>
+                <button onClick={() => setComparing(cardsOf(sel))} title={isMac ? 'Compare (⌥C)' : 'Compare (Alt+C)'}>
                   <Icon name="compare" />
                   <span className="lbl">Compare</span>
                 </button>
@@ -2182,7 +2233,7 @@ export default function App() {
               following={following}
               slide={slide}
               selection={selection}
-              hiddenId={viewer ? (shown[viewer.index]?.id ?? null) : null}
+              hiddenId={viewed?.id ?? null}
               showWhy={searching}
               openBurst={openBurst?.id ?? null}
               onBurst={toggleBurst}
@@ -2208,7 +2259,7 @@ export default function App() {
               scrollTo={scrollTo}
               breaks={breaks}
               moreAbove={ownPhotos && start > 0}
-              onStart={ownPhotos && start > 0 ? () => void photos.above(view, sort, months, (n) => setViewer((v) => v && { ...v, index: v.index + n })) : undefined}
+              onStart={ownPhotos && start > 0 ? () => void photos.above(view, sort, months) : undefined}
               onEnd={ownPhotos && more ? () => void photos.below(view, sort) : undefined}
             />
           )}
@@ -2221,10 +2272,10 @@ export default function App() {
         {timeline && at === 'all' && <Scrubber top={topH} months={months} position={inView && monthTotal ? Math.min(1, (start + inView[0]) / monthTotal) : 0} onJump={(month) => void jumpTo(month)} />}
       </main>
 
-      {viewer && shown[viewer.index] && (
+      {viewer && viewed && (
         <Viewer
           cards={shown}
-          index={viewer.index}
+          index={viewing}
           origin={viewer.origin}
           terms={terms}
           backLabel={title}
@@ -2234,7 +2285,7 @@ export default function App() {
             setInfoOpen(o)
             store('opal.details', o)
           }}
-          onIndex={(index) => setViewer((v) => v && { ...v, index })}
+          onIndex={(index) => setViewer((v) => v && { ...v, index, id: shown[index].id })}
           onClosed={() => setViewer(null)}
           onFavorite={(c) => void setFavorite([c.id], !c.favorite)}
           onMark={(c, m) => void mark([c.id], m)}
@@ -2415,7 +2466,7 @@ export default function App() {
 
       {comparing && (
         <Compare
-          cards={comparing.map((id) => shown.find((c) => c.id === id)).filter((c): c is Card => c !== undefined)}
+          cards={comparing}
           onMark={(c, m) => void mark([c.id], m)}
           onClose={() => setComparing(null)}
           onOpen={(c) => {

@@ -10,6 +10,9 @@ if (typeof window !== 'undefined') window.addEventListener('pointerdown', (e) =>
 /** Where the pointer went down to start what is happening now; null when it came from the keyboard. */
 export const pressedAt = (): Point | null => (pressed && performance.now() - pressed.when < 1500 ? pressed.at : null)
 
+/** Ends a zoom still running, so what is in the scroller can be measured. */
+export const stopZoom = (scroller: HTMLElement) => scroller.getAnimations().forEach((a) => a.cancel())
+
 /**
  * Changes what the scroller shows as one zoom: going in, the old view grows past you out of `at` (the point clicked,
  * else the middle) and the new one comes up behind it; going out, the reverse. The old view is a copy, laid over the
@@ -17,6 +20,7 @@ export const pressedAt = (): Point | null => (pressed && performance.now() - pre
  */
 export function stage(scroller: HTMLElement, dir: 'in' | 'out', at: Point | null, update: () => void) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  stopZoom(scroller)
   const r = scroller.getBoundingClientRect()
   const origin = `${(at?.x ?? r.left + r.width / 2) - r.left}px ${(at?.y ?? r.top + r.height / 2) - r.top}px`
 
@@ -43,7 +47,6 @@ export function stage(scroller: HTMLElement, dir: 'in' | 'out', at: Point | null
   leave.finished.then(drop, drop)
   if (still) return
   scroller.style.transformOrigin = origin
-  scroller.getAnimations().forEach((a) => a.cancel())
   scroller.animate([{ transform: dir === 'in' ? 'scale(0.8)' : 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: cssMs('--t-smooth', 580), easing: easing('--spring-smooth') })
   scroller.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
 }

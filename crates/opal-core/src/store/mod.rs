@@ -317,6 +317,43 @@ pub(crate) fn register_sqlite_vec() {
     });
 }
 
+/// How a view is read: `(visible, filter, order, ?1, ?2)`; `?1` is the source id, `?2` the album or import id.
+fn listing(view: &View, sort: Sort) -> (&'static str, String, String, String, i64) {
+    let album_added = "(SELECT added_at FROM album_items WHERE album_id = ?2 AND content_hash = i.content_hash)";
+    // (filter, natural order key)
+    let (filter, key): (String, &str) = match view {
+        View::All => (first(""), WHEN),
+        View::Recent => (first(""), "i.added_at"),
+        View::Favorites => (format!("{} AND f.content_hash IS NOT NULL", first("")), "f.added_at"),
+        View::Album(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?2)", first("")), album_added),
+        View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), WHEN),
+        View::Import(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM import_items WHERE import_id = ?2)", first("")), "i.added_at"),
+        View::Hidden => (format!("{} AND i.content_hash IN (SELECT content_hash FROM hidden)", first("")), "(SELECT hidden_at FROM hidden WHERE content_hash = i.content_hash)"),
+    };
+    let order = match sort {
+        Sort::Newest => format!("{key} DESC, i.id DESC"),
+        Sort::Oldest => format!("{key} ASC, i.id ASC"),
+        Sort::RecentlyAdded => "i.added_at DESC, i.id DESC".to_string(),
+        // A fixed pseudo-random order per seed: stable across pages, different per seed (the seed is a
+        // multiplier mod the prime 2^31-1, so each seed is a different permutation). Both factors stay below
+        // 2^31, so products stay below i64::MAX (SQLite would otherwise switch to REAL and lose the order).
+        Sort::Shuffle(seed) => {
+            let mult = 1 + seed % 2_147_483_645;
+            format!("((((i.id % 2147483647) * 1103515245 % 2147483647 + 1) * {mult}) % 2147483647), i.id")
+        }
+    };
+    let src = match view {
+        View::Folder(id) => id.0.clone(),
+        _ => String::new(),
+    };
+    let album = match view {
+        View::Album(id) | View::Import(id) => *id,
+        _ => 0,
+    };
+    let visible = if *view == View::Hidden { SHOWN } else { VISIBLE };
+    (visible, filter, order, src, album)
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         register_sqlite_vec();
@@ -738,40 +775,29 @@ impl Store {
     /// for the library and folders; added-to-collection time for Favorites and albums; added-to-library time for
     /// Recent); `Oldest` reverses it.
     pub fn page_sorted(&self, view: &View, sort: Sort, offset: usize, limit: usize) -> Result<Vec<ImageRow>> {
-        let (lim, off) = (limit as i64, offset as i64);
-        let album_added = "(SELECT added_at FROM album_items WHERE album_id = ?2 AND content_hash = i.content_hash)";
-        // (filter, natural order key); `?1` is the source id, `?2` the album id when the view needs them.
-        let (filter, key): (String, &str) = match view {
-            View::All => (first(""), WHEN),
-            View::Recent => (first(""), "i.added_at"),
-            View::Favorites => (format!("{} AND f.content_hash IS NOT NULL", first("")), "f.added_at"),
-            View::Album(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM album_items WHERE album_id = ?2)", first("")), album_added),
-            View::Folder(_) => (format!("i.source_id = ?1 AND {}", first("AND j.source_id = i.source_id")), WHEN),
-            View::Import(_) => (format!("{} AND i.content_hash IN (SELECT content_hash FROM import_items WHERE import_id = ?2)", first("")), "i.added_at"),
-            View::Hidden => (format!("{} AND i.content_hash IN (SELECT content_hash FROM hidden)", first("")), "(SELECT hidden_at FROM hidden WHERE content_hash = i.content_hash)"),
-        };
-        let order = match sort {
-            Sort::Newest => format!("{key} DESC, i.id DESC"),
-            Sort::Oldest => format!("{key} ASC, i.id ASC"),
-            Sort::RecentlyAdded => "i.added_at DESC, i.id DESC".to_string(),
-            // A fixed pseudo-random order per seed: stable across pages, different per seed (the seed is a
-            // multiplier mod the prime 2^31-1, so each seed is a different permutation). Both factors stay below
-            // 2^31, so products stay below i64::MAX (SQLite would otherwise switch to REAL and lose the order).
-            Sort::Shuffle(seed) => {
-                let mult = 1 + seed % 2_147_483_645;
-                format!("((((i.id % 2147483647) * 1103515245 % 2147483647 + 1) * {mult}) % 2147483647), i.id")
+        let (visible, filter, order, src, album) = listing(view, sort);
+        self.image_rows_where(visible, &format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &(limit as i64), &(offset as i64)])
+    }
+
+    /// How many photos come before `id` in a view, as [`Store::page_sorted`] orders it; `None` when it isn't there.
+    pub fn position(&self, view: &View, sort: Sort, id: ImageId) -> Result<Option<usize>> {
+        let (visible, filter, order, src, album) = listing(view, sort);
+        let conn = self.conn();
+        // `?n = ?n` binds what a view does not use.
+        let mut stmt = conn.prepare(&format!(
+            "SELECT i.id FROM images i JOIN sources s ON s.id = i.source_id
+             LEFT JOIN media m ON m.content_hash = i.content_hash LEFT JOIN favorites f ON f.content_hash = i.content_hash
+             WHERE {visible} AND {filter} AND (?1 = ?1) AND (?2 = ?2) ORDER BY {order}"
+        ))?;
+        let mut rows = stmt.query(rusqlite::params![src, album])?;
+        let mut at = 0;
+        while let Some(r) = rows.next()? {
+            if r.get::<_, i64>(0)? == id.0 {
+                return Ok(Some(at));
             }
-        };
-        let src = match view {
-            View::Folder(id) => id.0.clone(),
-            _ => String::new(),
-        };
-        let album = match view {
-            View::Album(id) | View::Import(id) => *id,
-            _ => 0,
-        };
-        let visible = if *view == View::Hidden { SHOWN } else { VISIBLE };
-        self.image_rows_where(visible, &format!("{filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"), &[&src, &album, &lim, &off])
+            at += 1;
+        }
+        Ok(None)
     }
 
     /// How many items each month holds (`"2024-11"`, local time), newest first, for the library or a folder in
