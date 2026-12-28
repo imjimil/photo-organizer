@@ -262,14 +262,20 @@ impl Engine {
         opal_core::runtime::set_speed(speed.unwrap_or(opal_core::runtime::Speed::Balanced));
     }
 
+    /// Frees the search models and the vectors read for them.
+    fn drop_models(&self) {
+        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.store.forget_matrices();
+    }
+
     /// After a compute setting changes: frees loaded models so the next search reloads them with the new
     /// options. A running index keeps its models; the change applies to its next run.
     pub fn reload_models(&self) {
         if self.job.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
             return;
         }
-        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.drop_models();
     }
 
     pub fn config(&self) -> Arc<ModelConfig> {
@@ -321,8 +327,7 @@ impl Engine {
         if let Some(job) = self.job.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
             job.cancel(); // its thread restarts with the new models (start_index below queues the rerun)
         }
-        *self.search_models.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        *self.text.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        self.drop_models();
         if self.missing_model_bytes() > 0 {
             self.download_models(app);
         } else {

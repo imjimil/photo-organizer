@@ -64,6 +64,11 @@ pub fn words_score(cosine: f32, floor: f32, gate: f32) -> f32 {
 /// enough to pass a photo of the thing itself.
 pub const LITERAL: f32 = STRONG;
 
+/// The words of a query worth finding as they are: three letters or more, split as [`says_all`] splits a photo's text.
+pub fn literal_words(query: &str) -> Vec<String> {
+    query.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3).map(String::from).collect()
+}
+
 /// Whether `text` holds every one of `words` as a whole word, whatever its case.
 pub fn says_all(text: &str, words: &[String]) -> bool {
     let text = text.to_lowercase();

@@ -206,7 +206,7 @@ export default function App() {
   const [suggested, setSuggested] = useState<SuggestedFolder[]>([])
   /** The weaker matches of this search were asked for. */
   const [weakerToo, setWeakerToo] = useState(false)
-  const found = useMemo(() => (result ? resultsShown(result.cards, weakerToo) : null), [result, weakerToo])
+  const found = useMemo(() => (result ? resultsShown(result, weakerToo) : null), [result, weakerToo])
   const shown = useMemo(
     () => expandBurst(similarTo ? similarTo.cards : searching && found ? found.cards : grouped ? byDateDesc(cards) : cards, openBurst),
     [similarTo, searching, found, grouped, cards, openBurst],
@@ -570,7 +570,7 @@ export default function App() {
         setResult(r)
         setWeakerToo(false)
         setSearchError(null)
-        setSelection((s) => selectionAfterRefresh(s, resultsShown(r.cards, false).cards.map((c) => c.id)))
+        setSelection((s) => selectionAfterRefresh(s, resultsShown(r, false).cards.map((c) => c.id)))
         scroller.current?.scrollTo({ top: 0 })
       } catch (e) {
         if (id === seq.current) setSearchError(String(e))

@@ -1077,6 +1077,8 @@ pub struct SearchResult {
     exact: Vec<String>,
     /// Filters read from plain language ("last summer", "videos"), shown as removable chips.
     understood: Vec<opal_core::search::Understood>,
+    /// Nothing matched strongly: these are only the closest there is.
+    closest: bool,
     elapsed_ms: u64,
 }
 
@@ -1120,7 +1122,8 @@ pub async fn search(engine: Eng<'_>, query: String, limit: usize) -> Res<SearchR
         }
         let mut exact = plan.exact_phrases.clone();
         exact.extend(plan.include_words.iter().cloned());
-        Ok(SearchResult { cards, exact, understood: plan.understood.clone(), elapsed_ms: start.elapsed().as_millis() as u64 })
+        let closest = !cards.is_empty() && cards.iter().all(|c| c.weak);
+        Ok(SearchResult { cards, closest, exact, understood: plan.understood.clone(), elapsed_ms: start.elapsed().as_millis() as u64 })
     })
     .await
 }

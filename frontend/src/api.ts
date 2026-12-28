@@ -223,6 +223,8 @@ export interface SearchResult {
   cards: Card[]
   exact: string[]
   understood?: Understood[]
+  /** Nothing matched strongly: these are only the closest there is. */
+  closest?: boolean
   elapsedMs: number
 }
 

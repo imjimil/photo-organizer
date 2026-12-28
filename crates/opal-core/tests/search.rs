@@ -368,7 +368,8 @@ fn a_sign_does_not_outrank_the_thing_itself() {
 #[test]
 fn a_sign_that_says_the_word_is_found() {
     let lib = Chosen::new(60);
-    lib.add("sign", Some([0.02, 0.0]), Some(("STARBUCKS", [0.0, 0.0])));
+    lib.add("sign", Some([-0.3, 0.0]), Some(("STARBUCKS", [0.0, 0.0]))); // looks less like the query than most
+
     lib.add("half", Some([0.02, 0.0]), Some(("COFFEE", [0.0, 0.0])));
     let hits = lib.search("starbucks", 100);
     assert_eq!(hits[0].rel_path, "sign");
@@ -448,4 +449,54 @@ fn words_that_changed_stop_counting() {
     let h = ContentHash::from_bytes(b"quote");
     lib.store.put_ocr(&h, "fake", "").unwrap();
     assert!(lib.search("missing people", 100).iter().all(|h| !h.kinds.text_vec));
+}
+
+#[test]
+fn punctuation_does_not_hide_a_sign() {
+    let lib = Chosen::new(60);
+    lib.add("sign", Some([0.0, 0.0]), Some(("DON’T PANIC", [0.0, 0.0])));
+    for q in ["panic", "panic!", "don't panic", "don’t panic"] {
+        let hits = lib.search(q, 100);
+        assert!(hits[0].rel_path == "sign" && hits[0].strong, "{q}");
+    }
+}
+
+#[test]
+fn a_filter_reaches_the_lowest_ranked_photos() {
+    let lib = Chosen::new(1500);
+    for i in 0..40 {
+        lib.add(&format!("keep/k{i}"), Some([-0.5, 0.0]), None);
+    }
+    assert_eq!(lib.search("sunset in:keep", 20).len(), 20);
+    assert_eq!(lib.search("sunset in:keep", 100).len(), 40);
+}
+
+#[test]
+fn searching_while_indexing_never_locks_up() {
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+    let lib = Chosen::new(1500);
+    lib.add("quote", Some([0.02, 0.0]), Some((QUOTE, [0.6, 0.0])));
+    lib.search("sunset", 10);
+    let store = Arc::new(lib.store);
+    let (done, finished) = mpsc::channel();
+    let until = Instant::now() + Duration::from_secs(2);
+    let (s, d) = (store.clone(), done.clone());
+    std::thread::spawn(move || {
+        let h = ContentHash::from_bytes(b"p1");
+        while Instant::now() < until {
+            s.put_vector(VecKind::Image, "img", &h, &[0.0, 0.0, 0.0, 1.0]).unwrap();
+        }
+        d.send(()).unwrap();
+    });
+    std::thread::spawn(move || {
+        let tuning = Tuning::load(&store, &Axes, &Axes, PLAIN).unwrap();
+        while Instant::now() < until {
+            SearchEngine { store: &store, text: &Axes, image_text: &Axes, tuning: &tuning }.search(&parse("sunset"), 1).unwrap();
+        }
+        done.send(()).unwrap();
+    });
+    for _ in 0..2 {
+        finished.recv_timeout(Duration::from_secs(20)).expect("search and indexing wait for each other");
+    }
 }

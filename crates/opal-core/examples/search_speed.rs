@@ -76,7 +76,7 @@ fn main() -> Result<()> {
     store.ensure_vec_table(VecKind::TextQuote, "txt", 768)?;
     for i in if made { 0..0 } else { 0..photos } {
         let h = ContentHash::from_bytes(&i.to_le_bytes());
-        store.upsert_image(&ImageFile { source_id: src.clone(), rel_path: format!("{i}.jpg"), content_hash: h.clone(), size: 1, mtime: i as i64, width: Some(1), height: Some(1) })?;
+        store.upsert_image(&ImageFile { source_id: src.clone(), rel_path: format!("{}{i}.jpg", if i % 1000 == 0 { "rare/" } else { "" }), content_hash: h.clone(), size: 1, mtime: i as i64, width: Some(1), height: Some(1) })?;
         store.put_vector(VecKind::Image, "img", &h, &random(i as u64, 1152))?;
         // One in five has words, as in a library with screenshots and quotes.
         let words = if i % 5 == 0 { format!("a page of some twenty different words number {i} so that what it says is allowed to count when someone searches for it") } else { String::new() };
@@ -90,11 +90,11 @@ fn main() -> Result<()> {
     let engine = SearchEngine { store: &store, text: &text, image_text: &look, tuning: &tuning };
     engine.search(&parse("first"), 600)?;
     println!("{photos} photos; first search, reading the vectors: {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
-    for (name, limit) in [("plain", 600), ("mood", 600)] {
+    for (name, limit) in [("plain", 600), ("mood", 600), ("filter", 600)] {
         let mut ms = Vec::new();
         for i in 0..25 {
             let t = Instant::now();
-            engine.search(&parse(&format!("{} {i}", if name == "mood" { "mood" } else { "sunrise" })), limit)?;
+            engine.search(&parse(&format!("{} {i}{}", if name == "mood" { "mood" } else { "sunrise" }, if name == "filter" { " in:rare" } else { "" })), limit)?;
             ms.push(t.elapsed().as_secs_f64() * 1000.0);
         }
         ms.sort_by(f64::total_cmp);

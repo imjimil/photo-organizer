@@ -296,7 +296,8 @@ pub struct Purged {
 
 pub struct Store {
     conn: Mutex<Connection>,
-    /// Vectors search has read into memory ([`matrix`]). Lock this before `conn`, never after.
+    /// Vectors search has read into memory ([`matrix`]). Lock this before `conn`, never after,
+    /// and never while holding a matrix.
     matrices: Mutex<matrix::Loaded>,
 }
 
