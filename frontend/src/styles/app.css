@@ -806,6 +806,7 @@ mark {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none; /* the grid holds its own place */
   padding: 0 20px 24px;
   outline: none;
 }
@@ -918,15 +919,7 @@ mark {
   overflow: hidden;
   border-radius: 4px;
   background: var(--tile-bg);
-  transition:
-    top var(--t-smooth) var(--spring-smooth),
-    left var(--t-smooth) var(--spring-smooth),
-    width var(--t-smooth) var(--spring-smooth),
-    height var(--t-smooth) var(--spring-smooth);
-}
-
-.grid.no-anim .tile {
-  transition: none;
+  transform-origin: 0 0; /* moves run from Grid.tsx, as transforms */
 }
 
 .tile img {

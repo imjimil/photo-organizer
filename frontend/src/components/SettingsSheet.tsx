@@ -482,7 +482,7 @@ function GeneralPage(p: Props) {
           <Row title="Layout">
             <Segmented label="Layout" value={p.layout} onChange={p.onLayout} choices={[['justified', 'Justified'], ['square', 'Square'], ['list', 'List']] as const} />
           </Row>
-          <Row title="Photo size" detail={SIZES[p.zoom]}>
+          <Row title="Photo size" detail={SIZES[Math.round(p.zoom)]}>
             <span className="size-slider">
               <Icon name="minus" />
               <input
@@ -492,7 +492,7 @@ function GeneralPage(p: Props) {
                 step={1}
                 value={p.zoom}
                 aria-label="Photo size"
-                aria-valuetext={SIZES[p.zoom]}
+                aria-valuetext={SIZES[Math.round(p.zoom)]}
                 style={{ '--at': `${(p.zoom / (ZOOM_ROWS.length - 1)) * 100}%` } as CSSProperties}
                 onChange={(e) => p.onZoom(Number(e.currentTarget.value))}
               />

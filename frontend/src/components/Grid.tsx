@@ -5,7 +5,9 @@ import { durationLabel } from '../lib/facts'
 import { dateOf } from '../lib/dates'
 import { neighbor } from '../lib/gridNav'
 import { DAY_LABEL, HEADER, layoutSections, tilesIn, type Layout, type Tile as TileItem } from '../lib/layout'
+import { cssMs, easing } from '../lib/motion'
 import { pop } from '../lib/pop'
+import { anchorDelta, boxesOf, flipFrom, tallestOf, visibleRange, type Box } from '../lib/visible'
 import { Icon } from './Icon'
 
 interface Props {
@@ -18,9 +20,12 @@ interface Props {
   rowHeight: number
   /** Feature blocks: an occasional large tile (favorites first). */
   features: boolean
-  animate: boolean
-  /** Holds the current layout while the sidebar slides; the grid re-flows once, animated, when it settles. */
-  frozen?: boolean
+  /** The size slider is being dragged: tiles keep up with it instead of gliding after it. */
+  following?: boolean
+  /** While the sidebar slides: how much wider the grid will be. It takes that width at once, so tiles glide there with it. */
+  slide?: { by: number } | null
+  /** The library goes on above the first card (it was opened at a date). */
+  moreAbove?: boolean
   selection: Set<number>
   hiddenId: number | null
   showWhy: boolean
@@ -41,6 +46,8 @@ interface Props {
   /** First and last item indices on screen (null when none), for "dates in view". */
   onInView?: (range: [number, number] | null) => void
   onEnd?: () => void
+  /** Near the top, with more above. */
+  onStart?: () => void
 }
 
 const OVERSCAN = 1000
@@ -50,6 +57,8 @@ const DRAG_START = 6
 /** Distance from the scroller's top/bottom edge where a drag scrolls, and its top speed (px per frame). */
 const EDGE = 56
 const EDGE_SPEED = 22
+/** Tiles this close to the screen glide to their new place; ones from further away fade in. */
+const EDGE_IN = 400
 
 type Rect = { x: number; y: number; w: number; h: number }
 
@@ -58,27 +67,51 @@ export function Grid(p: Props) {
   const [width, setWidth] = useState(0)
   const [view, setView] = useState({ top: 0, height: 1000 })
   const [band, setBand] = useState<Rect | null>(null)
+  // The tiles' handlers never change, so scrolling and selecting redraw only the tiles they touch.
+  const props = useRef(p)
+  const onInViewRef = useRef(p.onInView)
+  useLayoutEffect(() => {
+    props.current = p
+    onInViewRef.current = p.onInView
+  })
+  const [on] = useState(() => ({
+    onTile: (i: number, e: MouseEvent<HTMLElement>) => props.current.onTile(i, e),
+    onOpen: (i: number, el: HTMLElement) => props.current.onOpen(i, el),
+    onToggle: (id: number) => props.current.onToggle(id),
+    onFavorite: (c: Card) => props.current.onFavorite(c),
+    onContext: (i: number, e: MouseEvent) => props.current.onContext(i, e),
+    onBurst: (c: Card) => props.current.onBurst?.(c),
+  }))
 
   const latestWidth = useRef(0)
-  const frozen = useRef(false)
+  const sliding = useRef(false)
   useLayoutEffect(() => {
     const el = ref.current!
+    setWidth((latestWidth.current = Math.floor(el.clientWidth))) // before the first paint, so it is never empty
     const ro = new ResizeObserver(([e]) => {
       latestWidth.current = Math.floor(e.contentRect.width)
-      if (!frozen.current) setWidth(latestWidth.current)
+      if (!sliding.current) setWidth(latestWidth.current)
     })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
   useLayoutEffect(() => {
-    frozen.current = !!p.frozen
-    if (!p.frozen && latestWidth.current) setWidth(latestWidth.current)
-  }, [p.frozen])
+    const slide = p.slide
+    sliding.current = !!slide
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the width is measured, not derived
+    if (slide) setWidth((w) => w + slide.by)
+    else if (latestWidth.current) setWidth(latestWidth.current)
+  }, [p.slide])
 
+  /** Where the scroller is now; `view` follows in steps, so most scrolling draws nothing. */
+  const top = useRef(0)
   useEffect(() => {
     const sc = p.scroller.current
     if (!sc) return
-    const update = () => setView({ top: sc.scrollTop, height: sc.clientHeight })
+    const update = () => {
+      top.current = sc.scrollTop
+      setView((v) => (Math.abs(v.top - sc.scrollTop) < OVERSCAN / 4 && v.height === sc.clientHeight ? v : { top: sc.scrollTop, height: sc.clientHeight }))
+    }
     update()
     sc.addEventListener('scroll', update, { passive: true })
     window.addEventListener('resize', update)
@@ -93,48 +126,116 @@ export function Grid(p: Props) {
     [p.cards, width, p.rowHeight, p.group, p.features, p.layout, p.breaks],
   )
 
-  const { scrollTo, scroller } = p
+  const tallest = useMemo(() => tallestOf(layout.items), [layout])
+  const boxes = useMemo(() => boxesOf(layout.items, p.cards), [layout, p.cards])
+
+  // ---------- moving ----------
+  // When the layout changes, the first photo in view stays where it is. An animated change also starts every tile
+  // from where it was and glides it over: transforms only, so the browser never lays the page out mid-move.
+  const { scroller } = p
+  const { following = false, slide, rowHeight, layout: kind, openBurst, moreAbove = false } = p
+  const before = useRef<{ boxes: Map<number, Box>; moreAbove: boolean; look: unknown[] } | null>(null)
+  const move = useRef<{ from: Map<number, Box>; oldTop: number; newTop: number } | null>(null)
+  useLayoutEffect(() => {
+    const sc = scroller.current
+    const was = before.current
+    before.current = { boxes, moreAbove, look: [rowHeight, kind, openBurst, slide] }
+    if (!sc || !was || was.boxes === boxes) return
+    const oldTop = top.current
+    if (oldTop > 4 || was.moreAbove) {
+      const delta = anchorDelta(was.boxes, boxes, oldTop)
+      if (delta) sc.scrollTo({ top: oldTop + delta })
+    }
+    top.current = sc.scrollTop
+    // Glide when the size, layout, sidebar or a burst changed, or photos left. A new list or a loaded page just appears.
+    const changed = [rowHeight, kind, openBurst, slide].some((x, i) => x !== was.look[i])
+    const left = boxes.size < was.boxes.size && [...boxes.keys()].every((id) => was.boxes.has(id))
+    move.current = !following && (changed || left) ? { from: was.boxes, oldTop, newTop: top.current } : null
+    if (top.current !== oldTop) setView({ top: top.current, height: sc.clientHeight })
+  }, [boxes, scroller, following, slide, rowHeight, kind, openBurst, moreAbove])
+  useLayoutEffect(() => {
+    const m = move.current
+    if (!m || !ref.current) return
+    if (Math.abs(view.top - m.newTop) > OVERSCAN / 4) return // the tiles for the new place are drawn next
+    move.current = null
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const time = { duration: cssMs('--t-smooth', 580), easing: easing('--spring-smooth') }
+    for (const el of ref.current.querySelectorAll<HTMLElement>('.tile')) {
+      const id = Number(el.dataset.id)
+      const [old, now] = [m.from.get(id), boxes.get(id)]
+      if (!now) continue
+      const near = old && old.top + old.height > m.oldTop - EDGE_IN && old.top < m.oldTop + view.height + EDGE_IN
+      if (!near) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' })
+      // Added to a move still running, so changing your mind halfway bends the path instead of jumping.
+      else if (old.left !== now.left || old.width !== now.width || old.top - now.top + m.newTop - m.oldTop) el.animate([{ transform: flipFrom(old, now, m.newTop - m.oldTop) }, { transform: 'translate(0px, 0px) scale(1, 1)' }], { ...time, composite: 'add' })
+    }
+    for (const el of ref.current.querySelectorAll('.day')) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' })
+  })
+
+  const { scrollTo } = p
+  const went = useRef(0)
   useEffect(() => {
     const sc = scroller.current
-    if (!scrollTo || !sc) return
-    let top: number | null = null
+    if (!scrollTo || !sc || went.current === scrollTo.seq) return
+    let to: number | null = null
     let header: number | null = null
     for (const it of layout.items) {
-      if (it.kind === 'header') header = it.quiet ? it.top - 8 : it.top
+      if (it.kind === 'header') header = it.quiet ? it.top - 4 : it.top
       else if (it.index === scrollTo.index) {
-        top = header !== null && it.top - header <= HEADER + 1 ? header : it.top - 8
+        to = header !== null && it.top - header <= HEADER + 1 ? header : it.top - 8
         break
-      } else header = null
+      } else if (header !== null && it.top - header > HEADER) header = null
     }
-    if (top !== null) sc.scrollTo({ top })
+    if (to === null) return
+    went.current = scrollTo.seq // once: a page that loads later must not pull the view back
+    sc.scrollTo({ top: to })
   }, [scrollTo, layout.items, scroller])
 
-  const { onEnd, onInView } = p
+  const { onEnd, onStart } = p
   useEffect(() => {
     if (onEnd && layout.height > 0 && view.top + view.height > layout.height - 2000) onEnd()
   }, [onEnd, view, layout.height])
+  useEffect(() => {
+    if (onStart && layout.height > 0 && view.top < 2000) onStart()
+  }, [onStart, view.top, layout.height])
 
+  // The dates in view, at most ten times a second.
   const lastRange = useRef('')
   useEffect(() => {
-    if (!onInView) return
-    // The grid starts below the floating toolbar (the scroller's top padding), and the toolbar covers that
-    // same band of the viewport: in grid coordinates the visible part is [scrollTop, scrollTop + height - pad].
-    const pad = ref.current?.offsetTop ?? 0
-    const top = view.top
-    const bottom = view.top + view.height - pad
-    let lo = Infinity
-    let hi = -1
-    for (const it of layout.items) {
-      if (it.kind !== 'tile' || it.top + it.height < top || it.top > bottom) continue
-      lo = Math.min(lo, it.index)
-      hi = Math.max(hi, it.index)
+    const sc = scroller.current
+    if (!sc) return
+    let timer = 0
+    const report = () => {
+      timer = 0
+      if (!onInViewRef.current) return
+      // The grid starts below the floating toolbar (the scroller's top padding), and the toolbar covers that
+      // same band of the viewport: in grid coordinates the visible part is [scrollTop, scrollTop + height - pad].
+      const lo = sc.scrollTop
+      const hi = lo + sc.clientHeight - (ref.current?.offsetTop ?? 0)
+      let first = Infinity
+      let last = -1
+      const [a, b] = visibleRange(layout.items, lo, hi, tallest)
+      for (let i = a; i < b; i++) {
+        const it = layout.items[i]
+        if (it.kind !== 'tile' || it.top + it.height < lo) continue
+        first = Math.min(first, it.index)
+        last = Math.max(last, it.index)
+      }
+      const key = `${first},${last}`
+      if (key === lastRange.current) return
+      lastRange.current = key
+      onInViewRef.current(last < 0 ? null : [first, last])
     }
-    const range: [number, number] | null = hi < 0 ? null : [lo, hi]
-    const key = range ? range.join() : ''
-    if (key === lastRange.current) return
-    lastRange.current = key
-    onInView(range)
-  }, [onInView, view, layout.items])
+    const soon = () => (timer ||= window.setTimeout(report, 100))
+    report()
+    sc.addEventListener('scroll', soon, { passive: true })
+    window.addEventListener('resize', soon)
+    return () => {
+      window.clearTimeout(timer)
+      sc.removeEventListener('scroll', soon)
+      window.removeEventListener('resize', soon)
+    }
+  }, [layout, tallest, scroller])
 
   // ---------- drag selection ----------
   // Latest values for the native listeners below, which are attached once per scroller.
@@ -307,10 +408,11 @@ export function Grid(p: Props) {
   const hi = view.top + view.height + OVERSCAN
   const selecting = p.selection.size > 0
   const drawn = (it: { top: number; height: number }) => it.top + it.height >= lo && it.top <= hi
-  const stop = tiles.some((t) => t.index === focused && drawn(t)) ? focused : (tiles.find(drawn)?.index ?? -1)
+  const [from, to] = visibleRange(layout.items, lo, hi, tallest)
+  const stop = tiles[focused] && drawn(tiles[focused]) ? focused : (layout.items.slice(from, to).find((t): t is TileItem => t.kind === 'tile' && drawn(t))?.index ?? -1)
   return (
-    <div ref={ref} className={['grid', selecting && 'selecting', !p.animate && 'no-anim'].filter(Boolean).join(' ')} style={{ height: layout.height }} onFocus={onFocus} onKeyDown={onKeyDown}>
-      {layout.items.map((it) => {
+    <div ref={ref} className={selecting ? 'grid selecting' : 'grid'} style={{ height: layout.height }} onFocus={onFocus} onKeyDown={onKeyDown}>
+      {layout.items.slice(from, to).map((it) => {
         if (it.kind === 'header') {
           if (it.top + HEADER < lo || it.top > hi) return null
           const all = it.ids.every((id) => p.selection.has(id))
@@ -334,11 +436,7 @@ export function Grid(p: Props) {
               index={it.index}
               selected={p.selection.has(c.id)}
               tabbable={it.index === stop}
-              onTile={p.onTile}
-              onOpen={p.onOpen}
-              onToggle={p.onToggle}
-              onFavorite={p.onFavorite}
-              onContext={p.onContext}
+              {...on}
             />
           )
         return (
@@ -353,12 +451,7 @@ export function Grid(p: Props) {
             hidden={c.id === p.hiddenId}
             showWhy={p.showWhy}
             burstOpen={c.id === p.openBurst}
-            onBurst={p.onBurst}
-            onTile={p.onTile}
-            onOpen={p.onOpen}
-            onToggle={p.onToggle}
-            onFavorite={p.onFavorite}
-            onContext={p.onContext}
+            {...on}
           />
         )
       })}
@@ -397,7 +490,7 @@ function Thumb({ card, small, loaded, onLoad }: { card: Card; small: boolean; lo
   )
 }
 
-type RowProps = Pick<TileProps, 'card' | 'box' | 'index' | 'selected' | 'tabbable' | 'onTile' | 'onOpen' | 'onToggle' | 'onFavorite' | 'onContext'>
+type RowProps = Pick<TileProps, 'card' | 'box' | 'index' | 'selected' | 'tabbable' | 'onTile' | 'onOpen' | 'onToggle' | 'onFavorite' | 'onContext'> & { onBurst?: Props['onBurst'] }
 
 /** Details list: thumbnail, name, date, kind and size, folder. */
 const ListRow = memo(function ListRow({ card, box, index, selected, tabbable, onTile, onOpen, onToggle, onFavorite, onContext }: RowProps) {

@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react'
 import { isMac, mod } from '../api'
-import { ZOOM_ROWS } from '../lib/zoom'
+import { stepZoom, ZOOM_ROWS } from '../lib/zoom'
 import { Icon } from './Icon'
 import { SearchField } from './SearchField'
 
@@ -65,10 +65,10 @@ export function Toolbar({ searchRef, search = true, settings = true, ...p }: Pro
       ) : (
         <div className="tb-controls" key="controls-view">
           <div className="glass group" role="group" aria-label="Thumbnail size">
-            <button onClick={() => p.onZoom(p.zoom - 1)} disabled={p.zoom <= 0} aria-label="Smaller thumbnails" title={`Smaller (${mod}−)`}>
+            <button onClick={() => p.onZoom(stepZoom(p.zoom, -1))} disabled={p.zoom <= 0} aria-label="Smaller thumbnails" title={`Smaller (${mod}−)`}>
               <Icon name="minus" />
             </button>
-            <button onClick={() => p.onZoom(p.zoom + 1)} disabled={p.zoom >= ZOOM_ROWS.length - 1} aria-label="Larger thumbnails" title={`Larger (${mod}+)`}>
+            <button onClick={() => p.onZoom(stepZoom(p.zoom, 1))} disabled={p.zoom >= ZOOM_ROWS.length - 1} aria-label="Larger thumbnails" title={`Larger (${mod}+)`}>
               <Icon name="plus" />
             </button>
           </div>

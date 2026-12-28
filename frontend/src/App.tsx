@@ -50,7 +50,7 @@ import { remember } from './lib/recent'
 import { resultsShown } from './lib/results'
 import { rangeSelect, selectionAfterRefresh, toggle } from './lib/selection'
 import { termsOf } from './lib/text'
-import { clampZoom, DEFAULT_ZOOM, ZOOM_ROWS } from './lib/zoom'
+import { clampZoom, DEFAULT_ZOOM, rowHeightOf, stepZoom } from './lib/zoom'
 import { createUndo, groupIds, type UndoEntry } from './lib/undo'
 import { inTauri } from './lib/platform'
 import { cssMs } from './lib/motion'
@@ -103,7 +103,7 @@ export default function App() {
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [anchor, setAnchor] = useState<number | null>(null)
   const [zoom, setZoomState] = useState(() => clampZoom(stored('opal.zoom', DEFAULT_ZOOM)))
-  const [animate, setAnimate] = useState(false)
+  const [following, setFollowing] = useState(false)
   const [viewer, setViewer] = useState<{ index: number; origin: DOMRect } | null>(null)
   // The viewer opens on the photo alone; the details panel is one click (or ⌘I) away and remembered.
   const [infoOpen, setInfoOpen] = useState(() => stored('opal.details', false))
@@ -155,7 +155,8 @@ export default function App() {
   const [scrolled, setScrolled] = useState(false)
   const [side, setSide] = useState(() => ({ open: stored('opal.sidebar.open', true), width: clampSide(stored('opal.sidebar.width', SIDEBAR_DEFAULT)) }))
   const [resizing, setResizing] = useState(false)
-  const [sliding, setSliding] = useState(false)
+  /** Set while the sidebar slides: how much wider the photos will be. */
+  const [slide, setSlide] = useState<{ by: number } | null>(null)
   /** Indices of the first and last quotes on screen, for the "dates in view" subtitle. */
   const [inView, setInView] = useState<[number, number] | null>(null)
   /** Items per month for the timeline scrubber (library and folders in date order). */
@@ -211,20 +212,18 @@ export default function App() {
     [similarTo, searching, found, grouped, cards, openBurst],
   )
 
+  // The sidebar and the photos move together: the grid takes its final width at once and its tiles glide there.
+  const settle = useRef(0)
   const toggleSidebar = useCallback(() => {
-    setSide((s) => {
-      store('opal.sidebar.open', !s.open)
-      return { ...s, open: !s.open }
-    })
-    // The grid holds its layout while the sidebar slides, then re-flows once with its tiles animating.
-    setSliding(true)
-    const ms = cssMs('--t-smooth', 580)
-    window.setTimeout(() => {
-      setSliding(false)
-      setAnimate(true)
-      window.setTimeout(() => setAnimate(false), ms + 50)
-    }, ms)
-  }, [])
+    const open = !side.open
+    store('opal.sidebar.open', open)
+    setSide((s) => ({ ...s, open }))
+    setSlide({ by: (open ? -1 : 1) * (side.width - (isMac ? 0 : 48)) })
+    window.clearTimeout(settle.current)
+    settle.current = window.setTimeout(() => {
+      setSlide(null)
+    }, cssMs('--t-smooth', 580) + 50)
+  }, [side])
 
   /** Drag the sidebar's edge to resize it; drag far enough left and it tucks away. Double-click resets. */
   const resizeSidebar = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -632,12 +631,12 @@ export default function App() {
 
   // ---------- actions ----------
 
-  const setZoom = useCallback((z: number) => {
+  /** `follow`: the slider is being dragged, so tiles keep up with it instead of gliding after it. */
+  const setZoom = useCallback((z: number, follow = false) => {
     const next = clampZoom(z)
-    setAnimate(true)
+    setFollowing(follow)
     setZoomState(next)
     store('opal.zoom', next)
-    window.setTimeout(() => setAnimate(false), 650) // outlast the tiles' spring (--t-smooth)
   }, [])
 
   /** Typing a search leaves Similar. */
@@ -1358,10 +1357,10 @@ export default function App() {
         setSettings(true)
         break
       case 'zoom-in':
-        setZoom(zoom + 1)
+        setZoom(stepZoom(zoom, 1))
         break
       case 'zoom-out':
-        setZoom(zoom - 1)
+        setZoom(stepZoom(zoom, -1))
         break
       case 'rotate-left':
       case 'rotate-right':
@@ -2088,10 +2087,10 @@ export default function App() {
               cards={shown}
               group={grouped ? 'day' : 'none'}
               layout={layout}
-              rowHeight={ZOOM_ROWS[zoom]}
+              rowHeight={rowHeightOf(zoom)}
               features={features && zoom > 0 && !searching && !similarTo}
-              animate={animate}
-              frozen={sliding}
+              following={following}
+              slide={slide}
               selection={selection}
               hiddenId={viewer ? (shown[viewer.index]?.id ?? null) : null}
               showWhy={searching}
