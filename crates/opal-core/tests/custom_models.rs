@@ -36,3 +36,11 @@ fn the_shipped_packs_pass_the_check() {
         r.unwrap();
     }
 }
+
+#[test]
+fn a_config_from_before_ranking_still_loads() {
+    let toml = include_str!("../../../eval/models-compact.toml");
+    let old = format!("{}[fusion]\nw_fts = 0.0\nw_text_vec = 1.0\nw_image_vec = 1.0\n", &toml[..toml.find("[ranking]").unwrap()]);
+    let cfg = opal_core::models::ModelConfig::from_toml(&old).unwrap();
+    assert_eq!((cfg.ranking.words_floor, cfg.ranking.mood_floor), (None, None));
+}

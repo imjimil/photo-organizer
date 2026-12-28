@@ -6,13 +6,14 @@ use common::write_png;
 use opal_core::embed::{FakeImageEmbedder, FakeTextEmbedder};
 use opal_core::jobs::Tier1;
 use opal_core::library::{scan_source, CancelToken};
-use opal_core::models::FusionWeights;
+use opal_core::models::Ranking;
 use opal_core::ocr::FakeOcr;
-use opal_core::search::{parse, rrf, SearchEngine};
+use opal_core::search::{parse, rrf, Baseline, Hit, SearchEngine};
 use opal_core::store::{ImageFile, Store};
 use opal_core::types::{ContentHash, VecKind};
 
-const W: FusionWeights = FusionWeights { w_fts: 1.0, w_text_vec: 1.0, w_image_vec: 0.5 };
+/// The fake models have no measured floors, like a folder of custom ones.
+const PLAIN: Ranking = Ranking { words_floor: None, mood_floor: None };
 
 struct Lib {
     _dir: tempfile::TempDir,
@@ -46,7 +47,8 @@ impl Lib {
     }
 
     fn search(&self, q: &str) -> Vec<String> {
-        let engine = SearchEngine { store: &self.store, text: &self.text, image_text: &self.image, weights: W };
+        let baseline = Baseline::load(&self.store, &self.text, &self.image, PLAIN).unwrap();
+        let engine = SearchEngine { store: &self.store, text: &self.text, image_text: &self.image, baseline: &baseline };
         engine.search(&parse(q), 20).unwrap().into_iter().map(|h| h.rel_path).collect()
     }
 }
@@ -72,7 +74,8 @@ fn rrf_matches_hand_computed() {
 #[test]
 fn exact_phrase_ranks_first() {
     let lib = corpus();
-    let engine = SearchEngine { store: &lib.store, text: &lib.text, image_text: &lib.image, weights: W };
+    let baseline = Baseline::load(&lib.store, &lib.text, &lib.image, PLAIN).unwrap();
+    let engine = SearchEngine { store: &lib.store, text: &lib.text, image_text: &lib.image, baseline: &baseline };
     let hits = engine.search(&parse("\"sun will rise\" hope"), 20).unwrap();
     assert_eq!(hits[0].rel_path, "grief/sun.png");
     assert!(hits[0].kinds.exact);
@@ -128,7 +131,8 @@ fn latency_under_budget() {
         store.put_vector(VecKind::TextQuote, "fake-text", &h, &opal_core::embed::TextEmbedder::embed_query(&text, &t).unwrap()).unwrap();
         store.put_vector(VecKind::Image, "fake-image", &h, &opal_core::embed::TextEmbedder::embed_query(&text, &t).unwrap()).unwrap();
     }
-    let engine = SearchEngine { store: &store, text: &text, image_text: &image, weights: W };
+    let baseline = Baseline::load(&store, &text, &image, PLAIN).unwrap();
+    let engine = SearchEngine { store: &store, text: &text, image_text: &image, baseline: &baseline };
     let mut times: Vec<f64> = (0..50)
         .map(|i| {
             let t = Instant::now();
@@ -262,4 +266,166 @@ fn places_filter_by_where_photos_were_taken() {
     assert_eq!(lib.search("from france"), ["eiffel.jpg"]);
     assert_eq!(lib.search("in australia"), ["opera.jpg"]);
     assert!(lib.search("in japan").is_empty());
+}
+
+/// Reads "sad" things along one axis and everything else along another, so a test chooses every cosine.
+struct Axes;
+
+impl Axes {
+    fn read(q: &str) -> Vec<f32> {
+        match q {
+            "sunset after a sad day" => vec![0.8, 0.6, 0.0, 0.0],
+            q if q.contains("sadness") || q.contains("sorrowful") => vec![0.0, 1.0, 0.0, 0.0],
+            q if opal_core::search::mood::MOODS.iter().any(|m| m.look == q || m.words == q) => vec![0.0, 0.0, 1.0, 0.0],
+            _ => vec![1.0, 0.0, 0.0, 0.0],
+        }
+    }
+}
+
+impl opal_core::embed::TextEmbedder for Axes {
+    fn model_id(&self) -> &str {
+        "txt"
+    }
+    fn dim(&self) -> usize {
+        4
+    }
+    fn embed_documents(&self, texts: &[&str]) -> opal_core::error::Result<Vec<Vec<f32>>> {
+        Ok(texts.iter().map(|t| Axes::read(t)).collect())
+    }
+    fn embed_query(&self, q: &str) -> opal_core::error::Result<Vec<f32>> {
+        Ok(Axes::read(q))
+    }
+}
+
+impl opal_core::embed::ImageTextEmbedder for Axes {
+    fn model_id(&self) -> &str {
+        "img"
+    }
+    fn dim(&self) -> usize {
+        4
+    }
+    fn embed_text(&self, q: &str) -> opal_core::error::Result<Vec<f32>> {
+        Ok(Axes::read(q))
+    }
+}
+
+/// A library whose photos have chosen vectors: `[what was asked, sadness]` cosines, for the look and the words.
+struct Chosen {
+    store: Store,
+    src: opal_core::types::SourceId,
+}
+
+impl Chosen {
+    /// `n` ordinary photos, `p0`, `p1`, …, with looks that barely differ and no words.
+    fn new(n: usize) -> Chosen {
+        let (store, src) = common::store_with_source(std::path::Path::new("/lib"));
+        store.ensure_vec_table(VecKind::Image, "img", 4).unwrap();
+        store.ensure_vec_table(VecKind::TextQuote, "txt", 4).unwrap();
+        let c = Chosen { store, src };
+        for i in 0..n {
+            c.add(&format!("p{i}"), Some([0.01 * (i % 5) as f32, 0.01 * (i % 7) as f32]), None);
+        }
+        c
+    }
+
+    fn add(&self, name: &str, look: Option<[f32; 2]>, words: Option<(&str, [f32; 2])>) {
+        let h = common::seed(&self.store, &self.src, name, name.as_bytes());
+        let unit = |[a, b]: [f32; 2]| vec![a, b, 0.0, (1.0 - a * a - b * b).sqrt()];
+        if let Some(l) = look {
+            self.store.put_vector(VecKind::Image, "img", &h, &unit(l)).unwrap();
+        }
+        self.store.put_ocr(&h, "fake", words.map_or("", |w| w.0)).unwrap();
+        if let Some((_, w)) = words {
+            self.store.put_vector(VecKind::TextQuote, "txt", &h, &unit(w)).unwrap();
+        }
+    }
+
+    fn search(&self, q: &str, limit: usize) -> Vec<Hit> {
+        let ranking = Ranking { words_floor: Some(0.25), mood_floor: Some(0.42) };
+        let baseline = Baseline::load(&self.store, &Axes, &Axes, ranking).unwrap();
+        SearchEngine { store: &self.store, text: &Axes, image_text: &Axes, baseline: &baseline }.search(&parse(q), limit).unwrap()
+    }
+}
+
+const QUOTE: &str = "twenty words that say something about grief and how the house stays quiet long after everyone else has gone back home";
+
+fn place(hits: &[Hit], name: &str) -> usize {
+    hits.iter().position(|h| h.rel_path == name).unwrap_or_else(|| panic!("{name} not found"))
+}
+
+#[test]
+fn a_sign_does_not_outrank_the_thing_itself() {
+    let lib = Chosen::new(60);
+    lib.add("cat", Some([0.3, 0.0]), None);
+    lib.add("sign", Some([0.0, 0.0]), Some(("MY DOG", [1.0, 0.0])));
+    let hits = lib.search("something furry", 100);
+    assert_eq!(hits[0].rel_path, "cat");
+    assert!(hits[0].strong && hits[0].kinds.image_vec);
+    let sign = &hits[place(&hits, "sign")];
+    assert!(!sign.strong && !sign.kinds.text_vec);
+}
+
+#[test]
+fn a_sign_that_says_the_word_is_found() {
+    let lib = Chosen::new(60);
+    lib.add("sign", Some([0.02, 0.0]), Some(("STARBUCKS", [0.0, 0.0])));
+    lib.add("half", Some([0.02, 0.0]), Some(("COFFEE", [0.0, 0.0])));
+    let hits = lib.search("starbucks", 100);
+    assert_eq!(hits[0].rel_path, "sign");
+    assert!(hits[0].strong && hits[0].kinds.fts);
+    assert!(!lib.search("starbucks coffee", 100)[0].strong, "every word has to be there");
+}
+
+#[test]
+fn a_quote_is_found_by_its_meaning() {
+    let lib = Chosen::new(60);
+    lib.add("quote", Some([0.02, 0.0]), Some((QUOTE, [0.6, 0.0])));
+    let hits = lib.search("missing people", 100);
+    assert_eq!(hits[0].rel_path, "quote");
+    assert!(hits[0].kinds.text_vec && !hits[0].kinds.exact);
+}
+
+#[test]
+fn a_mood_lifts_what_feels_like_it() {
+    let lib = Chosen::new(60);
+    lib.add("sunset", Some([0.2, 0.0]), None);
+    lib.add("sad sunset", Some([0.2, 0.2]), None);
+    lib.add("sad quote", Some([0.02, 0.02]), Some((QUOTE, [0.2, 0.7])));
+    let hits = lib.search("sunset after a sad day", 100);
+    assert_eq!(hits[0].rel_path, "sad sunset");
+    assert!(hits[0].kinds.mood);
+    let sunset = &hits[place(&hits, "sunset")];
+    assert!(!sunset.kinds.mood);
+    assert!(place(&hits, "sad quote") < place(&hits, "p1"));
+    assert!(lib.search("sunset", 100).iter().all(|h| !h.kinds.mood), "a plain search has no mood");
+}
+
+#[test]
+fn photos_without_a_look_yet_are_found_by_their_words() {
+    let lib = Chosen::new(60);
+    lib.add("new", None, Some((QUOTE, [0.7, 0.0])));
+    let hits = lib.search("missing people", 100);
+    assert_eq!(hits[0].rel_path, "new");
+    assert!(hits[0].score.is_finite());
+}
+
+#[test]
+fn filters_do_not_starve_results() {
+    let lib = Chosen::new(260);
+    for i in 0..40 {
+        lib.add(&format!("keep/k{i}"), Some([-0.5, 0.0]), None);
+    }
+    let hits = lib.search("sunset in:keep", 20);
+    assert_eq!(hits.len(), 20);
+    assert!(hits.iter().all(|h| h.rel_path.starts_with("keep/")));
+}
+
+#[test]
+fn a_library_of_one_photo_is_searched() {
+    let lib = Chosen::new(0);
+    assert!(lib.search("sunset", 10).is_empty());
+    lib.add("only", Some([0.2, 0.0]), None);
+    let hits = lib.search("sunset", 10);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].score.is_finite());
 }

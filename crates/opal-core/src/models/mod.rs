@@ -53,18 +53,24 @@ fn default_text_max() -> usize {
     64
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-pub struct FusionWeights {
-    pub w_fts: f32,
-    pub w_text_vec: f32,
-    pub w_image_vec: f32,
+/// Where this pack's text model starts to mean something, as cosine similarities. Models differ too much to share
+/// them, so a folder of custom models may leave both out.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+pub struct Ranking {
+    /// A photo's words count above this. `None`: read from the library.
+    #[serde(default)]
+    pub words_floor: Option<f32>,
+    /// A query has a mood above this. `None`: no moods.
+    #[serde(default)]
+    pub mood_floor: Option<f32>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ModelConfig {
     pub text_embedder: TextModelConfig,
     pub image_embedder: ImageModelConfig,
-    pub fusion: FusionWeights,
+    #[serde(default)]
+    pub ranking: Ranking,
 }
 
 impl ModelConfig {

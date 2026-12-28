@@ -1,16 +1,17 @@
 //! Indexes a library with Tier 1 and scores search quality against `eval/`.
 //! Usage: opal-eval --library DIR --db FILE --models-dir DIR [--eval-dir eval] [--config FILE] [--baseline FILE] [--update-baseline]
 //! `--config` scores another model set (default `<eval-dir>/models.toml`).
+//! `--pool FILE` writes each query's top 10 for grading (JSON lines) instead of scoring.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use opal_core::eval::{load_labels, load_queries, regressed, run_eval, EvalReport};
+use opal_core::eval::{load_labels, load_queries, regressed, run_eval, EvalQuery, EvalReport};
 use opal_core::jobs::{Gate, Tier1};
 use opal_core::library::{scan_source, CancelToken};
 use opal_core::models::{load_image_embedder, load_image_text_embedder, load_text_embedder, ModelConfig};
 use opal_core::ocr::native_ocr;
-use opal_core::search::SearchEngine;
+use opal_core::search::{parse, Baseline, SearchEngine};
 use opal_core::store::Store;
 
 fn arg(name: &str) -> Option<String> {
@@ -68,6 +69,20 @@ fn pets_report(store: &Store, look: &dyn opal_core::embed::ImageTextEmbedder, tr
     Ok(())
 }
 
+/// Each query's ten best different photos, as `{query_id, text, rel_path}` lines.
+fn pool(engine: &SearchEngine, queries: &[EvalQuery], out: &std::path::Path) -> opal_core::error::Result<ExitCode> {
+    let mut lines = String::new();
+    for q in queries {
+        let mut seen = std::collections::HashSet::new();
+        let hits = engine.search(&parse(&q.text), 50)?;
+        for h in hits.into_iter().filter(|h| seen.insert(h.content_hash.clone())).take(10) {
+            lines += &format!("{}\n", serde_json::json!({ "query_id": q.id, "text": q.text, "rel_path": h.rel_path }));
+        }
+    }
+    std::fs::write(out, lines)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
@@ -82,7 +97,7 @@ fn run() -> opal_core::error::Result<ExitCode> {
     let need = |n: &str| arg(n).map(PathBuf::from).ok_or_else(|| opal_core::error::Error::InvalidInput(format!("missing {n}")));
     let (library, db, models_dir) = (need("--library")?, need("--db")?, need("--models-dir")?);
     let eval_dir = arg("--eval-dir").map_or_else(|| PathBuf::from("eval"), PathBuf::from);
-    let baseline = arg("--baseline").map_or_else(|| eval_dir.join("baseline.json"), PathBuf::from);
+    let baseline_file = arg("--baseline").map_or_else(|| eval_dir.join("baseline.json"), PathBuf::from);
 
     let cfg = ModelConfig::load(&arg("--config").map_or_else(|| eval_dir.join("models.toml"), PathBuf::from))?;
     let (text, image, ocr) = (load_text_embedder(&cfg, &models_dir)?, load_image_embedder(&cfg, &models_dir)?, native_ocr(&models_dir)?);
@@ -104,7 +119,11 @@ fn run() -> opal_core::error::Result<ExitCode> {
     if let Some(truth) = arg("--pets") {
         pets_report(&store, image_text.as_ref(), &PathBuf::from(truth))?;
     }
-    let engine = SearchEngine { store: &store, text: text.as_ref(), image_text: image_text.as_ref(), weights: cfg.fusion };
+    let baseline = Baseline::load(&store, text.as_ref(), image_text.as_ref(), cfg.ranking)?;
+    let engine = SearchEngine { store: &store, text: text.as_ref(), image_text: image_text.as_ref(), baseline: &baseline };
+    if let Some(out) = arg("--pool") {
+        return pool(&engine, &load_queries(&eval_dir)?, &PathBuf::from(out));
+    }
     let report = run_eval(&engine, &load_queries(&eval_dir)?, &load_labels(&eval_dir)?)?;
     println!("{:<5} {:<8} {:>7} {:>8} {:>6} {:>7}", "id", "kind", "nDCG10", "Rec20", "MRR", "ms");
     for q in &report.per_query {
@@ -113,11 +132,11 @@ fn run() -> opal_core::error::Result<ExitCode> {
     println!("mean nDCG@10 {:.3}  Recall@20 {:.3}  MRR {:.3}  p95 {:.0} ms", report.mean_ndcg10, report.mean_recall20, report.mean_mrr, report.p95_ms);
 
     if flag("--update-baseline") {
-        std::fs::write(&baseline, serde_json::to_string_pretty(&report).expect("report serializes"))?;
-        println!("baseline written to {}", baseline.display());
+        std::fs::write(&baseline_file, serde_json::to_string_pretty(&report).expect("report serializes"))?;
+        println!("baseline written to {}", baseline_file.display());
         return Ok(ExitCode::SUCCESS);
     }
-    if let Ok(text) = std::fs::read_to_string(&baseline) {
+    if let Ok(text) = std::fs::read_to_string(&baseline_file) {
         let base: EvalReport = serde_json::from_str(&text).map_err(|e| opal_core::error::Error::InvalidInput(e.to_string()))?;
         if regressed(report.mean_ndcg10, base.mean_ndcg10) {
             println!("REGRESSION: nDCG@10 {:.3} < baseline {:.3}", report.mean_ndcg10, base.mean_ndcg10);
