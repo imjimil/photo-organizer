@@ -830,7 +830,7 @@ impl Store {
                     (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'ocr' AND x.status = 'done'),
                     (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'text_embed' AND x.status = 'done' AND x.model_id = ?1),
                     (SELECT COUNT(*) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.stage = 'image_embed' AND x.status = 'done' AND x.model_id = ?2),
-                    (SELECT COUNT(DISTINCT x.content_hash) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.status = 'failed')"
+                    (SELECT COUNT(DISTINCT x.content_hash) FROM stage_status x JOIN v ON v.h = x.content_hash WHERE x.status = 'failed' AND x.stage <> 'image_next')"
         );
         Ok(conn.query_row(&sql, [text_model, image_model], |r| {
             let n = |i: usize| r.get::<_, i64>(i).map(|v| v as usize);
@@ -921,6 +921,17 @@ impl Store {
         self.set_stage(stage, h, "", "failed", Some(reason))
     }
 
+    /// The image model being switched to has looked at everything: its marks take over from the old model's. The
+    /// old vectors go with the next cleanup ([`Store::purge_orphans`]).
+    pub fn promote_next(&self, model_id: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM stage_status WHERE stage = 'image_next' AND status = 'done' AND model_id <> ?", [model_id])?;
+        tx.execute("UPDATE OR REPLACE stage_status SET stage = 'image_embed' WHERE stage = 'image_next'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Forgets that `stage` was done for `h`, so the next run does it again.
     pub fn redo_stage(&self, stage: Stage, h: &ContentHash) -> Result<()> {
         self.conn().execute("DELETE FROM stage_status WHERE content_hash = ? AND stage = ?", params![h.0, stage.as_str()])?;
@@ -942,7 +953,7 @@ impl Store {
     pub fn failures(&self) -> Result<Vec<Failure>> {
         let rows: Vec<(String, String, Option<String>)> = {
             let conn = self.conn();
-            let mut stmt = conn.prepare("SELECT content_hash, stage, error FROM stage_status WHERE status = 'failed' ORDER BY updated_at")?;
+            let mut stmt = conn.prepare("SELECT content_hash, stage, error FROM stage_status WHERE status = 'failed' AND stage <> 'image_next' ORDER BY updated_at")?;
             let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
@@ -1002,7 +1013,7 @@ impl Store {
         let dead: Vec<String> = {
             let mut stmt = tx.prepare(
                 "SELECT table_name FROM vec_tables v WHERE NOT EXISTS (SELECT 1 FROM stage_status x WHERE x.status = 'done'
-                   AND x.model_id = v.model_id AND x.stage = CASE v.kind WHEN ?1 THEN ?2 ELSE ?3 END)",
+                   AND x.model_id = v.model_id AND x.stage IN (CASE v.kind WHEN ?1 THEN ?2 ELSE ?3 END, CASE v.kind WHEN ?1 THEN 'image_next' END))",
             )?;
             let rows = stmt.query_map(
                 params![crate::types::VecKind::Image.as_str(), Stage::ImageEmbed.as_str(), Stage::TextEmbed.as_str()],
@@ -1014,6 +1025,7 @@ impl Store {
             tx.execute_batch(&format!("DROP TABLE {t}"))?;
             tx.execute("DELETE FROM vec_tables WHERE table_name = ?", [&t])?;
         }
+        tx.execute("DELETE FROM frames WHERE NOT EXISTS (SELECT 1 FROM stage_status x WHERE x.model_id = frames.model_id AND x.status = 'done')", [])?;
         tx.commit()?;
         drop(conn);
         self.forget_matrices();

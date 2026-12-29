@@ -295,8 +295,8 @@ mark {
   left: 14px;
 }
 
-.mac .side-closed .side-toggle {
-  left: 82px; /* clear of the traffic lights */
+.mac:not(.full) .side-closed .side-toggle {
+  left: 88px; /* clear of the traffic lights */
 }
 
 .status {
@@ -415,8 +415,8 @@ mark {
   padding-left: 60px;
 }
 
-.mac .side-closed .toolbar {
-  padding-left: 128px;
+.mac:not(.full) .side-closed .toolbar {
+  padding-left: 134px;
 }
 
 .tb-title {
@@ -1563,7 +1563,7 @@ mark {
 /* ---------- duplicates ---------- */
 
 .dupes {
-  padding: 4px 20px 32px;
+  padding: 4px 0 32px;
 }
 
 .dupes-summary {
@@ -2022,7 +2022,7 @@ mark {
 }
 
 .prefs-note {
-  margin: 8px 2px 0;
+  margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.45;
   color: var(--label-2);
@@ -2789,13 +2789,13 @@ mark {
 
 /* Places: a map with a dot per city, then the cities by country. */
 .places {
-  padding: 4px 20px 32px;
+  padding: 4px 0 32px;
 }
 
 .places-map {
   position: relative;
-  /* 5:2, no taller than 46 % of the window */
-  width: min(100%, 46vh * 2.5);
+  /* 5:2, no taller than 52 % of the window */
+  width: min(100%, 52vh * 2.5);
   aspect-ratio: 5 / 2;
   margin: 0 auto 8px;
   overflow: hidden;
@@ -2998,7 +2998,7 @@ mark {
 .places-credit {
   margin: 24px 0 0;
   font-size: 11px;
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 /* Memories: cover tiles with the title over a soft shade. */
@@ -3006,7 +3006,7 @@ mark {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 16px;
-  padding: 4px 20px 32px;
+  padding: 4px 0 32px;
 }
 
 .memory {
@@ -3052,7 +3052,8 @@ mark {
 }
 
 /* Frosted under the words, fading in from nothing: busy covers (text, leaves) stop competing with the title. */
-.memory-text::before {
+.memory-text::before,
+.shelf-text::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -3120,7 +3121,7 @@ mark {
 
 /* People: round faces with names under them; the name is a button that becomes a field. */
 .people {
-  padding: 12px 20px 32px;
+  padding: 12px 0 32px;
 }
 
 .people-grid {
@@ -3454,31 +3455,57 @@ mark {
 }
 
 /* A model pack's measured trade-offs: three quiet lines under its summary. */
+/* Label left, figure right, at the foot of every card: the same line in each, so cards compare row by row. */
+.speeds.packs .speed {
+  align-items: stretch;
+}
+
 .speed .pack-facts {
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
   display: grid;
-  gap: 2px;
+  gap: 4px;
+  margin: auto 0 0;
+  padding-top: 12px;
   font-size: 12px;
-  color: var(--label);
   font-variant-numeric: tabular-nums;
 }
 
-.speed .pack-facts li {
+.pack-facts > div {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
 }
 
-.speed .pack-facts li::before {
-  content: '';
-  flex: none;
-  width: 4px;
-  height: 4px;
-  margin: 0 7px 2px 1px;
-  transform: translateY(-2px);
-  border-radius: 50%;
-  background: var(--label-3);
+.pack-facts dt {
+  color: var(--label-2);
+}
+
+.pack-facts dd {
+  margin: 0;
+}
+
+.pack-badge.on {
+  color: var(--label-2);
+  background: var(--fill-2);
+}
+
+/* What a switch means, or how far it is, right under the cards. */
+.pack-ask {
+  margin-top: 8px;
+}
+
+.pack-ask .list-row {
+  min-height: 48px;
+}
+
+.pack-ask .list-row .main div + div {
+  white-space: normal;
+}
+
+.pack-ask-end .detail {
+  flex: 1;
+  font-size: 12px;
+  color: var(--label-2);
 }
 
 /* A burst's cover: two card edges along the top say more shots wait behind it. */
@@ -3817,18 +3844,18 @@ mark {
 /* In the toolbar, between the title and the controls. */
 .toolbar > .segmented {
   flex: none;
-  height: 32px;
-  border-radius: 16px;
+  height: 36px; /* as tall as the glass controls beside it */
+  border-radius: 18px;
 }
 
 .toolbar > .segmented button {
-  height: 28px;
-  border-radius: 14px;
+  height: 32px;
+  border-radius: 16px;
   font-weight: 500;
 }
 
 .toolbar > .segmented .segmented-mark {
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 .toolbar:has(> .segmented) .tb-title {
@@ -3943,6 +3970,7 @@ mark {
 }
 
 .shelf-text > * {
+  position: relative; /* over the frost (see .memory-text) */
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;

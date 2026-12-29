@@ -50,9 +50,12 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
   substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
   group starts.
 
-- **Search models** (Settings ▸ Search & People): two packs as radio cards, Best (1.5 GB) and Compact (1.9 GB), the one
-  this machine's memory suits marked "Suggested"; switching downloads if needed and looks at photos again with
-  the new image model. A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
+- **Search models** (Settings ▸ Search & People): two packs as radio cards, Compact and Best, with the same facts line by
+  line; "In use" and "Suggested" (what this machine's memory suits) as badges. Clicking the other card shows what the
+  switch costs under the cards (download and free space, time for this library, memory, with a warning where
+  indexing takes over three tenths of it) before anything starts. The pack in use keeps searching until the new one
+  has seen every photo; Stop loses nothing.
+  A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
   and ONNX files, loaded and checked (obvious sentence and colour matches must rank first) before switching;
   a failed check says what failed under the row.
 
@@ -287,10 +290,16 @@ pill (or clicking it) plays the motion over the still, muted, once.
 
 ### Choosing a model pack
 
-Each pack card in Settings ▸ Search & People gives its summary and three measured lines: how much it finds next to Best,
-how long this library takes to look at, and its peak memory. The numbers are from `eval/indexing-speed.md`
+Each pack card in Settings ▸ Search & People gives its summary and measured lines: how much it finds next to Best,
+photos a minute, peak memory, and how long this library takes. The numbers are from `eval/indexing-speed.md`
 (quote set, M-series Mac with 16 GB) and the note says so. They are not marketing: Compact really finds about
 93% of what Best does, and is about three times faster.
+
+There is no pack above Best: larger models were measured and found no more (`eval/bakeoff-report.md`).
+
+A switch is staged. The new pack's image vectors are made beside the old ones (`Stage::ImageNext`, setting `next_pack`),
+after the usual indexing so new photos are searchable first; `Store::promote_next` then hands over at once. It is
+immediate only when nothing has been looked at yet, or when coming from the user's own models.
 
 The Mac has no "Use the Neural Engine and GPU" switch. With these models, Core ML hangs or fails every photo
 and measures no faster than the CPU. A saved "on" from an earlier version is ignored there. Windows keeps

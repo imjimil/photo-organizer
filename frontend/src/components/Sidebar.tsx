@@ -62,6 +62,9 @@ interface Props {
   onCancelDownload: () => void
 }
 
+/** The pages that open from Collections keep it selected, so the sidebar always says where you are. */
+const IN_COLLECTIONS = new Set<View['kind']>(['collections', 'memories', 'themes', 'people', 'places', 'duplicates'])
+
 const PHASE: Record<IndexStatus['phase'], string> = {
   idle: '',
   scanning: 'Checking folders',
@@ -70,6 +73,7 @@ const PHASE: Record<IndexStatus['phase'], string> = {
   looking: 'Analyzing images',
   people: 'Finding people',
   themes: 'Finding themes',
+  switching: 'Switching models',
 }
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
@@ -113,8 +117,8 @@ export function Sidebar(p: Props) {
       {action}
     </div>
   )
-  const row = (v: View, icon: IconName, label: string, count?: number) => (
-    <button className="side-row" aria-current={!p.searching && same(p.view, v)} onClick={() => p.onView(v)} title={p.compact ? label : undefined}>
+  const row = (v: View, icon: IconName, label: string, count?: number, on = same(p.view, v)) => (
+    <button className="side-row" aria-current={!p.searching && on} onClick={() => p.onView(v)} title={p.compact ? label : undefined}>
       <Icon name={icon} />
       <span className="label">{label}</span>
       {count !== undefined && count > 0 && <span className="count">{n(count)}</span>}
@@ -130,7 +134,7 @@ export function Sidebar(p: Props) {
           {row({ kind: 'all' }, 'photos', 'Library', o?.images)}
           {row({ kind: 'favorites' }, 'heart', 'Favorites')}
           {row({ kind: 'recent' }, 'clock', 'Recently Added')}
-          {row({ kind: 'collections' }, 'collections', 'Collections')}
+          {row({ kind: 'collections' }, 'collections', 'Collections', undefined, IN_COLLECTIONS.has(p.view.kind) && !p.pinned.some((x) => x.on))}
           {p.pinned.map((x) =>
             x.onRename ? (
               <NameRow key={x.key} initial={x.label} icon={x.icon} placeholder="Name" onDone={x.onRename} />
@@ -268,7 +272,7 @@ export function Sidebar(p: Props) {
           </div>
           {o && o.images > 0 && p.status.phase !== 'scanning' && (
             <p className="status-note">
-              Search covers {o.seen.toLocaleString()} of {o.images.toLocaleString()} photos
+              {p.status.phase === 'switching' ? 'Search works as before' : `Search covers ${o.seen.toLocaleString()} of ${o.images.toLocaleString()} photos`}
             </p>
           )}
         </div>

@@ -2,7 +2,7 @@
    Follows the appearance like Photos: a white canvas in Light, black in Dark. */
 
 .viewer {
-  --bar: 56px;
+  --bar: var(--toolbar);
   --panel: 368px;
   position: fixed;
   inset: 0;
@@ -52,7 +52,7 @@
 }
 
 .mac .viewer-bar {
-  padding-left: 84px;
+  padding-left: var(--lights);
 }
 
 .viewer-bar .glass.group > button[aria-pressed='true'] {
@@ -305,9 +305,10 @@
   text-underline-offset: 2px;
 }
 
-/* The panel reads top down like Photos' Info: what it is, what you made of it, what's in it, the facts. */
+/* Two lines run down the panel: headings on the cards' edge, and everything inside a card 14px in.
+   The panel reads top down like Photos' Info: what it is, what you made of it, what's in it, the facts. */
 .details-head {
-  padding: 20px 4px 14px;
+  padding: 20px 0 14px;
 }
 
 .details-head h2 {
@@ -358,7 +359,7 @@
   align-items: center;
   justify-content: space-between;
   min-height: 22px;
-  margin: 0 4px 7px;
+  margin: 0 0 7px;
   font-size: 13px;
   font-weight: 600;
 }
@@ -389,7 +390,7 @@
 
 /* Marks: stars and the flag on one line, the note under a hairline, all one card. */
 .marks {
-  padding: 6px 6px 0;
+  padding: 6px 0 0;
   transition: box-shadow var(--t-fast) var(--ease);
 }
 
@@ -404,7 +405,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 0 6px;
+  padding: 0 7px 6px 7.5px; /* the star sits in the middle of its button: 14px to the glyph */
 }
 
 .stars {
@@ -497,7 +498,7 @@
 /* The note: plain text in the card; the card's ring shows where typing goes. Grows to eight lines, then scrolls. */
 .note {
   position: relative;
-  margin: 0 4px;
+  margin: 0 14px;
   border-top: 0.5px solid var(--viewer-sep);
 }
 
@@ -542,7 +543,7 @@
 
 /* The words: set like a page. */
 .words-page {
-  padding: 14px 16px;
+  padding: 14px;
 }
 
 .words-more {
@@ -561,7 +562,7 @@
 
 .tags {
   min-height: 40px;
-  padding: 6px;
+  padding: 7px 8px;
   border-radius: 12px;
   background: var(--viewer-card);
   box-shadow: 0 0 0 0.5px var(--viewer-sep);
@@ -693,7 +694,7 @@
   position: absolute;
   top: 0;
   left: 42px;
-  right: 0;
+  right: 14px;
   border-top: 0.5px solid var(--viewer-sep);
 }
 
@@ -993,7 +994,7 @@
 }
 
 .mac .editor-bar {
-  padding-left: 84px;
+  padding-left: var(--lights);
 }
 
 .editor-bar-side {

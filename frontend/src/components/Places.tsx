@@ -1,3 +1,4 @@
+import { isMac } from '../lib/platform'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, type City } from '../api'
 import { clampPan, cluster, MAX_ZOOM, zoomAt, type Cluster, type View } from '../lib/cluster'
@@ -216,7 +217,7 @@ export function Places({ cities, onOpen }: { cities: City[]; onOpen: (c: City) =
           </div>
         </section>
       ))}
-      <p className="places-credit">Place names from GeoNames (CC BY 4.0), map from Natural Earth. Looked up on this Mac or PC; nothing is sent anywhere.</p>
+      <p className="places-credit">Place names from GeoNames (CC BY 4.0), map from Natural Earth. Looked up on this {isMac ? 'Mac' : 'PC'}; nothing is sent anywhere.</p>
     </div>
   )
 }

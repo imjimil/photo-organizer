@@ -143,6 +143,8 @@ export default function App() {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [status, setStatus] = useState<IndexStatus>(IDLE)
   // When the current indexing phase started (and how far it was), for an honest time left.
+  /** Whether the last status was a switch to other models under way. */
+  const switching = useRef(false)
   const phaseMark = useRef<{ phase: string; t: number; done: number } | null>(null)
   const [eta, setEta] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
@@ -448,9 +450,19 @@ export default function App() {
       const failed = e.error && e.error !== 'cancelled' ? e.error : null
       setDownload((d) => ({ ...d, running: false, error: failed }))
       api.modelStatus().then(setModels)
+      api.systemInfo().then(setSystem, () => {})
     })
     const offStatus = api.onIndexStatus((s) => {
       setStatus(s)
+      if (switching.current && s.phase !== 'switching') {
+        // The new models may have taken over, or the switch was paused: Settings and the toast say which.
+        api.systemInfo().then((sys) => {
+          setSystem(sys)
+          const now = sys.packs.find((k) => k.active)
+          if (now && !sys.packs.some((k) => k.switching)) toast(`Now searching with ${now.name}`)
+        }, () => {})
+      }
+      switching.current = s.phase === 'switching'
       const m = phaseMark.current
       const now = { t: Date.now(), done: s.done }
       if (!s.running || s.paused || !m || m.phase !== s.phase || s.done < m.done) {
@@ -473,7 +485,7 @@ export default function App() {
       offDownload()
       offStatus()
     }
-  }, [refreshMeta, offerTakeoutAlbums])
+  }, [refreshMeta, offerTakeoutAlbums, toast])
 
   const startDownload = useCallback(() => {
     setDownload((d) => ({ ...d, running: true, error: null }))
@@ -684,6 +696,13 @@ export default function App() {
       if (l.accentDark) root.setProperty('--sys-accent-dark', l.accentDark)
       document.body.classList.toggle('no-mica', !l.mica)
     }, () => document.body.classList.add('no-mica'))
+  }, [])
+  // Full screen on a Mac hides the window buttons: the bars close the gap kept for them.
+  useEffect(() => {
+    if (!isMac) return
+    const check = () => void api.window.isFullscreen().then((on) => document.body.classList.toggle('full', on))
+    check()
+    return api.window.onResized(check)
   }, [])
 
   // Drag a folder onto the window to add it.
@@ -1874,7 +1893,7 @@ export default function App() {
         overview={overview}
         eta={eta}
         status={status}
-        models={models && !models.ready ? { missingBytes: models.missingBytes, progress: download.progress, downloading: download.running, error: download.error } : undefined}
+        models={models && (!models.ready || download.running) ? { missingBytes: models.missingBytes, progress: download.progress, downloading: download.running, error: download.error } : undefined}
         onDownload={startDownload}
         onCancelDownload={() => void api.cancelDownload()}
         albums={albums}
@@ -2402,7 +2421,7 @@ export default function App() {
               })
           }}
           system={system}
-          downloading={download.running}
+          download={download}
           onModelPack={(id) => {
             api
               .setModelPack(id)

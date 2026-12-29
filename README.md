@@ -156,7 +156,7 @@ as a paid app, for automatic updates and to support development. It is the same 
 | macOS | macOS 13.4 or later on Apple silicon (M1 or later). Core ML acceleration |
 | Windows | Windows 10 or 11 with WebView2 (built into Windows 11). DirectML acceleration on any DirectX 12 GPU |
 | Memory | 16 GB for the Best models, 8 GB for Compact. Opal suggests the right pack for your machine |
-| Disk | 6.4 GB (Best) or 2.8 GB (Compact) for models, plus about 40 MB for People |
+| Disk | 1.5 GB (Best) or 1.9 GB (Compact) for models, plus about 40 MB for People |
 
 On Windows, HEIC needs Microsoft's free *HEIF Image Extensions* and camera RAW needs the *Raw Image Extension*.
 Both come from the Microsoft Store, and Raw ships with recent Windows 11.
@@ -167,12 +167,12 @@ Opal offers two packs, chosen by a measured bake-off (see [How it works](#how-it
 
 | Pack | Meaning (text) | Look (image) | Size | Best for |
 |---|---|---|---|---|
-| **Best** | EmbeddingGemma 300M | SigLIP 2 So400m, 384 px | 6.4 GB | 16 GB machines. Finds the most, especially by feeling |
-| **Compact** | EmbeddingGemma 300M | SigLIP 2 Base, 384 px | 2.8 GB | 8 GB machines. About 3× faster to index |
+| **Best** | EmbeddingGemma 300M | SigLIP 2 So400m, 384 px | 1.5 GB | 16 GB machines. Finds the most, especially by feeling |
+| **Compact** | EmbeddingGemma 300M | SigLIP 2 Base, 384 px | 1.9 GB | 8 GB machines. About 3× faster to index |
 
 People uses YuNet (face detection, MIT) and SFace (face recognition, Apache 2.0) from the OpenCV model zoo,
 about 39 MB, whichever pack you choose. Text recognition uses the OS engine: Apple Vision on macOS,
-`Windows.Media.Ocr` on Windows. You can switch packs or remove one in **Settings ▸ Models**.
+`Windows.Media.Ocr` on Windows. You can switch packs or remove one in **Settings ▸ Search & People**.
 
 ## How it works
 

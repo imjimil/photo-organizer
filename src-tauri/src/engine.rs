@@ -38,6 +38,9 @@ pub const SETTING_USE_GPU: &str = "use_gpu";
 pub const SETTING_INDEX_SPEED: &str = "index_speed";
 /// The chosen model pack's id (`best`, `compact`); unset: chosen by what is downloaded and the machine's memory.
 pub const SETTING_MODEL_PACK: &str = "model_pack";
+/// The pack being switched to: it downloads and looks at every photo while the current one searches, then takes
+/// over ([`Engine::prepare_next`]). Empty or unset: none.
+const SETTING_NEXT_PACK: &str = "next_pack";
 /// Folder of the user's own models (see `opal_core::models::custom`); empty or unset: a built-in pack.
 pub const SETTING_CUSTOM_MODELS: &str = "custom_models";
 /// "0": People is off (no faces are looked for or kept). Unset or "1": on.
@@ -137,7 +140,7 @@ impl TextEmbedder for LazyText<'_> {
 #[serde(rename_all = "camelCase")]
 pub struct IndexStatus {
     pub running: bool,
-    /// "scanning" | "reading" (OCR) | "understanding" (text) | "looking" (image) | "themes" | "idle"
+    /// "scanning" | "reading" (OCR) | "understanding" (text) | "looking" (image) | "switching" (image, with the next pack) | "themes" | "idle"
     pub phase: &'static str,
     pub done: usize,
     pub total: usize,
@@ -205,6 +208,7 @@ fn phase(stage: Stage) -> &'static str {
         Stage::TextEmbed => "understanding",
         Stage::ImageEmbed => "looking",
         Stage::Faces => "people",
+        Stage::ImageNext => "switching",
     }
 }
 
@@ -296,19 +300,54 @@ impl Engine {
         self.active().dir
     }
 
-    /// Switches to a built-in model pack: downloads it if needed, then indexes images again with its image model
-    /// (text vectors are shared, so they stay).
+    /// The pack being switched to, if a switch is under way.
+    pub fn next_pack(&self) -> Option<&'static Pack> {
+        let id = self.store.setting(SETTING_NEXT_PACK).ok().flatten()?;
+        PACKS.iter().find(|p| p.id == id)
+    }
+
+    /// Switches to a built-in model pack. Where the current one already finds photos by how they look it stays in
+    /// use until the new one is downloaded and has seen them all; else the switch is at once. Text vectors are
+    /// shared, so they stay. Choosing the pack in use calls a switch off.
     pub fn set_pack(self: &Arc<Self>, id: &str, app: AppHandle) -> Result<(), String> {
         let pack = PACKS.iter().find(|p| p.id == id).ok_or("Unknown model pack")?;
         let cfg = Arc::new(pack.config().map_err(|e| e.to_string())?);
-        self.activate(Active { pack: Some(pack), cfg, dir: self.builtin_dir.clone() }, app, &[(SETTING_MODEL_PACK, pack.id), (SETTING_CUSTOM_MODELS, "")])
+        let now = self.active();
+        let next = |id: &str| self.store.set_setting(SETTING_NEXT_PACK, id).map_err(|e| e.to_string());
+        if now.pack.is_some_and(|p| p.id == id || p.legacy_of == Some(id)) {
+            if self.next_pack().is_some() {
+                next("")?;
+                if self.missing_model_bytes() == 0 {
+                    self.cancel_download(); // it was for the switch
+                }
+                self.stop_job();
+                self.start_index(app);
+            }
+            return Ok(());
+        }
+        let seen = self.stats()?.image_done > 0;
+        // From the user's own models it is at once: only a pack can be gone back to.
+        if seen && now.pack.is_some() && self.missing_model_bytes() == 0 && now.cfg.text_model_id() == cfg.text_model_id() {
+            if self.download.lock().unwrap_or_else(|p| p.into_inner()).is_some() {
+                return Err("Cancel the download before switching models.".into());
+            }
+            next(pack.id)?;
+            self.stop_job(); // a run preparing another pack starts over with this one
+            if missing(&self.builtin_dir, pack.files).is_empty() {
+                self.start_index(app);
+            } else {
+                self.download_models(app);
+            }
+            return Ok(());
+        }
+        self.activate(Active { pack: Some(pack), cfg, dir: self.builtin_dir.clone() }, app, &[(SETTING_MODEL_PACK, pack.id), (SETTING_CUSTOM_MODELS, ""), (SETTING_NEXT_PACK, "")])
     }
 
     /// Switches to the user's own models in `dir`, once [`check_custom`] has passed (it loads them: seconds).
     pub fn use_custom(self: &Arc<Self>, dir: PathBuf, app: AppHandle) -> Result<(), String> {
         let cfg = Arc::new(check_custom(&dir).map_err(|e| e.to_string())?);
         let path = dir.to_string_lossy().into_owned();
-        self.activate(Active { pack: None, cfg, dir }, app, &[(SETTING_CUSTOM_MODELS, &path)])
+        self.activate(Active { pack: None, cfg, dir }, app, &[(SETTING_CUSTOM_MODELS, &path), (SETTING_NEXT_PACK, "")])
     }
 
     /// Makes `next` the models in use: stops indexing, frees loaded models, then downloads or indexes.
@@ -336,6 +375,21 @@ impl Engine {
         Ok(())
     }
 
+    /// Looks at every photo with the pack being switched to, then puts it in use. Runs after the usual indexing,
+    /// so new photos are searchable first. Returns whether it took over.
+    fn prepare_next(&self, tier1: &Tier1, cancel: &CancelToken, report: &dyn Fn(opal_core::jobs::Progress)) -> Result<bool, opal_core::error::Error> {
+        let Some(pack) = self.next_pack().filter(|p| missing(&self.builtin_dir, p.files).is_empty()) else { return Ok(false) };
+        let cfg = Arc::new(pack.config()?);
+        let vision = LazyVision { cfg: &cfg, dir: &self.builtin_dir, id: cfg.image_model_id(), slot: Mutex::new(None) };
+        Tier1 { image: &vision, faces: None, ..*tier1 }.run_next(cancel, report)?;
+        for (k, v) in [(SETTING_MODEL_PACK, pack.id), (SETTING_CUSTOM_MODELS, ""), (SETTING_NEXT_PACK, "")] {
+            self.store.set_setting(k, v)?;
+        }
+        *self.active.lock().unwrap_or_else(|p| p.into_inner()) = Active { pack: Some(pack), cfg: cfg.clone(), dir: self.builtin_dir.clone() };
+        self.drop_models();
+        Ok(true)
+    }
+
     /// Deletes the files of a built-in pack that is not in use (keeping any the active pack shares). Returns
     /// bytes freed.
     pub fn remove_pack(&self, id: &str) -> Result<u64, String> {
@@ -344,7 +398,11 @@ impl Engine {
         if active.is_some_and(|a| a.id == pack.id) {
             return Err("These models are in use.".into());
         }
-        let shared = |f: &&opal_core::models::download::ModelFile| active.is_some_and(|a| a.files.iter().any(|x| x.repo == f.repo && x.path == f.path));
+        let next = self.next_pack();
+        if next.is_some_and(|n| n.id == pack.id) {
+            return Err("Opal is switching to these models.".into());
+        }
+        let shared = |f: &&opal_core::models::download::ModelFile| active.iter().chain(&next).any(|a| a.files.iter().any(|x| x.repo == f.repo && x.path == f.path));
         let mut freed = 0;
         for f in pack.files.iter().filter(|f| !shared(f)) {
             let path = f.dest(&self.builtin_dir);
@@ -391,7 +449,8 @@ impl Engine {
             let emit = |e: DownloadEvent| {
                 let _ = app.emit("model-download", e);
             };
-            let files = me.needed_files();
+            let mut files = me.needed_files();
+            files.extend(me.next_pack().map_or(&[][..], |p| p.files).iter().cloned());
             let result = download(&me.builtin_dir, &files, &HttpFetch::default(), &cancel, &|p| {
                 emit(DownloadEvent { file: p.file, done: p.done, total: p.total, error: None, finished: false })
             });
@@ -710,6 +769,7 @@ impl Engine {
             None => false,
         };
         let text = LazyText { engine: self, id: text_id.clone(), dim: cfg.text_embedder.dim };
+        let report = |p: opal_core::jobs::Progress| set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) });
         // Nothing new: don't load ~1.2 GB of models just to find that out.
         if ocr_work || face_work || self.store.has_pending(&stages).map_err(err)? {
             let dir = self.models_dir();
@@ -717,15 +777,19 @@ impl Engine {
             let gate = || self.gate();
             let faces = faces.as_ref().map(|f| FacePass { finder: f, crops: &self.faces });
             let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: &text, image: &vision, faces, gate: &gate };
-            tier1
-                .run(cancel, &|p| {
-                    set(IndexStatus { running: true, phase: phase(p.stage), done: p.done, total: p.total, error: None, paused: p.paused.map(String::from) })
-                })
-                .map_err(err)?;
+            tier1.run(cancel, &report).map_err(err)?;
         } // `vision` drops here, freeing the image tower before Themes
         let look = LazyLook { engine: self, id: image_id, dim: cfg.image_embedder.dim };
         if let Err(e) = self.refresh_themes(&look, &text, set) {
             tracing::warn!("finding themes failed: {e}"); // the library works without them; the next run retries
+        }
+        if self.next_pack().is_some() {
+            let vision = LazyVision { cfg: &cfg, dir: &self.builtin_dir, id: look.id.clone(), slot: Mutex::new(None) };
+            let gate = || self.gate();
+            let tier1 = Tier1 { store: &self.store, ocr: ocr.as_ref(), text: &text, image: &vision, faces: None, gate: &gate };
+            if self.prepare_next(&tier1, cancel, &report).map_err(err)? {
+                self.rerun.store(true, Ordering::SeqCst); // once more with the new models: their themes, and what came in meanwhile
+            }
         }
         Ok(())
     }

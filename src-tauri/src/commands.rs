@@ -1770,7 +1770,7 @@ pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
                 stage: match f.stage {
                     opal_core::types::Stage::Ocr => "reading",
                     opal_core::types::Stage::TextEmbed => "understanding",
-                    opal_core::types::Stage::ImageEmbed => "looking",
+                    opal_core::types::Stage::ImageEmbed | opal_core::types::Stage::ImageNext => "looking",
                     opal_core::types::Stage::Faces => "people",
                 },
                 reason: f.reason,
@@ -1944,6 +1944,8 @@ pub struct SystemInfo {
     packs: Vec<PackInfo>,
     /// The folder of the user's own models, while those are in use.
     custom_models: Option<String>,
+    /// Free space on the drive models are kept on, when it can be told.
+    free_bytes: Option<u64>,
     models_dir: String,
     /// Built-in text recognition this platform provides.
     ocr: &'static str,
@@ -1962,6 +1964,10 @@ pub struct PackInfo {
     bytes: u64,
     /// Every file is on disk.
     downloaded: bool,
+    /// What choosing it downloads: packs share files.
+    to_download: u64,
+    /// Being switched to: the active pack searches until this one has seen every photo.
+    switching: bool,
     /// Bytes on disk that only this pack uses (what Remove frees).
     on_disk: u64,
     active: bool,
@@ -2006,8 +2012,9 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
     let active_files = active.map_or(&[][..], |p| p.files);
     let missing = missing_in(builtin, active_files);
     let memory = opal_core::sys::total_memory();
+    let next = engine.next_pack();
     let recommended = opal_core::models::choose_pack(None, |_| false, memory).id;
-    let packs = opal_core::models::PACKS
+    let mut packs: Vec<PackInfo> = opal_core::models::PACKS
         .iter()
         .filter(|p| p.legacy_of.is_none())
         .map(|p| {
@@ -2019,6 +2026,8 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
                 name: p.name,
                 summary: p.summary,
                 bytes: p.bytes(),
+                to_download: if is_active { 0 } else { missing_in(builtin, p.files).iter().map(|f| f.size).sum() },
+                switching: next.is_some_and(|n| n.id == p.id),
                 downloaded: is_active || missing_in(builtin, p.files).is_empty(),
                 on_disk: if is_active { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(builtin)).ok()).map(|m| m.len()).sum() },
                 active: is_active,
@@ -2029,6 +2038,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
             }
         })
         .collect();
+    packs.sort_by_key(|p| p.finds_pct); // small to large, as the cards read
     let model = |title: &'static str, role: &'static str, repo: &str| ModelInfo {
         title,
         role,
@@ -2045,6 +2055,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
         ],
         packs,
         custom_models: active.is_none().then(|| dir.display().to_string()),
+        free_bytes: opal_core::library::free_space(builtin.ancestors().find(|a| a.is_dir()).unwrap_or(builtin)),
         models_dir: dir.display().to_string(),
         ocr: if cfg!(target_os = "macos") { "Apple Vision" } else if cfg!(windows) { "Windows OCR" } else { "ocrs" },
         accelerator: opal_core::runtime::accelerator(),

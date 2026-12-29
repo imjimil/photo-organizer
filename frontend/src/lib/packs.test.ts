@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { indexTime, packFacts } from './packs'
+import { indexTime, isHeavy, packFacts } from './packs'
 
 const best = { name: 'Best', findsPct: 100, photosPerMin: 100, peakGb: 4.6 }
-const compact = { name: 'Compact', findsPct: 90, photosPerMin: 280, peakGb: 3.8 }
+const compact = { name: 'Compact', findsPct: 93, photosPerMin: 280, peakGb: 3.8 }
 
 describe('indexTime', () => {
   it('says minutes and hours the way people do', () => {
@@ -15,9 +15,16 @@ describe('indexTime', () => {
 
 describe('packFacts', () => {
   it('compares to Best, and estimates this library', () => {
-    expect(packFacts(compact, 10_000)).toEqual(["About 90% of Best's matches", 'Your 10,000 photos in about 36 minutes', 'Up to 3.8 GB of memory'])
+    expect(packFacts(compact, 10_000)).toEqual([['Finds', '7% less than Best'], ['Speed', '280 photos a minute'], ['Memory', 'Up to 3.8 GB'], ['Your photos', 'about 36 minutes']])
   })
   it("doesn't compare Best to itself, and leaves the estimate out for an empty library", () => {
-    expect(packFacts(best, 0)).toEqual(['The most matches', 'About 100 photos a minute', 'Up to 4.6 GB of memory'])
+    expect(packFacts(best, 0)).toEqual([['Finds', 'The most'], ['Speed', '100 photos a minute'], ['Memory', 'Up to 4.6 GB']])
+  })
+})
+
+describe('isHeavy', () => {
+  it('warns when indexing would crowd out other apps', () => {
+    expect(isHeavy(best, 16 * 2 ** 30)).toBe(false)
+    expect(isHeavy(best, 8 * 2 ** 30)).toBe(true)
   })
 })

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, isMac, mod, revealLabel, type Backup, type ImportTarget, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
+import { api, isMac, mod, revealLabel, type Backup, type DownloadEvent, type ImportTarget, type IndexSpeed, type Overview, type Settings, type Source, type SystemInfo } from '../api'
 import { cloudProvider } from '../lib/cloud'
 import { whenLabel } from '../lib/dates'
 import { useFocusTrap } from '../lib/focusTrap'
-import { packFacts } from '../lib/packs'
+import { indexTime, isHeavy, packFacts } from '../lib/packs'
 import { SLIDE_KEY, SLIDE_SECONDS, slidePace } from '../lib/slideshow'
 import type { Layout } from '../lib/layout'
 import { Segmented } from './Segmented'
@@ -32,8 +32,8 @@ interface Props {
   settings: Settings | null
   onSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
   system: SystemInfo | null
-  /** A model download is running: packs can't be switched until it ends. */
-  downloading: boolean
+  /** The model download: packs can't be switched while it runs. */
+  download: { progress: DownloadEvent | null; running: boolean; error: string | null }
   onModelPack: (id: string) => void
   /** Resolves once the folder's models passed the check and are in use; rejects with what failed. */
   onCustomModels: () => Promise<void>
@@ -585,40 +585,48 @@ function PeopleGroup(p: Props) {
 }
 
 function ModelsPage(p: Props) {
+  /** The card clicked but not switched to yet: what it means shows under the cards first. */
+  const [picked, setPicked] = useState<string | null>(null)
   const sys = p.system
   if (!sys) return <p className="prefs-note">Loading…</p>
   const total = sys.models.reduce((a, m) => a + m.bytes, 0)
   const suggested = sys.packs.find((k) => k.recommended)
   const custom = sys.customModels
-  const unused = sys.packs.filter((k) => !k.active && k.onDisk > 0)
+  const unused = sys.packs.filter((k) => !k.active && !k.switching && k.onDisk > 0)
+  const next = sys.packs.find((k) => k.switching)
+  const pick = sys.packs.find((k) => k.id === picked && !k.active && !k.switching)
+  const chosen = pick ?? next
   return (
     <>
       <Group
         title="Search models"
-        note={
-          p.downloading
-            ? 'You can switch once the download finishes or is cancelled.'
-            : `${suggested ? `${suggested.name} suits this ${isMac ? 'Mac' : 'PC'} with ${ram(sys.memoryBytes)} of memory. ` : ''}Switching looks at your photos again with the new model; search keeps working meanwhile. Times were measured on an M-series Mac with 16 GB; older computers take longer.`
-        }
+        note={`${suggested ? `${suggested.name} suits this ${isMac ? 'Mac' : 'PC'} with ${ram(sys.memoryBytes)} of memory. ` : ''}Measured on an M-series Mac with 16 GB; older computers take longer.`}
       >
         <div className="speeds packs" role="radiogroup" aria-label="Search models">
           {sys.packs.map((k) => (
             // While the user's own models are in use no pack is checked; picking one switches back.
-            <button key={k.id} role="radio" aria-checked={k.active} className="speed" disabled={p.downloading && !k.active} onClick={() => !k.active && p.onModelPack(k.id)}>
+            <button key={k.id} role="radio" aria-checked={chosen ? k === chosen : k.active} className="speed" disabled={p.download.running && !k.active && !k.switching} onClick={() => setPicked(k.id)}>
               <b>
                 {k.name}
-                {k.recommended && <span className="pack-badge">Suggested</span>}
+                {k.active ? <span className="pack-badge on">In use</span> : k.recommended ? <span className="pack-badge">Suggested</span> : null}
               </b>
               <span>{k.summary}</span>
-              <ul className="pack-facts">
-                {packFacts(k, p.overview?.images ?? 0).map((f) => (
-                  <li key={f}>{f}</li>
+              <dl className="pack-facts">
+                {packFacts(k, p.overview?.images ?? 0).map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
                 ))}
-              </ul>
-              <small>{k.downloaded ? `${gb(k.bytes)}, downloaded` : `${gb(k.bytes)} to download`}</small>
+              </dl>
             </button>
           ))}
         </div>
+        {pick ? (
+          <SwitchAsk {...p} sys={sys} to={pick} onCancel={() => setPicked(null)} onSwitch={() => (setPicked(null), p.onModelPack(pick.id))} />
+        ) : (
+          next && <Switching {...p} sys={sys} to={next} />
+        )}
       </Group>
       <CustomModels {...p} custom={custom} suggested={suggested?.id ?? 'best'} />
       <Group note="Everything runs on this computer. Your photos and searches never leave it.">
@@ -659,6 +667,88 @@ function ModelsPage(p: Props) {
   )
 }
 
+type Pack = SystemInfo['packs'][number]
+const machine = isMac ? 'Mac' : 'PC'
+
+/** What switching to a pack costs on this computer, before anything downloads. */
+function SwitchAsk(p: Props & { sys: SystemInfo; to: Pack; onCancel: () => void; onSwitch: () => void }) {
+  const { sys, to } = p
+  const now = sys.packs.find((k) => k.active)
+  const photos = p.overview?.images ?? 0
+  // Room for the files and a little to spare: a full disk stops more than Opal.
+  const full = sys.freeBytes !== null && to.toDownload > 0 && sys.freeBytes < to.toDownload + 1e9
+  const heavy = isHeavy(to, sys.memoryBytes)
+  return (
+    <div className="list pack-ask" role="group" aria-label={`Switch to ${to.name}`}>
+      {to.toDownload > 0 && (
+        <Row
+          title={`Downloads ${gb(to.toDownload)}`}
+          detail={sys.freeBytes === null ? 'Once, then it works offline.' : full ? <span className="warn">Only {gb(sys.freeBytes)} is free on this {machine}. Free up some space first.</span> : `${gb(sys.freeBytes)} is free on this ${machine}.`}
+        />
+      )}
+      {photos > 0 && (
+        <Row
+          title={`Looks at your ${n(photos)} ${photos === 1 ? 'photo' : 'photos'} again: ${indexTime(photos, to.photosPerMin)}`}
+          detail={`In the background; you can pause it. ${now ? `Search keeps using ${now.name} until it’s done.` : 'Search finds more as it goes.'}`}
+        />
+      )}
+      <Row
+        title={`Uses up to ${to.peakGb.toFixed(1)} GB of this ${machine}’s ${ram(sys.memoryBytes)} of memory while indexing`}
+        detail={heavy ? <span className="warn">That’s a lot for this {machine}: other apps may slow down until it’s done.</span> : 'Less once it’s done, and none when you haven’t searched for a while.'}
+      />
+      <div className="list-row pack-ask-end">
+        <span className="detail">{now && photos > 0 ? `Going back to ${now.name} later looks at your photos again.` : ''}</span>
+        <button className="btn" onClick={p.onCancel}>
+          Cancel
+        </button>
+        <button className="btn primary" disabled={full} onClick={p.onSwitch}>
+          {to.toDownload > 0 ? 'Download and Switch' : 'Switch'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** A switch under way: downloading, then looking at the photos, with a way out that loses nothing. */
+function Switching(p: Props & { sys: SystemInfo; to: Pack }) {
+  const { sys, to } = p
+  const now = sys.packs.find((k) => k.active)
+  const s = p.overview?.status
+  const photos = p.overview?.images ?? 0
+  const looking = s?.running && s.phase === 'switching'
+  const stopped = !p.download.running && to.toDownload > 0 && !looking
+  const d = p.download.progress
+  const share = p.download.running ? (d?.total ? d.done / d.total : 0) : looking && photos > 0 ? Math.max(0, photos - (s.total - s.done)) / photos : 0
+  const detail = p.download.running
+    ? `Downloading ${gb(d?.done ?? 0)} of ${gb(d?.total || to.toDownload)}`
+    : stopped
+      ? (p.download.error ?? 'The download stopped. It goes on where it was.')
+      : looking
+        ? (s.paused ?? `Looking at your photos, ${Math.floor(share * 100)}%`)
+        : s?.running
+          ? 'Starts once your new photos are indexed.'
+          : 'Paused. It goes on where it was.'
+  return (
+    <div className="list pack-ask" aria-live="polite">
+      <Row title={`Switching to ${to.name}`} detail={<span className={stopped && p.download.error ? 'warn' : undefined}>{detail}</span>}>
+        {(p.download.running || looking) && (
+          <span className="meter-bar" aria-hidden>
+            <i style={{ width: `${Math.max(2, share * 100)}%` }} />
+          </span>
+        )}
+        {(stopped || (!p.download.running && !s?.running)) && (
+          <button className="btn" onClick={() => (stopped ? p.onModelPack(to.id) : p.onResume())}>
+            Resume
+          </button>
+        )}
+        <button className="btn" onClick={() => p.onModelPack(now?.id ?? to.id)}>
+          Stop
+        </button>
+      </Row>
+    </div>
+  )
+}
+
 /** Bring your own ONNX models: checked before Opal switches to them. */
 function CustomModels(p: Props & { custom: string | null; suggested: string }) {
   const [checking, setChecking] = useState(false)
@@ -686,7 +776,7 @@ function CustomModels(p: Props & { custom: string | null; suggested: string }) {
           </Row>
         ) : (
           <Row title="Use your own models" detail={checking ? 'Loading and checking the models…' : 'Text and image models in ONNX format'}>
-            <button className="btn" disabled={checking || p.downloading} onClick={choose}>
+            <button className="btn" disabled={checking || p.download.running} onClick={choose}>
               {checking ? 'Checking…' : 'Choose Folder…'}
             </button>
           </Row>

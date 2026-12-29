@@ -74,11 +74,11 @@ impl Store {
         Ok(blob.as_deref().map(from_blob))
     }
 
-    /// Replaces `h`'s frames (any model's) with `frames`: `(seconds, L2-normalized vector)`.
+    /// Replaces `h`'s frames of this model with `frames`: `(seconds, L2-normalized vector)`.
     pub fn put_frames(&self, model_id: &str, h: &ContentHash, frames: &[(f64, Vec<f32>)]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        tx.execute("DELETE FROM frames WHERE content_hash = ?", [&h.0])?;
+        tx.execute("DELETE FROM frames WHERE content_hash = ? AND model_id = ?", params![h.0, model_id])?;
         for (t, v) in frames {
             tx.execute("INSERT OR REPLACE INTO frames (content_hash, model_id, t, vector) VALUES (?, ?, ?, ?)", params![h.0, model_id, t, to_blob(v)])?;
         }

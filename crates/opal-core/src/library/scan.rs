@@ -264,6 +264,7 @@ fn probe(store: &Store, source: &Source, files: &[(Entry, ContentHash, i64)], ca
                 store.set_size(&source.id, &e.rel, w, ht)?;
             }
             store.redo_stage(Stage::ImageEmbed, h)?;
+            store.redo_stage(Stage::ImageNext, h)?;
         }
         store.set_meta(&source.id, &e.rel, h, &m)?;
     }

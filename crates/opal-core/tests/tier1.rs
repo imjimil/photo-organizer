@@ -305,3 +305,48 @@ fn photos_without_words_never_wake_the_text_model() {
     assert_eq!(stats.text_embedded, 0);
     assert!(store.pending(Stage::TextEmbed, "untouchable", 10).unwrap().is_empty());
 }
+
+/// The fake image model under another name.
+struct Bigger(FakeImageEmbedder);
+impl opal_core::embed::ImageEmbedder for Bigger {
+    fn model_id(&self) -> &str {
+        "bigger"
+    }
+    fn dim(&self) -> usize {
+        self.0.dim
+    }
+    fn embed_images(&self, paths: &[&Path]) -> Vec<Result<Vec<f32>>> {
+        self.0.embed_images(paths)
+    }
+}
+
+#[test]
+fn switching_models_keeps_the_old_one_searching_until_the_new_one_has_seen_everything() {
+    use opal_core::types::VecKind;
+    let (_d, store, ocr, _) = library();
+    let text = FakeTextEmbedder { dim: 16 };
+    run(&store, &ocr, &text, &CancelToken::new(), None).unwrap();
+    let hashes = store.visible_hashes().unwrap();
+    let bigger = Bigger(FakeImageEmbedder { dim: 16 });
+    let gate = || opal_core::jobs::Gate::Go;
+    let t = Tier1 { store: &store, ocr: &ocr, text: &text, image: &bigger, faces: None, gate: &gate };
+
+    // Stopped half way: the old model is untouched, and what the new one did is kept.
+    let stop = CancelToken::new();
+    let first = |p: opal_core::jobs::Progress| if p.done > 0 { stop.cancel() };
+    assert!(t.run_next(&stop, &first).is_err());
+    let left = store.pending(Stage::ImageNext, "bigger", 100).unwrap().len();
+    assert!(left > 0 && left < hashes.len(), "{left} left");
+    assert!(store.pending(Stage::ImageEmbed, "fake-image", 100).unwrap().is_empty());
+    assert_eq!(store.stats("fake-text", "fake-image").unwrap().image_done, hashes.len());
+    store.purge_orphans(0).unwrap();
+    assert!(hashes.iter().any(|h| store.vector(VecKind::Image, "bigger", h).unwrap().is_some()), "cleanup keeps work under way");
+
+    // Finished: the new model takes over and the old one's vectors go.
+    let s = t.run_next(&CancelToken::new(), &|_| {}).unwrap();
+    assert_eq!(s.image_embedded, left);
+    assert!(store.pending(Stage::ImageEmbed, "bigger", 100).unwrap().is_empty());
+    assert_eq!(store.stats("fake-text", "bigger").unwrap().image_done, hashes.len());
+    store.purge_orphans(0).unwrap();
+    assert!(hashes.iter().all(|h| store.vector(VecKind::Image, "fake-image", h).unwrap().is_none()));
+}

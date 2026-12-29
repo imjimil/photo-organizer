@@ -1,3 +1,4 @@
+import { isMac } from '../lib/platform'
 import type { MouseEvent, ReactNode } from 'react'
 import type { City, DupGroup, Memory, Person, PhotoTheme } from '../api'
 import { Duplicates } from './Duplicates'
@@ -75,7 +76,7 @@ export function CollectionPage(p: Props) {
         'No people yet',
         p.indexing
           ? 'Faces are grouped into people as your photos are looked at. Someone shows up once they are in three or more photos.'
-          : 'Someone shows up here once they are in three or more photos. Faces are found and grouped on this Mac or PC (People can be turned off in Settings).',
+          : `Someone shows up here once they are in three or more photos. Faces are found and grouped on this ${isMac ? 'Mac' : 'PC'} (People can be turned off in Settings).`,
         (list) => <People people={list} onOpen={p.onPerson} onName={p.onNamePerson} onMenu={p.onPersonMenu} />,
       )
     case 'places':
