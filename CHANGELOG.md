@@ -3,6 +3,18 @@
 What changed in each release of Opal. The newest is first; the release pages and TestFlight show the entry for
 their version.
 
+## 0.4.2
+
+- **Photos open from Years and Months.** Click a photo to see it; click the month or year to go into it.
+- **Search shows more of the right things.** More of the quotes and photos that really match come first, with fewer
+  behind "weaker matches". "Quotes about…" finds quotes.
+- **Themes find what they missed.** Subjects like grief gather many more of the photos that belong to them.
+- **Switching search models no longer interrupts search.** The models you have keep searching until the new ones have
+  seen every photo. Pause or stop whenever you like. Settings shows the download, time and memory before you switch.
+- **Lines up like a Mac app.** The window buttons sit level with every toolbar, full screen closes the gap they leave,
+  and margins match from page to page.
+- Indexing carries on after a file it can't handle, and imports say which folders they couldn't read.
+
 ## 0.4.1
 
 - **A new library.** Years, Months and All: zoom from a whole life to one afternoon and back, and land where you were.

@@ -13,6 +13,8 @@ pub enum Kind {
     Raw,
     /// Dogs and cats (`crate::pets`).
     Pet,
+    /// Pictures of words: quotes, poems, posts (`score::word_gate`).
+    Quote,
 }
 
 /// One reading, shown as a chip: `label` is what Opal understood, `text` the words it came from.
@@ -25,7 +27,7 @@ pub struct Understood {
 }
 
 /// Photos taken in a country, or in one city of it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceFilter {
     pub cc: String,
     pub city: Option<String>,
@@ -70,7 +72,8 @@ pub(crate) fn stars_label(n: u8) -> String {
 
 const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 /// Month names that are also everyday words: a date only with "in", "from", "during" or a year.
-const AMBIGUOUS_MONTHS: [&str; 2] = ["may", "march"];
+const AMBIGUOUS_MONTHS: [&str; 3] = ["may", "march", "mar"];
+const PHOTO_WORDS: [&str; 9] = ["photo", "photos", "picture", "pictures", "image", "images", "pic", "pics", "files"];
 const MODEL_WORDS: [&str; 6] = ["pro", "max", "mini", "plus", "ultra", "lite"];
 
 fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -91,7 +94,8 @@ fn year(w: &str) -> Option<i32> {
 }
 
 fn month(w: &str) -> Option<u32> {
-    MONTHS.iter().position(|m| *m == w || (w.len() >= 3 && m.starts_with(w))).map(|i| i as u32 + 1)
+    // "Jan" and "sept", not "marc", who is someone.
+    MONTHS.iter().position(|m| *m == w || (w.len() == 3 && m.starts_with(w)) || (w == "sept" && *m == "september")).map(|i| i as u32 + 1)
 }
 
 /// Seasons as the northern hemisphere has them; winter `y` runs from December `y` into `y + 1`.
@@ -109,7 +113,8 @@ fn season(name: &str, y: i32) -> Option<(NaiveDate, NaiveDate, String)> {
 }
 
 /// The longest reading at the start of `w` (lower-cased words, punctuation trimmed): words used, and what they mean.
-pub(crate) fn read(w: &[String], original: &[String], today: NaiveDate) -> Option<(usize, Reading)> {
+/// `first`: no search text came before it.
+pub(crate) fn read(w: &[String], original: &[String], today: NaiveDate, first_word: bool) -> Option<(usize, Reading)> {
     let at = |i: usize| w.get(i).map(String::as_str);
     let first = at(0)?;
     let span = |n: usize, r: Reading| Some((n, r));
@@ -162,22 +167,33 @@ pub(crate) fn read(w: &[String], original: &[String], today: NaiveDate) -> Optio
     if let (Ok(n @ 1..=5), Some("star" | "stars")) = (first.parse::<u8>(), at(1)) {
         return span(2, Reading::Rating(n));
     }
+    // Everyday words too ("feeling rejected", "raw emotion", "saddest movies"): a filter only where they stand alone.
+    let of_photos = at(1).is_none_or(|x| PHOTO_WORDS.contains(&x));
+    let alone = of_photos || at(1).is_some_and(|x| matches!(x, "of" | "about" | "from" | "in" | "during" | "since" | "before" | "after") || x.contains(':') || year(x).is_some());
     match first {
-        "picks" | "picked" => return span(1, Reading::Flag(crate::store::Flag::Pick, "Picks".into())),
-        "rejects" | "rejected" => return span(1, Reading::Flag(crate::store::Flag::Reject, "Rejected".into())),
+        "picks" if alone => return span(1, Reading::Flag(crate::store::Flag::Pick, "Picks".into())),
+        "picked" if first_word && of_photos => return span(1, Reading::Flag(crate::store::Flag::Pick, "Picks".into())),
+        "rejects" if alone => return span(1, Reading::Flag(crate::store::Flag::Reject, "Rejected".into())),
+        "rejected" if first_word && of_photos => return span(1, Reading::Flag(crate::store::Flag::Reject, "Rejected".into())),
         _ => {}
     }
     // Kinds.
     let kind = match first {
-        "video" | "videos" | "clip" | "clips" | "movie" | "movies" => Some((1, Kind::Video, "Videos")),
+        "video" | "videos" => Some((1, Kind::Video, "Videos")),
+        "clip" | "clips" | "movie" | "movies" if first_word && alone => Some((1, Kind::Video, "Videos")),
         "screenshot" | "screenshots" => Some((1, Kind::Screenshot, "Screenshots")),
         "screen" if matches!(at(1), Some("shot" | "shots")) => Some((2, Kind::Screenshot, "Screenshots")),
-        "raw" | "raws" => Some((if matches!(at(1), Some("photo" | "photos" | "files" | "images" | "pictures")) { 2 } else { 1 }, Kind::Raw, "RAW")),
+        "raw" | "raws" if alone => Some((if at(1).is_some_and(|x| PHOTO_WORDS.contains(&x)) { 2 } else { 1 }, Kind::Raw, "RAW")),
         "photo" | "photos" | "picture" | "pictures" | "pic" | "pics" => Some((1, Kind::Photo, "Photos")),
         "pet" | "pets" => Some((1, Kind::Pet, "Pets")),
+        // Alone, it is searched for like anything else: an ID card has words too.
+        "quote" | "quotes" if !first_word || at(1).is_some() => Some((1, Kind::Quote, "Quotes")),
+        "poem" | "poems" if at(1) == Some("about") => Some((1, Kind::Quote, "Quotes")),
         _ => None,
     };
     if let Some((n, k, label)) = kind {
+        // "Photos of dogs", "quotes about grief": what's searched for is the dogs, the grief.
+        let n = n + usize::from(matches!(at(n), Some("of" | "about")) || (k == Kind::Quote && matches!(at(n), Some("on" | "by"))));
         return span(n, Reading::Kind(k, label.to_string()));
     }
     read_date(w, today, false)

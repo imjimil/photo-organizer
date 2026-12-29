@@ -295,8 +295,8 @@ mark {
   left: 14px;
 }
 
-.mac .side-closed .side-toggle {
-  left: 82px; /* clear of the traffic lights */
+.mac:not(.full) .side-closed .side-toggle {
+  left: 88px; /* clear of the traffic lights */
 }
 
 .status {
@@ -415,8 +415,8 @@ mark {
   padding-left: 60px;
 }
 
-.mac .side-closed .toolbar {
-  padding-left: 128px;
+.mac:not(.full) .side-closed .toolbar {
+  padding-left: 134px;
 }
 
 .tb-title {
@@ -549,12 +549,6 @@ mark {
 }
 
 /* Plain toolbar buttons (sheets, menus). */
-.tb-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .tb-btn {
   height: 28px;
   min-width: 28px;
@@ -1532,9 +1526,6 @@ mark {
 }
 
 @media (max-width: 820px) {
-  :root {
-    --sidebar: 188px;
-  }
   .zoom,
   .tb-title p {
     display: none;
@@ -1572,7 +1563,7 @@ mark {
 /* ---------- duplicates ---------- */
 
 .dupes {
-  padding: 4px 20px 32px;
+  padding: 4px 0 32px;
 }
 
 .dupes-summary {
@@ -1681,26 +1672,7 @@ mark {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- settings: switch, attention ---------- */
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 8px 12px;
-}
-
-.switch-row .main {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-}
-
-.switch-row .main span + span {
-  color: var(--label-2);
-  font-size: 12px;
-}
+/* ---------- settings: switch ---------- */
 
 .switch {
   appearance: none;
@@ -2050,7 +2022,7 @@ mark {
 }
 
 .prefs-note {
-  margin: 8px 2px 0;
+  margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.45;
   color: var(--label-2);
@@ -2061,14 +2033,6 @@ mark {
   display: flex;
   gap: 8px;
   margin-top: 10px;
-}
-
-.prefs-version {
-  margin-top: 22px;
-  font-size: 12px;
-  color: var(--label-3);
-  text-align: center;
-  user-select: text;
 }
 
 .prefs .list-row {
@@ -2299,7 +2263,6 @@ mark {
     border-bottom: 0.5px solid var(--sep);
   }
 
-  .prefs-group,
   .prefs-gap {
     display: none;
   }
@@ -2325,7 +2288,6 @@ mark {
 /* Buttons give a little under the pointer. */
 .btn,
 .chip,
-.pill,
 .side-row {
   transition-property: background, color, box-shadow, transform, filter;
 }
@@ -2747,14 +2709,6 @@ mark {
   stroke-width: 2.2;
 }
 
-.filters-sep {
-  width: 0.5px;
-  height: 18px;
-  margin: 0 2px;
-  background: var(--sep);
-  align-self: center;
-}
-
 .speeds.packs {
   grid-template-columns: repeat(2, 1fr);
 }
@@ -2835,13 +2789,13 @@ mark {
 
 /* Places: a map with a dot per city, then the cities by country. */
 .places {
-  padding: 4px 20px 32px;
+  padding: 4px 0 32px;
 }
 
 .places-map {
   position: relative;
-  /* 5:2, no taller than 46 % of the window */
-  width: min(100%, 46vh * 2.5);
+  /* 5:2, no taller than 52 % of the window */
+  width: min(100%, 52vh * 2.5);
   aspect-ratio: 5 / 2;
   margin: 0 auto 8px;
   overflow: hidden;
@@ -3044,7 +2998,7 @@ mark {
 .places-credit {
   margin: 24px 0 0;
   font-size: 11px;
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 /* Memories: cover tiles with the title over a soft shade. */
@@ -3052,7 +3006,7 @@ mark {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 16px;
-  padding: 4px 20px 32px;
+  padding: 4px 0 32px;
 }
 
 .memory {
@@ -3098,7 +3052,8 @@ mark {
 }
 
 /* Frosted under the words, fading in from nothing: busy covers (text, leaves) stop competing with the title. */
-.memory-text::before {
+.memory-text::before,
+.shelf-text::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -3166,7 +3121,7 @@ mark {
 
 /* People: round faces with names under them; the name is a button that becomes a field. */
 .people {
-  padding: 12px 20px 32px;
+  padding: 12px 0 32px;
 }
 
 .people-grid {
@@ -3500,31 +3455,57 @@ mark {
 }
 
 /* A model pack's measured trade-offs: three quiet lines under its summary. */
+/* Label left, figure right, at the foot of every card: the same line in each, so cards compare row by row. */
+.speeds.packs .speed {
+  align-items: stretch;
+}
+
 .speed .pack-facts {
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
   display: grid;
-  gap: 2px;
+  gap: 4px;
+  margin: auto 0 0;
+  padding-top: 12px;
   font-size: 12px;
-  color: var(--label);
   font-variant-numeric: tabular-nums;
 }
 
-.speed .pack-facts li {
+.pack-facts > div {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
 }
 
-.speed .pack-facts li::before {
-  content: '';
-  flex: none;
-  width: 4px;
-  height: 4px;
-  margin: 0 7px 2px 1px;
-  transform: translateY(-2px);
-  border-radius: 50%;
-  background: var(--label-3);
+.pack-facts dt {
+  color: var(--label-2);
+}
+
+.pack-facts dd {
+  margin: 0;
+}
+
+.pack-badge.on {
+  color: var(--label-2);
+  background: var(--fill-2);
+}
+
+/* What a switch means, or how far it is, right under the cards. */
+.pack-ask {
+  margin-top: 8px;
+}
+
+.pack-ask .list-row {
+  min-height: 48px;
+}
+
+.pack-ask .list-row .main div + div {
+  white-space: normal;
+}
+
+.pack-ask-end .detail {
+  flex: 1;
+  font-size: 12px;
+  color: var(--label-2);
 }
 
 /* A burst's cover: two card edges along the top say more shots wait behind it. */
@@ -3718,7 +3699,6 @@ mark {
   grid-column: span 6;
 }
 
-.year img,
 .cover img {
   display: block;
   width: 100%;
@@ -3726,15 +3706,40 @@ mark {
   object-fit: cover;
 }
 
-.year-text {
-  position: absolute;
-  inset: 0;
-  padding: 12px 16px;
-  color: #fff;
-  background: linear-gradient(rgb(0 0 0 / 0.62), rgb(0 0 0 / 0.25) 32%, transparent 58%);
+.year .cover {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.year-text strong {
+/* Shade for the name to be read on. */
+.year::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 110px;
+  background: linear-gradient(rgb(0 0 0 / 0.74), rgb(0 0 0 / 0.62) 52%, transparent);
+  pointer-events: none;
+}
+
+/* The name goes into the year; the photo around it opens. */
+.year-name {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  left: 8px;
+  padding: 6px 10px 7px 8px;
+  border-radius: 8px;
+  color: #fff;
+  text-align: left;
+  transition: background-color 160ms var(--ease);
+}
+
+.year-name:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+
+.year-name strong {
   display: block;
   font-size: 26px;
   font-weight: 700;
@@ -3742,7 +3747,21 @@ mark {
   letter-spacing: -0.015em;
 }
 
-.year-text span {
+.year-name .icon,
+.month-name .icon {
+  width: 13px;
+  height: 13px;
+  opacity: 0.55;
+  transition: transform 160ms var(--ease), opacity 160ms var(--ease);
+}
+
+.year-name:hover .icon,
+.month-name:hover .icon {
+  opacity: 1;
+  transform: translateX(3px);
+}
+
+.year-name > span {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -3761,7 +3780,7 @@ mark {
 
 .month-name {
   display: block;
-  width: 100%;
+  max-width: 100%;
   margin-bottom: 8px;
   padding: 0;
   text-align: left;
@@ -3807,19 +3826,17 @@ mark {
   background: var(--tile-bg);
 }
 
-.year:focus-visible,
+.year-name:focus-visible,
 .cover:focus-visible,
 .month-name:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.year img,
 .cover img {
   transition: transform 400ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.year:hover img,
 .cover:hover img {
   transform: scale(1.03);
 }
@@ -3827,18 +3844,18 @@ mark {
 /* In the toolbar, between the title and the controls. */
 .toolbar > .segmented {
   flex: none;
-  height: 32px;
-  border-radius: 16px;
+  height: 36px; /* as tall as the glass controls beside it */
+  border-radius: 18px;
 }
 
 .toolbar > .segmented button {
-  height: 28px;
-  border-radius: 14px;
+  height: 32px;
+  border-radius: 16px;
   font-weight: 500;
 }
 
 .toolbar > .segmented .segmented-mark {
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 .toolbar:has(> .segmented) .tb-title {
@@ -3953,6 +3970,7 @@ mark {
 }
 
 .shelf-text > * {
+  position: relative; /* over the frost (see .memory-text) */
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;

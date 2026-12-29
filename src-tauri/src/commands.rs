@@ -228,8 +228,13 @@ pub fn burst_members(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
     Ok(engine.store.burst_members(&row.file.content_hash).map_err(s)?.into_iter().map(|r| card(&engine, r)).collect())
 }
 
+/// The photos among `ids` still in the library, with their content.
+fn known(e: &Engine, ids: &[i64]) -> Res<Vec<(i64, ContentHash)>> {
+    ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| (r.id.0, r.file.content_hash)).map_err(s)).collect()
+}
+
 fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
-    ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| r.file.content_hash).map_err(s)).collect()
+    Ok(known(e, ids)?.into_iter().map(|p| p.1).collect())
 }
 
 #[tauri::command(async)]
@@ -562,9 +567,10 @@ pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<Vec<TagAdded>> {
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-    let hs = hashes(&engine, &ids)?;
+    let found = known(&engine, &ids)?;
+    let hs: Vec<ContentHash> = found.iter().map(|f| f.1.clone()).collect();
     let added = engine.store.add_tags(&hs, &tags).map_err(s)?;
-    Ok(added.into_iter().map(|(tag, new)| TagAdded { tag, ids: ids_with(&ids, &hs, &new) }).collect())
+    Ok(added.into_iter().map(|(tag, new)| TagAdded { tag, ids: ids_with(&found, &new) }).collect())
 }
 
 /// A tag and the photos that got it (they didn't have it before): what Undo takes back.
@@ -574,9 +580,10 @@ pub struct TagAdded {
     ids: Vec<i64>,
 }
 
-/// The ids among `ids` (whose contents are `hs`, in order) whose content is in `of`.
-fn ids_with(ids: &[i64], hs: &[ContentHash], of: &[ContentHash]) -> Vec<i64> {
-    ids.iter().zip(hs).filter(|(_, h)| of.contains(h)).map(|(&i, _)| i).collect()
+/// The ids among `photos` whose content is in `of`.
+fn ids_with(photos: &[(i64, ContentHash)], of: &[ContentHash]) -> Vec<i64> {
+    let of: HashSet<&ContentHash> = of.iter().collect();
+    photos.iter().filter(|(_, h)| of.contains(h)).map(|(i, _)| *i).collect()
 }
 
 #[tauri::command(async)]
@@ -1086,9 +1093,10 @@ pub fn delete_smart_album(engine: Eng<'_>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 /// Returns the photos that weren't in the album yet: what Undo takes back.
 pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<Vec<i64>> {
-    let hs = hashes(&engine, &ids)?;
+    let found = known(&engine, &ids)?;
+    let hs: Vec<ContentHash> = found.iter().map(|f| f.1.clone()).collect();
     let new = engine.store.add_to_album(album, &hs).map_err(s)?;
-    Ok(ids_with(&ids, &hs, &new))
+    Ok(ids_with(&found, &new))
 }
 
 #[tauri::command(async)]
@@ -1762,7 +1770,7 @@ pub async fn failures(engine: Eng<'_>) -> Res<Vec<FailureDto>> {
                 stage: match f.stage {
                     opal_core::types::Stage::Ocr => "reading",
                     opal_core::types::Stage::TextEmbed => "understanding",
-                    opal_core::types::Stage::ImageEmbed => "looking",
+                    opal_core::types::Stage::ImageEmbed | opal_core::types::Stage::ImageNext => "looking",
                     opal_core::types::Stage::Faces => "people",
                 },
                 reason: f.reason,
@@ -1936,6 +1944,8 @@ pub struct SystemInfo {
     packs: Vec<PackInfo>,
     /// The folder of the user's own models, while those are in use.
     custom_models: Option<String>,
+    /// Free space on the drive models are kept on, when it can be told.
+    free_bytes: Option<u64>,
     models_dir: String,
     /// Built-in text recognition this platform provides.
     ocr: &'static str,
@@ -1954,6 +1964,10 @@ pub struct PackInfo {
     bytes: u64,
     /// Every file is on disk.
     downloaded: bool,
+    /// What choosing it downloads: packs share files.
+    to_download: u64,
+    /// Being switched to: the active pack searches until this one has seen every photo.
+    switching: bool,
     /// Bytes on disk that only this pack uses (what Remove frees).
     on_disk: u64,
     active: bool,
@@ -1998,8 +2012,9 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
     let active_files = active.map_or(&[][..], |p| p.files);
     let missing = missing_in(builtin, active_files);
     let memory = opal_core::sys::total_memory();
+    let next = engine.next_pack();
     let recommended = opal_core::models::choose_pack(None, |_| false, memory).id;
-    let packs = opal_core::models::PACKS
+    let mut packs: Vec<PackInfo> = opal_core::models::PACKS
         .iter()
         .filter(|p| p.legacy_of.is_none())
         .map(|p| {
@@ -2011,6 +2026,8 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
                 name: p.name,
                 summary: p.summary,
                 bytes: p.bytes(),
+                to_download: if is_active { 0 } else { missing_in(builtin, p.files).iter().map(|f| f.size).sum() },
+                switching: next.is_some_and(|n| n.id == p.id),
                 downloaded: is_active || missing_in(builtin, p.files).is_empty(),
                 on_disk: if is_active { 0 } else { own.filter_map(|f| std::fs::metadata(f.dest(builtin)).ok()).map(|m| m.len()).sum() },
                 active: is_active,
@@ -2021,6 +2038,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
             }
         })
         .collect();
+    packs.sort_by_key(|p| p.finds_pct); // small to large, as the cards read
     let model = |title: &'static str, role: &'static str, repo: &str| ModelInfo {
         title,
         role,
@@ -2037,6 +2055,7 @@ pub fn system_info(app: AppHandle, engine: Eng<'_>) -> SystemInfo {
         ],
         packs,
         custom_models: active.is_none().then(|| dir.display().to_string()),
+        free_bytes: opal_core::library::free_space(builtin.ancestors().find(|a| a.is_dir()).unwrap_or(builtin)),
         models_dir: dir.display().to_string(),
         ocr: if cfg!(target_os = "macos") { "Apple Vision" } else if cfg!(windows) { "Windows OCR" } else { "ocrs" },
         accelerator: opal_core::runtime::accelerator(),

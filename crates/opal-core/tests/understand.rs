@@ -73,7 +73,29 @@ fn cameras_and_kinds() {
     assert_eq!(plan("camera:pixel").camera.as_deref(), Some("pixel"));
     assert_eq!(plan("raw photos of mountains").kinds, [Kind::Raw]);
     assert_eq!(plan("photos of dogs").kinds, [Kind::Photo]);
-    assert_eq!(plan("photos of dogs").meaning_text, "of dogs");
+    assert_eq!(plan("photos of dogs").meaning_text, "dogs");
+    assert_eq!(plan("sunset raw").kinds, [Kind::Raw]);
+    assert_eq!(plan("movies from 2019").kinds, [Kind::Video]);
+}
+
+/// "Feeling rejected" is not a flag, "raw emotion" not a file type: read as filters they left nothing to find.
+#[test]
+fn feelings_and_things_are_not_filters() {
+    for q in ["feeling rejected", "raw emotion", "saddest movies", "movie night with friends", "hair clip", "she picked flowers", "rejected by everyone", "marc at the beach"] {
+        let p = plan(q);
+        assert!(p.understood.is_empty(), "{q}: {:?}", p.understood);
+        assert_eq!(p.meaning_text, q);
+    }
+}
+
+#[test]
+fn quotes_about_something_is_photos_of_words_about_it() {
+    for (q, meaning) in [("quotes about grief", "grief"), ("sad quotes", "sad"), ("quote on friendship", "friendship"), ("poems about home", "home")] {
+        let p = plan(q);
+        assert_eq!((p.meaning_text.as_str(), &p.kinds[..]), (meaning, &[Kind::Quote][..]), "{q}");
+    }
+    assert_eq!((plan("quotes").kinds, plan("quotes").meaning_text.as_str()), (vec![], "quotes"));
+    assert!(plan("reading poetry").kinds.is_empty());
 }
 
 #[test]

@@ -16,11 +16,11 @@ pub fn themes_basis(image_model: &str, text_model: &str) -> String {
 /// Finds the themes again and replaces the kept ones; the user's corrections stay. `look` and `meaning` are
 /// asked only for phrases their model has not read before. Returns how many themes there are.
 pub fn refresh_themes(store: &Store, look: &dyn ImageTextEmbedder, meaning: &dyn TextEmbedder) -> Result<usize> {
-    let looks = phrases(store, look.model_id(), |p| p.look, |t| look.embed_text(t))?;
-    let meanings = phrases(store, meaning.model_id(), |p| p.meaning, |t| meaning.embed_query(t))?;
+    let looks = phrases(store, look.model_id(), |p| p.look.into_iter().collect(), |t| look.embed_text(t))?;
+    let meanings = phrases(store, meaning.model_id(), |p| p.meaning.iter().chain(p.also).copied().collect(), |t| meaning.embed_query(t))?;
     let mut library: Vec<ContentHash> = Vec::new();
     let mut index = std::collections::HashMap::new();
-    let mut read = |kind: VecKind, model: &str, phrases: &[Option<Vec<f32>>], floor: f32| -> Result<Channel> {
+    let mut read = |kind: VecKind, model: &str, phrases: Vec<(usize, Vec<f32>)>, floor: f32| -> Result<Channel> {
         let mut ch = Channel::new(phrases, floor);
         let mut after = 0;
         loop {
@@ -41,7 +41,7 @@ pub fn refresh_themes(store: &Store, look: &dyn ImageTextEmbedder, meaning: &dyn
         }
         Ok(ch)
     };
-    let channels = [read(VecKind::Image, look.model_id(), &looks, LOOK_FLOOR)?, read(VecKind::TextQuote, meaning.model_id(), &meanings, MEANING_FLOOR)?];
+    let channels = [read(VecKind::Image, look.model_id(), looks, LOOK_FLOOR)?, read(VecKind::TextQuote, meaning.model_id(), meanings, MEANING_FLOOR)?];
     let titles: Vec<&str> = VOCABULARY.iter().map(|p| p.title).collect();
     let themes: Vec<StoredTheme> = discover(&channels, &titles, library.len(), &PARAMS)
         .into_iter()
@@ -75,15 +75,15 @@ pub fn refresh_pets(store: &Store, look: &dyn ImageTextEmbedder) -> Result<usize
     Ok(pets.len())
 }
 
-/// Every vocabulary phrase's vector as `model` reads the form `form` picks (`None` where it has none),
-/// reading with `embed` only those not cached yet.
-fn phrases(store: &Store, model: &str, form: fn(&Phrase) -> Option<&'static str>, embed: impl Fn(&str) -> Result<Vec<f32>>) -> Result<Vec<Option<Vec<f32>>>> {
+/// The vectors of every vocabulary phrase's `forms` as `model` reads them, each with its phrase's index; `embed`
+/// reads only those not cached yet.
+fn phrases(store: &Store, model: &str, forms: fn(&Phrase) -> Vec<&'static str>, embed: impl Fn(&str) -> Result<Vec<f32>>) -> Result<Vec<(usize, Vec<f32>)>> {
     let mut cached = store.phrase_vectors(model)?;
-    let missing: Vec<&str> = VOCABULARY.iter().filter_map(form).filter(|t| !cached.contains_key(*t)).collect();
+    let missing: Vec<&str> = VOCABULARY.iter().flat_map(forms).filter(|t| !cached.contains_key(*t)).collect();
     if !missing.is_empty() {
         let read = missing.iter().map(|t| Ok((*t, embed(t)?))).collect::<Result<Vec<_>>>()?;
         store.put_phrase_vectors(model, &read)?;
         cached.extend(read.into_iter().map(|(t, v)| (t.to_string(), v)));
     }
-    Ok(VOCABULARY.iter().map(|p| form(p).map(|t| cached[t].clone())).collect())
+    Ok(VOCABULARY.iter().enumerate().flat_map(|(i, p)| forms(p).into_iter().map(move |t| (i, t))).map(|(i, t)| (i, cached[t].clone())).collect())
 }

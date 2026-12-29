@@ -1,21 +1,9 @@
 use chrono::NaiveDate;
-use serde::{Deserialize, Serialize};
 
 use super::understand::{read, Kind, Reading, Understood};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MatchLevel {
-    Broad,
-    #[default]
-    Balanced,
-    Strict,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SearchMode {
-    #[serde(rename = "vibe")]
     Meaning,
     Exact,
     Hybrid,
@@ -23,11 +11,10 @@ pub enum SearchMode {
     FilterOnly,
 }
 
-/// Parsed query. Field names serialize to match the frontend's `SearchPlanSummary`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Parsed query.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SearchPlan {
     pub raw: String,
-    #[serde(rename = "vibe_text")]
     pub meaning_text: String,
     pub exact_phrases: Vec<String>,
     pub include_words: Vec<String>,
@@ -51,8 +38,6 @@ pub struct SearchPlan {
     pub flag: Option<crate::store::Flag>,
     /// Plain-language filters read from the query, for the app to show (and let the user remove).
     pub understood: Vec<Understood>,
-    #[serde(rename = "match")]
-    pub match_level: MatchLevel,
     pub mode: SearchMode,
 }
 
@@ -227,7 +212,7 @@ pub fn parse_people(raw: &str, today: NaiveDate, people: &[String]) -> SearchPla
                 i += n - 1;
                 continue;
             }
-            if let Some((n, reading)) = read(&clean, &run, today) {
+            if let Some((n, reading)) = read(&clean, &run, today, meaning.is_empty()) {
                 let text = run[..n].join(" ");
                 let (what, label) = match reading {
                     Reading::Date(a, b, label) => {
@@ -280,13 +265,6 @@ pub fn parse_people(raw: &str, today: NaiveDate, people: &[String]) -> SearchPla
         } else if lower.starts_with("during:") {
             if let Some((a, b)) = during(&after("during:")) {
                 (p.date_after, p.date_before) = (Some(a), Some(b));
-            }
-        } else if lower.starts_with("match:") {
-            match after("match:").to_lowercase().as_str() {
-                "broad" => p.match_level = MatchLevel::Broad,
-                "balanced" => p.match_level = MatchLevel::Balanced,
-                "strict" => p.match_level = MatchLevel::Strict,
-                _ => {}
             }
         } else if let Some(n) = lower.strip_prefix("rating:").and_then(|v| v.trim_end_matches('+').parse::<u8>().ok()) {
             p.min_rating = Some(n.min(5));

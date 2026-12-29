@@ -50,9 +50,12 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
   substring, then in-order letters. Anything else: "Search photos for “…”". Group names show only where a
   group starts.
 
-- **Search models** (Settings ▸ Search & People): two packs as radio cards, Best (1.5 GB) and Compact (1.9 GB), the one
-  this machine's memory suits marked "Suggested"; switching downloads if needed and looks at photos again with
-  the new image model. A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
+- **Search models** (Settings ▸ Search & People): two packs as radio cards, Compact and Best, with the same facts line by
+  line; "In use" and "Suggested" (what this machine's memory suits) as badges. Clicking the other card shows what the
+  switch costs under the cards (download and free space, time for this library, memory, with a warning where
+  indexing takes over three tenths of it) before anything starts. The pack in use keeps searching until the new one
+  has seen every photo; Stop loses nothing.
+  A pack not in use offers Remove. "Your own models": a folder with `opal-models.toml`
   and ONNX files, loaded and checked (obvious sentence and colour matches must rank first) before switching;
   a failed check says what failed under the row.
 
@@ -76,9 +79,10 @@ a timeline you can scrub, a command palette, and search that never blocks browsi
 
 One zoom through the library (`components/Chapters.tsx`, `lib/stage.ts`). **Years** are cards with a cover, the year
 and its count; **Months** show each month's best photos, one large, with its place; quiet months sit side by side.
-Clicking goes in at that spot, a photo in Months opens All at that photo. Changing level keeps the place: the month
+Clicking a photo opens it, here as everywhere; clicking a name ("2026 ›", "December ›") goes in at that spot. Changing level keeps the place: the month
 on screen is the month you land on, and going back to All unchanged returns to the same pixel. Levels show only
-when the library spans more than one month. Covers prefer favorites, ratings and picks (`store/chapters.rs`).
+when the library spans more than one month. Covers prefer favorites, ratings and picks; screenshots and pages of text only when a month has nothing else
+(`store/chapters.rs`).
 
 ## Collections
 
@@ -286,10 +290,16 @@ pill (or clicking it) plays the motion over the still, muted, once.
 
 ### Choosing a model pack
 
-Each pack card in Settings ▸ Search & People gives its summary and three measured lines: how much it finds next to Best,
-how long this library takes to look at, and its peak memory. The numbers are from `eval/indexing-speed.md`
+Each pack card in Settings ▸ Search & People gives its summary and measured lines: how much it finds next to Best,
+photos a minute, peak memory, and how long this library takes. The numbers are from `eval/indexing-speed.md`
 (quote set, M-series Mac with 16 GB) and the note says so. They are not marketing: Compact really finds about
 93% of what Best does, and is about three times faster.
+
+There is no pack above Best: larger models were measured and found no more (`eval/bakeoff-report.md`).
+
+A switch is staged. The new pack's image vectors are made beside the old ones (`Stage::ImageNext`, setting `next_pack`),
+after the usual indexing so new photos are searchable first; `Store::promote_next` then hands over at once. It is
+immediate only when nothing has been looked at yet, or when coming from the user's own models.
 
 The Mac has no "Use the Neural Engine and GPU" switch. With these models, Core ML hangs or fails every photo
 and measures no faster than the CPU. A saved "on" from an earlier version is ignored there. Windows keeps
@@ -603,7 +613,8 @@ order with the title and dates, Escape or Back returns.
 Recurring scenes, moods and subjects, found after each indexing run when looks or meanings changed
 (`opal_core::themes`, `jobs::refresh_themes`). A fixed vocabulary of titled phrases, each with a *look* (read
 by the image model's text tower, compared with image vectors) and/or a *meaning* (read by the text model,
-compared with the OCR text's vector). Per reading and phrase: robust z (median/MAD) over this library; a match
+compared with the OCR text's vector). A meaning may be said several ways (`also`): "I miss you" is grief and never
+says so; a photo counts once, by its best. After changing a rule raise `RULES`, or libraries keep their old themes. Per reading and phrase: robust z (median/MAD) over this library; a match
 also clears a floor over all matches (3 robust sigmas for looks, 2 for meanings, whose scores crowd). A photo
 joins at most its 3 best; a theme needs 6 photos (1 in 400 for big libraries); themes sharing half their
 photos merge; 40 at most. Calibrated by eye on Unsplash, COCO and quote screenshots (see the plan's
@@ -633,10 +644,12 @@ undone and saved in a smart album. With nothing found, the page says the filters
 ## Search results
 
 Best first, on one scale: look, words and mood (`docs/superpowers/specs/2026-12-27-opal-redesign-design.md`). Only
-strong matches show. The rest wait behind one quiet button under the grid, "Show 48 weaker matches"; a new search
+strong matches show: 4 points, 3 when the photo's own words are about it, always when they hold every word asked for.
+Strong ones come first. Below 1.5 a photo is no match and is not listed (`search/score.rs`). The rest wait behind one quiet button under the grid, "Show 48 weaker matches"; a new search
 puts them away again. With nothing strong, the twelve closest show and the subtitle says "Closest matches for
-“…”", so a weak answer never passes as a good one. Quoted words, filters, people, tags and places have no weak
-part. Select All, the viewer, slideshow and export act on what shows.
+“…”", so a weak answer never passes as a good one. Quoted words, and filters alone, have no weak
+part. "Quotes about grief" is a search for grief among pictures of words; "feeling rejected" and "raw emotion" are
+feelings, not a flag and a file type (`search/understand.rs`). Select All, the viewer, slideshow and export act on what shows.
 
 Moods are how a query feels, never a label on someone's photo: the only trace is "Mood" where a tile says why it
 matched.

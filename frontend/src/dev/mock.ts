@@ -78,7 +78,7 @@ const card = (r: Row, matched: Card['matched'] = []): Card => {
   return { ...c, crop, ...(adjust && adjust.some((v) => v !== 0) && { adjust }), favorite: favs.has(r.id), rating: ratings.get(r.id) ?? 0, flag: flags.get(r.id) ?? 'none', ...(videos.has(r.id) && { video: true, duration: 7061 }), ...(!plain && r.id === rows[2]?.id && { raw: '/demo/DSC_0042.NEF' }), ...(!plain && r.id === rows[4]?.id && { burst: 4 }), live: !plain && r.id === rows[1]?.id ? '/demo/IMG_0001.MOV' : null, matched }
 }
 
-let status: IndexStatus = { running: true, phase: 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }
+let status: IndexStatus = { running: true, phase: location.search.includes('switching') ? 'switching' : 'looking', done: location.search.includes('takeout') ? 241 : 152, total: 244, error: null, paused: null }
 const listeners = new Set<(s: IndexStatus) => void>()
 setInterval(() => {
   status = status.done >= status.total ? { ...status, running: false, phase: 'idle' } : { ...status, done: status.done + 3 }
@@ -89,7 +89,9 @@ setInterval(() => {
 const MODEL_BYTES = 6_369_027_516
 let modelsReady = !new URLSearchParams(location.search).has('setup')
 const downloadListeners = new Set<(e: DownloadEvent) => void>()
-let pack = 'best'
+const pack = 'best'
+/** The pack being switched to; `?switching` starts with one under way. */
+let nextPack: string | null = location.search.includes('switching') ? 'compact' : null
 let downloadTimer: number | undefined
 
 let dupes: { ids: number[]; trash: number[] }[] = [
@@ -277,9 +279,10 @@ export const mock: Api = {
         { title: 'Visual search', role: 'Finds images by what they show', name: 'SigLIP 2 So400m', repo: 'onnx-community/siglip2-so400m-patch16-384-ONNX', bytes: 1_179_191_000, ready: true },
       ],
       packs: [
-        { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 1_508_603_000, downloaded: true, onDisk: pack === 'best' ? 0 : 1_145_000_000, active: pack === 'best', recommended: true, findsPct: 100, photosPerMin: 100, peakGb: 4.6 },
-        { id: 'compact', name: 'Compact', summary: 'For Macs and PCs with 8 GB of memory, and about three times faster to index. Finds a little less by feeling.', bytes: 1_866_187_000, downloaded: pack === 'compact', onDisk: 0, active: pack === 'compact', recommended: false, findsPct: 90, photosPerMin: 280, peakGb: 3.8 },
-      ],
+        { id: 'compact', name: 'Compact', summary: 'For 8 GB of memory, and about three times faster to index. Finds a little less by feeling.', bytes: 1_866_187_000, toDownload: location.search.includes('switching') ? 0 : 1_536_808_000, findsPct: 93, photosPerMin: 280, peakGb: 3.8 },
+        { id: 'best', name: 'Best', summary: 'Finds the most, especially photos by feeling. Needs 16 GB of memory to run well.', bytes: 1_508_603_000, toDownload: 0, findsPct: 100, photosPerMin: 100, peakGb: 4.6 },
+      ].map((k) => ({ ...k, downloaded: k.toDownload === 0, onDisk: k.toDownload === 0 && pack !== k.id ? k.bytes - 330_000_000 : 0, active: pack === k.id, recommended: k.id === 'best', switching: nextPack === k.id })),
+      freeBytes: 84_000_000_000,
       customModels: null,
       modelsDir: '/Users/me/Library/Application Support/com.opal.app/models',
       ocr: isMac ? 'Apple Vision' : 'Windows OCR',
@@ -319,7 +322,8 @@ export const mock: Api = {
     }, 300)
   },
   async setModelPack(id) {
-    pack = id
+    if (id === pack) nextPack = null
+    else nextPack = id
   },
   async useCustomModels() {
     await wait(1500)

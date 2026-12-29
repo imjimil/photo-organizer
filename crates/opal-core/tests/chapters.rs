@@ -143,3 +143,13 @@ fn chapters_of_a_hundred_thousand_photos() {
         println!("{name}: {n} in {:?}", t.elapsed());
     }
 }
+
+#[test]
+fn a_page_of_text_is_a_cover_only_when_there_is_nothing_else() {
+    let l = lib();
+    let quote = l.add(&l.a, "quote.jpg", "2026-05-20", None);
+    l.store.put_ocr(&quote, "fake", &"some long lines of a poem ".repeat(6)).unwrap();
+    assert_eq!(l.covers(&View::All, "2026-05", 1), ["quote.jpg"]);
+    l.add(&l.a, "beach.jpg", "2026-05-02", None);
+    assert_eq!(l.covers(&View::All, "2026-05", 1), ["beach.jpg"]);
+}

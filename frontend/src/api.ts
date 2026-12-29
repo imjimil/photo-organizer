@@ -311,7 +311,7 @@ export interface Source {
 
 export interface IndexStatus {
   running: boolean
-  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking' | 'people' | 'themes'
+  phase: 'idle' | 'scanning' | 'reading' | 'understanding' | 'looking' | 'people' | 'themes' | 'switching'
   done: number
   total: number
   error: string | null
@@ -377,7 +377,7 @@ export interface ModelInfo {
   ready: boolean
 }
 
-/** A set of search models (Best, Compact) Opal can download and switch between. */
+/** A set of search models (Compact, Best) Opal can download and switch between. */
 export interface SuggestedFolder {
   name: string
   path: string
@@ -391,6 +391,10 @@ export interface PackInfo {
   summary: string
   bytes: number
   downloaded: boolean
+  /** What choosing it downloads (packs share files). */
+  toDownload: number
+  /** Being switched to: the active pack searches until this one has seen every photo. */
+  switching: boolean
   /** Bytes on disk only this pack uses: what Remove frees. */
   onDisk: number
   active: boolean
@@ -407,6 +411,8 @@ export interface SystemInfo {
   packs: PackInfo[]
   /** The folder of the user's own models, while those are in use. */
   customModels: string | null
+  /** Free space where models are kept, when it can be told. */
+  freeBytes: number | null
   modelsDir: string
   ocr: string
   /** "Core ML" / "DirectML", or null where none is built in. */

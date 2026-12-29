@@ -11,11 +11,15 @@ export function indexTime(photos: number, perMin: number): string {
   return `about ${h} hour${h === 1 ? '' : 's'} ${m} minutes`
 }
 
-/** A pack's measured trade-offs in plain lines: how much it finds, how long your library takes, its memory. */
-export function packFacts(p: Measured, photos: number): string[] {
+/** A pack's measured trade-offs, one line each, so cards compare row by row. */
+export function packFacts(p: Measured, photos: number): [label: string, value: string][] {
   return [
-    p.findsPct >= 100 ? 'The most matches' : `About ${p.findsPct}% of Best's matches`,
-    photos > 0 ? `Your ${photos.toLocaleString('en-US')} photos in ${indexTime(photos, p.photosPerMin)}` : `About ${p.photosPerMin} photos a minute`,
-    `Up to ${p.peakGb.toFixed(1)} GB of memory`,
+    ['Finds', p.findsPct >= 100 ? 'The most' : `${100 - p.findsPct}% less than Best`],
+    ['Speed', `${p.photosPerMin} photos a minute`],
+    ['Memory', `Up to ${p.peakGb.toFixed(1)} GB`],
+    ...(photos > 0 ? [['Your photos', indexTime(photos, p.photosPerMin)] as [string, string]] : []),
   ]
 }
+
+/** Whether indexing with this pack would crowd out other apps: it takes more than three tenths of the memory. */
+export const isHeavy = (p: Measured, memoryBytes: number) => p.peakGb * 1e9 > memoryBytes * 0.3

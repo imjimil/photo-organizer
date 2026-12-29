@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::filters::passes;
 use super::mood::{mood_score, read_moods, MoodVectors};
-use super::score::{literal_words, says_all, words_score, Signals, Spread, LITERAL, LOOK_SPREAD, STRONG, WORDS_SPREAD};
+use super::score::{literal_words, means, says_all, words_score, Signals, Spread, LITERAL, LOOK_SPREAD, WEAK, WORDS_SPREAD};
 use super::{Kind, SearchMode, SearchPlan};
 use crate::embed::{ImageTextEmbedder, TextEmbedder};
 use crate::error::Result;
@@ -15,6 +15,8 @@ const EXACT_DEPTH: usize = 1000;
 const FLOOR_SIGMAS: f32 = 2.5;
 /// How many of the best photos are checked against the filters one by one before the whole library is, at once.
 const CHECKED_FIRST: usize = 1000;
+/// How many of the closest a search always answers with, however far off they are (`lib/results.ts` shows as many).
+const CLOSEST: usize = 12;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MatchKinds {
@@ -69,6 +71,12 @@ struct Candidate {
     exact: usize,
 }
 
+impl Candidate {
+    fn strong(&self) -> bool {
+        self.kinds.exact || self.signals.strong()
+    }
+}
+
 /// Every photo that has been read, each once.
 #[derive(Default)]
 struct Candidates {
@@ -118,23 +126,26 @@ impl SearchEngine<'_> {
         if plan.mode == SearchMode::Exact {
             all.retain(|c| c.kinds.exact);
         }
-        // Exact matches first, then by score; the rest only keeps equal ones in a steady order.
-        all.sort_unstable_by(|a, b| b.kinds.exact.cmp(&a.kinds.exact).then(b.signals.total().total_cmp(&a.signals.total())).then(a.exact.cmp(&b.exact)).then(a.id.cmp(&b.id)));
+        // Exact matches first, then the strong ones, then by score; the rest only keeps equal ones in a steady order.
+        all.sort_unstable_by(|a, b| b.kinds.exact.cmp(&a.kinds.exact).then(b.strong().cmp(&a.strong())).then(b.signals.total().total_cmp(&a.signals.total())).then(a.exact.cmp(&b.exact)).then(a.id.cmp(&b.id)));
         let mut hits = Vec::new();
         let add = |hits: &mut Vec<Hit>, c: &Candidate, rows: Vec<ImageRow>| {
             let score = c.signals.total();
-            hits.extend(rows.into_iter().map(|r| Hit { image_id: r.id, content_hash: r.file.content_hash, rel_path: r.file.rel_path, score, kinds: c.kinds.clone(), at: c.at, strong: c.kinds.exact || score >= STRONG }));
+            hits.extend(rows.into_iter().map(|r| Hit { image_id: r.id, content_hash: r.file.content_hash, rel_path: r.file.rel_path, score, kinds: c.kinds.clone(), at: c.at, strong: c.strong() }));
         };
+        let enough = |hits: &[Hit], c: &Candidate| hits.len() >= limit || (hits.len() >= CLOSEST && !c.strong() && c.signals.total() < WEAK);
         let later = all.split_off(all.len().min(CHECKED_FIRST));
+        let mut done = false;
         for c in &all {
-            let Some(h) = self.store.hash_of(c.id)? else { continue };
-            add(&mut hits, c, passing(self.store, plan, self.store.images_for_hash(&h)?, usize::MAX)?);
-            if hits.len() >= limit {
+            done = enough(&hits, c);
+            if done {
                 break;
             }
+            let Some(h) = self.store.hash_of(c.id)? else { continue };
+            add(&mut hits, c, passing(self.store, plan, self.store.images_for_hash(&h)?, usize::MAX)?);
         }
         // Most of the best don't pass: a narrow filter, or a drive that isn't connected.
-        if hits.len() < limit && !later.is_empty() {
+        if !done && later.first().is_some_and(|c| !enough(&hits, c)) {
             let mut rows: HashMap<ContentHash, Vec<ImageRow>> = HashMap::new();
             for r in passing(self.store, plan, self.store.recent_images(usize::MAX)?, usize::MAX)? {
                 rows.entry(r.file.content_hash.clone()).or_default().push(r);
@@ -142,11 +153,11 @@ impl SearchEngine<'_> {
             let ids = self.store.ids_of(&rows.keys().cloned().collect::<Vec<_>>())?;
             let mut rows: HashMap<i64, Vec<ImageRow>> = rows.into_iter().filter_map(|(h, r)| Some((*ids.get(&h)?, r))).collect();
             for c in &later {
+                if enough(&hits, c) {
+                    break;
+                }
                 if let Some(r) = rows.remove(&c.id) {
                     add(&mut hits, c, r);
-                }
-                if hits.len() >= limit {
-                    break;
                 }
             }
         }
@@ -190,6 +201,7 @@ impl SearchEngine<'_> {
         for (row, (id, cosine)) in said.ids().iter().zip(cosines).enumerate() {
             let c = found.of(*id);
             c.signals.words = words_score(cosine, floor, said.gate(row));
+            c.signals.means = means(cosine, floor, said.gate(row));
             c.kinds.text_vec = c.signals.words > 0.0;
         }
 
@@ -212,7 +224,7 @@ impl SearchEngine<'_> {
         for (h, id) in &ids {
             if says_all(&self.store.ocr_text(h)?.unwrap_or_default(), &literal) || says_all(&self.store.note(h)?.unwrap_or_default(), &literal) {
                 let c = found.of(*id);
-                c.kinds.fts = true;
+                (c.kinds.fts, c.signals.says) = (true, true);
                 c.signals.words += LITERAL;
                 c.signals.look = c.signals.look.max(0.0); // saying it is enough, whatever the picture looks like
             }
@@ -234,7 +246,7 @@ fn passing(store: &Store, plan: &SearchPlan, rows: Vec<ImageRow>, limit: usize) 
     for row in rows {
         let h = &row.file.content_hash;
         let source = sources.iter().find(|s| s.id == row.file.source_id).map_or("", |s| s.name.as_str());
-        let text = if plan.has_text.is_some() || !plan.exclude_words.is_empty() { store.ocr_text(h)?.unwrap_or_default() } else { String::new() };
+        let text = if plan.has_text.is_some() || !plan.exclude_words.is_empty() || plan.kinds.contains(&Kind::Quote) { store.ocr_text(h)?.unwrap_or_default() } else { String::new() };
         let facts = if plan.camera.is_some() || plan.place.is_some() { store.facts(h)? } else { None };
         let tags = if plan.tags.is_empty() { vec![] } else { store.tags_for(h)? };
         let people = if plan.people.is_empty() { vec![] } else { store.people_in(h)? };

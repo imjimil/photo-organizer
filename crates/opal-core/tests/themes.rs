@@ -139,7 +139,7 @@ mod refresh {
             self.calls.fetch_add(1, Ordering::SeqCst);
             // Theme phrases from the start, pet prompts from the end.
             let pet = || opal_core::pets::PROMPTS.iter().position(|(t, _)| *t == text).map(|i| DIM - 1 - i);
-            axis(VOCABULARY.iter().position(|p| p.look == Some(text) || p.meaning == Some(text)).or_else(pet).expect("a vocabulary phrase or pet prompt"))
+            axis(VOCABULARY.iter().position(|p| p.look == Some(text) || p.meaning == Some(text) || p.also.contains(&text)).or_else(pet).expect("a vocabulary phrase or pet prompt"))
         }
     }
 

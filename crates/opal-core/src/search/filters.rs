@@ -1,4 +1,4 @@
-use super::{Kind, SearchPlan};
+use super::{score::word_gate, Kind, SearchPlan};
 use crate::library::{decode::RAW_EXTENSIONS, is_video, meta::Facts};
 use crate::store::ImageRow;
 
@@ -11,7 +11,7 @@ pub(crate) fn is_kind(rel: &str, kind: Kind) -> bool {
         Kind::Raw => path.extension().and_then(|e| e.to_str()).is_some_and(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())),
         // macOS "Screenshot 2024-…", Windows "Screenshot 2024-…", Android "Screenshot_2024…", "Screen Shot" (older macOS).
         Kind::Screenshot => name.contains("screenshot") || name.contains("screen shot"),
-        Kind::Pet => false, // read from the photo, not its name: see `passes`
+        Kind::Pet | Kind::Quote => false, // read from the photo, not its name: see `passes`
     }
 }
 
@@ -58,6 +58,7 @@ pub(crate) fn passes(plan: &SearchPlan, row: &ImageRow, ocr: &str, source: &str,
     }
     let of_kind = |k: Kind| match k {
         Kind::Pet => pet,
+        Kind::Quote => word_gate(ocr) > 0.0,
         Kind::Raw => row.raw.is_some() || is_kind(rel, k),
         k => is_kind(rel, k),
     };

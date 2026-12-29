@@ -1,3 +1,4 @@
+import { isMac } from '../lib/platform'
 import { useState } from 'react'
 import { api, type Person } from '../api'
 
@@ -68,7 +69,7 @@ export function People({
           {showHidden && <div className="people-grid">{hidden.map(tile)}</div>}
         </>
       )}
-      <p className="places-credit">Faces are found and grouped on this Mac or PC; nothing is sent anywhere. Name someone to find them by name in search.</p>
+      <p className="places-credit">Faces are found and grouped on this {isMac ? 'Mac' : 'PC'}; nothing is sent anywhere. Name someone to find them by name in search.</p>
     </div>
   )
 }

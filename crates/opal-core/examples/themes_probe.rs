@@ -57,11 +57,11 @@ fn main() {
         let m = load_image_text_embedder(&cfg, &models).unwrap();
         todo.iter().map(|k| m.embed_text(k.split_once('|').unwrap().1).unwrap()).collect()
     })).collect();
-    let look_phrases: Vec<Option<Vec<f32>>> = VOCABULARY.iter().map(|p| p.look.map(|l| look_vecs[&format!("{image_model}|{l}")].clone())).collect();
+    let look_phrases: Vec<(usize, Vec<f32>)> = VOCABULARY.iter().enumerate().filter_map(|(i, p)| Some((i, look_vecs[&format!("{image_model}|{}", p.look?)].clone()))).collect();
 
     // `files[i]` is photo i; `pics` and `words` are its readings.
     let (mut files, mut pics, mut words) = (Vec::<PathBuf>::new(), Vec::new(), Vec::new());
-    let mut meaning_phrases: Vec<Option<Vec<f32>>> = vec![None; VOCABULARY.len()];
+    let mut meaning_phrases: Vec<(usize, Vec<f32>)> = vec![];
     if mode == "dir" {
         files = std::fs::read_dir(source).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jpg")).collect();
         files.sort();
@@ -86,12 +86,12 @@ fn main() {
                 words.push((i, v));
             }
         }
-        let means: Vec<String> = VOCABULARY.iter().filter_map(|p| p.meaning).map(|m| format!("{text_model}|{m}")).collect();
+        let means: Vec<String> = VOCABULARY.iter().flat_map(|p| p.meaning.iter().chain(p.also)).map(|m| format!("{text_model}|{m}")).collect();
         let mean_vecs: HashMap<String, Vec<f32>> = means.iter().cloned().zip(cache.get(&means, |todo| {
             let m = load_text_embedder(&cfg, &models).unwrap();
             todo.iter().map(|k| m.embed_query(k.split_once('|').unwrap().1).unwrap()).collect()
         })).collect();
-        meaning_phrases = VOCABULARY.iter().map(|p| p.meaning.map(|m| mean_vecs[&format!("{text_model}|{m}")].clone())).collect();
+        meaning_phrases = VOCABULARY.iter().enumerate().flat_map(|(i, p)| p.meaning.iter().chain(p.also).map(move |m| (i, m))).map(|(i, m)| (i, mean_vecs[&format!("{text_model}|{m}")].clone())).collect();
     }
 
     let params = Params {
@@ -103,7 +103,7 @@ fn main() {
     let titles: Vec<&str> = VOCABULARY.iter().map(|p| p.title).collect();
     let t = std::time::Instant::now();
     let (look_floor, meaning_floor) = (env("THEME_LOOK_FLOOR", LOOK_FLOOR), env("THEME_MEANING_FLOOR", MEANING_FLOOR));
-    let (mut look, mut meaning) = (Channel::new(&look_phrases, look_floor), Channel::new(&meaning_phrases, meaning_floor));
+    let (mut look, mut meaning) = (Channel::new(look_phrases, look_floor), Channel::new(meaning_phrases, meaning_floor));
     look.add(&pics);
     meaning.add(&words);
     let channels = [look, meaning];

@@ -87,3 +87,20 @@ from its look, its words (when it has enough of them), a literal match and the q
 
 The constants were chosen on these sets with Best; Compact is the closer thing to an unseen test. Feelings have their
 own set, graded by hand (`eval/mood/README.md`).
+
+## Tried in December 2026 and not offered
+
+Two newer or larger models, on the same sets and ranking as Best (int8, M4 with 16 GB):
+
+| | Everyday nDCG@10 / MRR | Quotes nDCG@10 | Image step | Download on top of Best |
+|---|---|---|---|---|
+| Best | **0.837 / 0.967** | 0.728 | 1.5 to 2.0 photos/s | |
+| SigLIP 2 Giant (patch16-384) for images | 0.833 / 0.947 | 0.743 | 0.9 photos/s | 1.9 GB |
+| EmbeddingGemma 2 for words | not run | level (see below) | | 0.3 GB |
+
+- **SigLIP 2 Giant**: no better on everyday photos, and its quotes gain is inside the run-to-run noise (up to 0.04).
+  Half the speed and a bigger download for nothing a person would notice.
+- **EmbeddingGemma 2**: with the shipped thresholds 0.655, but its scores sit on another scale. Each model at its own
+  best threshold, without the mood part: 0.715 against 0.711. It would mean re-reading every library for no gain.
+
+A larger pack earns a place in Settings only with a clear gain on both sets.

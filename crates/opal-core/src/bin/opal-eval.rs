@@ -125,11 +125,12 @@ fn run() -> opal_core::error::Result<ExitCode> {
         return pool(&engine, &load_queries(&eval_dir)?, &PathBuf::from(out));
     }
     let report = run_eval(&engine, &load_queries(&eval_dir)?, &load_labels(&eval_dir)?)?;
-    println!("{:<5} {:<8} {:>7} {:>8} {:>6} {:>7}", "id", "kind", "nDCG10", "Rec20", "MRR", "ms");
+    println!("{:<5} {:<8} {:>7} {:>8} {:>6} {:>7} {:>6} {:>6} {:>6}", "id", "kind", "nDCG10", "Rec20", "MRR", "ms", "shown", "right", "of");
     for q in &report.per_query {
-        println!("{:<5} {:<8} {:>7.3} {:>8.3} {:>6.3} {:>7.1}", q.id, q.kind, q.ndcg10, q.recall20, q.mrr, q.ms);
+        println!("{:<5} {:<8} {:>7.3} {:>8.3} {:>6.3} {:>7.1} {:>6} {:>6} {:>6}", q.id, q.kind, q.ndcg10, q.recall20, q.mrr, q.ms, q.shown, q.shown_right, q.right);
     }
     println!("mean nDCG@10 {:.3}  Recall@20 {:.3}  MRR {:.3}  p95 {:.0} ms", report.mean_ndcg10, report.mean_recall20, report.mean_mrr, report.p95_ms);
+    println!("shown: {:.2} of them right, {:.2} of the right ones", report.shown_precision, report.shown_recall);
 
     if flag("--update-baseline") {
         std::fs::write(&baseline, serde_json::to_string_pretty(&report).expect("report serializes"))?;

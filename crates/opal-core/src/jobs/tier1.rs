@@ -107,8 +107,13 @@ impl Drop for Scratch {
     }
 }
 
-/// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
-/// Light and color are left out: the models read what is in the photo, not how it is shown.
+/// Per run, not per process: a run removes its folder at the end, under any other run still using it.
+fn scratch() -> Scratch {
+    static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Scratch(std::env::temp_dir().join(format!("opal-upright-{}-{run}", std::process::id())))
+}
+
 /// Work whose file is here to read: one only in iCloud Drive or OneDrive stays waiting rather than be downloaded.
 fn on_this_device(work: Vec<WorkItem>) -> Vec<WorkItem> {
     work.into_iter().filter(|w| std::fs::metadata(&w.abs_path).map_or(true, |m| !crate::library::cloud_only(&m))).collect()
@@ -128,6 +133,8 @@ fn frame_files(w: &WorkItem, n: usize, max_edge: Option<u32>, dir: &std::path::P
         .collect()
 }
 
+/// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
+/// Light and color are left out: the models read what is in the photo, not how it is shown.
 fn upright(w: &WorkItem, dir: &std::path::Path) -> Result<std::path::PathBuf> {
     let edit = crate::store::Edit { adjust: [0.0; 4], ..w.edit };
     if edit.is_none() {
@@ -141,10 +148,7 @@ impl Tier1<'_> {
         self.store.ensure_vec_table(VecKind::Image, self.image.model_id(), self.image.dim())?;
         self.store.ensure_vec_table(VecKind::TextQuote, self.text.model_id(), self.text.dim())?;
         let mut stats = Tier1Stats::default();
-        // Per run, not per process: a run removes its folder at the end, under any other run still using it.
-        static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let scratch = Scratch(std::env::temp_dir().join(format!("opal-upright-{}-{run}", std::process::id())));
+        let scratch = scratch();
         let pool = rayon::ThreadPoolBuilder::new().num_threads(crate::runtime::ocr_threads()).build().map_err(|e| Error::Ocr(e.to_string()))?;
 
         // With a degraded engine, text already read by its fallback is kept rather than read again.
@@ -164,6 +168,9 @@ impl Tier1<'_> {
                         }
                     }
                     let _ = std::fs::remove_file(f);
+                }
+                if lines.is_empty() && !w.abs_path.exists() {
+                    continue; // drive unplugged: stays pending rather than count as a video without words
                 }
                 self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), &lines.join("\n"))?;
                 self.store.put_ocr_lines(&w.content_hash, &[])?;
@@ -212,43 +219,8 @@ impl Tier1<'_> {
             meter.tick(chunk.len() - bad, bad);
         }
 
-        let work = self.store.pending(Stage::ImageEmbed, self.image.model_id(), usize::MAX)?;
-        let work = on_this_device(work);
-        let mut meter = self.meter(Stage::ImageEmbed, work.len(), on_progress);
-        for chunk in work.chunks(IMAGE_CHUNK) {
-            self.wait(cancel, &meter)?;
-            // A turned copy that cannot be made means pixels that cannot be decoded: the original then fails
-            // the same way and is reported as usual.
-            let files: Vec<_> = chunk.iter().map(|w| upright(w, &scratch.0).unwrap_or_else(|_| w.abs_path.clone())).collect();
-            let paths: Vec<_> = files.iter().map(|p| p.as_path()).collect();
-            let (mut ok, mut bad) = (0, 0);
-            let results = self.image.embed_images(&paths);
-            if let Some(Err(Error::Model(m))) = results.iter().find(|r| matches!(r, Err(Error::Model(_)))) {
-                tracing::warn!("image model failed: {m}");
-                broken.get_or_insert(Error::Model(m.clone()));
-                break;
-            }
-            for (w, r) in chunk.iter().zip(results) {
-                match r {
-                    Ok(v) => {
-                        self.store.put_vector(VecKind::Image, self.image.model_id(), &w.content_hash, &v)?;
-                        if crate::library::is_video(&w.abs_path) {
-                            self.embed_frames(w, &scratch.0)?;
-                        }
-                        self.store.mark_done(Stage::ImageEmbed, &w.content_hash, self.image.model_id())?;
-                        ok += 1;
-                    }
-                    Err(_) if !w.abs_path.exists() => {}
-                    Err(e) => {
-                        tracing::warn!(path = %w.abs_path.display(), "image analysis failed: {e}");
-                        self.store.mark_failed(Stage::ImageEmbed, &w.content_hash, &e.to_string())?;
-                        bad += 1;
-                    }
-                }
-            }
-            stats.image_embedded += ok;
-            stats.failed += bad;
-            meter.tick(ok, bad);
+        if let Some(e) = self.look(Stage::ImageEmbed, &scratch.0, cancel, on_progress, &mut stats)? {
+            broken.get_or_insert(e);
         }
         if let Some(pass) = &self.faces {
             self.find_faces(pass, &pool, &scratch.0, cancel, on_progress, &mut stats)?;
@@ -257,6 +229,61 @@ impl Tier1<'_> {
         match broken {
             Some(e) => Err(e),
             None => Ok(stats),
+        }
+    }
+
+    /// Looks at every photo waiting for `stage` with the image model. A model that won't run ends it and is
+    /// returned: the photos stay waiting.
+    fn look(&self, stage: Stage, scratch: &std::path::Path, cancel: &CancelToken, on_progress: &dyn Fn(Progress), stats: &mut Tier1Stats) -> Result<Option<Error>> {
+        let work = self.store.pending(stage, self.image.model_id(), usize::MAX)?;
+        let work = on_this_device(work);
+        let mut meter = self.meter(stage, work.len(), on_progress);
+        for chunk in work.chunks(IMAGE_CHUNK) {
+            self.wait(cancel, &meter)?;
+            // A turned copy that cannot be made means pixels that cannot be decoded: the original then fails
+            // the same way and is reported as usual.
+            let files: Vec<_> = chunk.iter().map(|w| upright(w, scratch).unwrap_or_else(|_| w.abs_path.clone())).collect();
+            let paths: Vec<_> = files.iter().map(|p| p.as_path()).collect();
+            let (mut ok, mut bad) = (0, 0);
+            let results = self.image.embed_images(&paths);
+            if let Some(Err(Error::Model(m))) = results.iter().find(|r| matches!(r, Err(Error::Model(_)))) {
+                tracing::warn!("image model failed: {m}");
+                return Ok(Some(Error::Model(m.clone())));
+            }
+            for (w, r) in chunk.iter().zip(results) {
+                match r {
+                    Ok(v) => {
+                        self.store.put_vector(VecKind::Image, self.image.model_id(), &w.content_hash, &v)?;
+                        if crate::library::is_video(&w.abs_path) {
+                            self.embed_frames(w, scratch)?;
+                        }
+                        self.store.mark_done(stage, &w.content_hash, self.image.model_id())?;
+                        ok += 1;
+                    }
+                    Err(_) if !w.abs_path.exists() => {}
+                    Err(e) => {
+                        tracing::warn!(path = %w.abs_path.display(), "image analysis failed: {e}");
+                        self.store.mark_failed(stage, &w.content_hash, &e.to_string())?;
+                        bad += 1;
+                    }
+                }
+            }
+            stats.image_embedded += ok;
+            stats.failed += bad;
+            meter.tick(ok, bad);
+        }
+        Ok(None)
+    }
+
+    /// Gets `self.image` ready to take over: looks at every photo with it, beside the vectors search uses now,
+    /// then makes it the model of record. Stopping loses nothing; the next run goes on where it was.
+    pub fn run_next(&self, cancel: &CancelToken, on_progress: &dyn Fn(Progress)) -> Result<Tier1Stats> {
+        self.store.ensure_vec_table(VecKind::Image, self.image.model_id(), self.image.dim())?;
+        let mut stats = Tier1Stats::default();
+        let scratch = scratch();
+        match self.look(Stage::ImageNext, &scratch.0, cancel, on_progress, &mut stats)? {
+            Some(e) => Err(e),
+            None => self.store.promote_next(self.image.model_id()).map(|()| stats),
         }
     }
 

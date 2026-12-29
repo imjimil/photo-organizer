@@ -61,9 +61,15 @@
   /* Leaving: sheets, menus and editors go quicker than they come. */
   --t-exit: 160ms;
 
+  /* Every top bar is this tall: the Mac window buttons sit on its middle line (trafficLightPosition in tauri.conf.json). */
   --toolbar: 52px;
-  --sidebar: 236px;
+  /* Where a bar's first control starts, clear of those buttons. Full screen has none. */
+  --lights: 92px;
   color-scheme: light;
+}
+
+.full {
+  --lights: 14px;
 }
 
 @supports (color: AccentColor) {

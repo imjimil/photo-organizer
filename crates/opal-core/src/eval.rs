@@ -1,4 +1,4 @@
-//! Search-quality evaluation: nDCG@10, Recall@20, MRR over `eval/queries.yaml` + `eval/labels.jsonl`.
+//! Search-quality evaluation: nDCG@10, Recall@20, MRR, and how right and complete the strong matches are, over `eval/queries.yaml` + `eval/labels.jsonl`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -34,6 +34,13 @@ pub struct QueryScore {
     pub recall20: f64,
     pub mrr: f64,
     pub ms: f64,
+    /// Photos shown without asking for weaker matches, how many of those are labelled right, and how many are right at all.
+    #[serde(default)]
+    pub shown: usize,
+    #[serde(default)]
+    pub shown_right: usize,
+    #[serde(default)]
+    pub right: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -43,6 +50,11 @@ pub struct EvalReport {
     pub mean_recall20: f64,
     pub mean_mrr: f64,
     pub p95_ms: f64,
+    /// Of everything shown, the share that is right; and of everything right, the share shown.
+    #[serde(default)]
+    pub shown_precision: f64,
+    #[serde(default)]
+    pub shown_recall: f64,
 }
 
 fn dcg(gains: impl Iterator<Item = u8>) -> f64 {
@@ -111,20 +123,27 @@ pub fn run_eval(engine: &SearchEngine, queries: &[EvalQuery], labels: &HashMap<S
     let mut per_query = Vec::new();
     for q in queries {
         let start = Instant::now();
-        let hits = engine.search(&parse(&q.text), 50)?;
+        let hits = engine.search(&parse(&q.text), 300)?;
         let ms = start.elapsed().as_secs_f64() * 1000.0;
         let g = labels.get(&q.id).unwrap_or(&empty);
         let mut groups = Vec::with_capacity(hits.len());
+        let mut strong = 0; // the strong ones come first
         for h in hits {
+            strong += usize::from(h.strong);
             let copies: Vec<String> = engine.store.images_for_hash(&h.content_hash)?.into_iter().map(|r| r.file.rel_path).collect();
             groups.push(if copies.is_empty() { vec![h.rel_path] } else { copies });
         }
+        let is_right = |p: &&String| g.get(*p).is_some_and(|&x| x >= 1);
+        let shown = collapse_copies(groups[..strong].to_vec(), g);
+        let (shown_right, right) = (shown.iter().filter(is_right).count(), g.values().filter(|&&x| x >= 1).count());
         let ranked = collapse_copies(groups, g);
-        per_query.push(QueryScore { id: q.id.clone(), kind: q.kind.clone(), ndcg10: ndcg_at(10, &ranked, g), recall20: recall_at(20, &ranked, g), mrr: mrr(&ranked, g), ms });
+        per_query.push(QueryScore { id: q.id.clone(), kind: q.kind.clone(), ndcg10: ndcg_at(10, &ranked, g), recall20: recall_at(20, &ranked, g), mrr: mrr(&ranked, g), ms, shown: shown.len(), shown_right, right });
     }
     let mean = |f: fn(&QueryScore) -> f64| per_query.iter().map(f).sum::<f64>() / per_query.len().max(1) as f64;
     let mut times: Vec<f64> = per_query.iter().map(|q| q.ms).collect();
     times.sort_by(f64::total_cmp);
     let p95_ms = times.get(((times.len() as f64 * 0.95).ceil() as usize).saturating_sub(1)).copied().unwrap_or(0.0);
-    Ok(EvalReport { mean_ndcg10: mean(|q| q.ndcg10), mean_recall20: mean(|q| q.recall20), mean_mrr: mean(|q| q.mrr), p95_ms, per_query })
+    let sum = |f: fn(&QueryScore) -> usize| per_query.iter().map(f).sum::<usize>() as f64;
+    let right = sum(|q| q.shown_right);
+    Ok(EvalReport { shown_precision: right / sum(|q| q.shown).max(1.0), shown_recall: right / sum(|q| q.right).max(1.0), mean_ndcg10: mean(|q| q.ndcg10), mean_recall20: mean(|q| q.recall20), mean_mrr: mean(|q| q.mrr), p95_ms, per_query })
 }

@@ -42,9 +42,12 @@ pub enum Stage {
     TextEmbed,
     ImageEmbed,
     Faces,
+    /// Image vectors of the model being switched to, made while the current one still searches (`Store::promote_next`).
+    ImageNext,
 }
 
 impl Stage {
+    /// The stages of the models in use (not `ImageNext`).
     pub const ALL: [Stage; 4] = [Stage::Ocr, Stage::TextEmbed, Stage::ImageEmbed, Stage::Faces];
 
     pub fn as_str(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Stage {
             Stage::TextEmbed => "text_embed",
             Stage::ImageEmbed => "image_embed",
             Stage::Faces => "faces",
+            Stage::ImageNext => "image_next",
         }
     }
 }
