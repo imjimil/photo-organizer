@@ -30,10 +30,11 @@ pub struct ImportReport {
 /// that are taken get " (2)", " (3)"…; nothing is overwritten. `progress(done, total)` follows along;
 /// `cancel` stops it between files.
 pub fn import(store: &Store, from: &Path, to: &Path, cancel: &CancelToken, progress: &dyn Fn(usize, usize)) -> Result<ImportReport> {
-    let mut entries = list(from).0;
+    let (mut entries, unreadable) = list(from);
     // Stills first, so a motion file can follow the still it belongs to.
     entries.sort_by(|a, b| is_video(&a.abs).cmp(&is_video(&b.abs)).then_with(|| a.rel.cmp(&b.rel)));
-    let mut report = ImportReport::default();
+    // A folder that would not open is told, or its photos would be thought safe to wipe from the card.
+    let mut report = ImportReport { failed: unreadable.into_iter().map(|(rel, why)| (from.join(rel), why)).collect(), ..Default::default() };
     let mut seen = HashSet::new();
     // Where each still went, by its name on the card without extension (lowercased): "dcim/100apple/img_0001".
     let mut stills: HashMap<String, PathBuf> = HashMap::new();

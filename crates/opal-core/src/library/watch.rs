@@ -13,14 +13,14 @@ pub struct Watcher {
     _inner: RecommendedWatcher,
 }
 
-/// Image files and extension-less paths (folders renamed or removed) matter; hidden files and other types do not.
+/// Image files, folders (also "Paris.2024") and extension-less paths (folders renamed or removed) matter; hidden files and other types do not.
 fn relevant(path: &Path) -> bool {
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     if name.starts_with('.') {
         return false;
     }
     match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()),
+        Some(ext) => IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()) || path.is_dir(),
         None => true,
     }
 }

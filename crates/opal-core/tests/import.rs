@@ -153,3 +153,20 @@ fn photos_moved_to_the_trash_are_imported_again() {
     scan_source(&store, &src, &dir.path().join("thumbs"), &CancelToken::new()).unwrap();
     assert_eq!(import(&store, &card, &lib, &CancelToken::new(), &|_, _| {}).unwrap().copied, 1);
 }
+
+/// Someone wipes the card once an import says all is in: a folder it could not open has to be told.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_would_not_open_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (to, card) = (dir.path().join("lib"), dir.path().join("card"));
+    write_png(&card.join("a.png"), 8, 8, 1);
+    write_png(&card.join("locked/b.png"), 8, 8, 2);
+    let lock = |mode| std::fs::set_permissions(card.join("locked"), std::fs::Permissions::from_mode(mode)).unwrap();
+    lock(0o000);
+    let report = import(&Store::open_in_memory().unwrap(), &card, &to, &CancelToken::new(), &|_, _| {}).unwrap();
+    lock(0o755);
+    assert_eq!((report.copied, report.failed.len()), (1, 1));
+    assert_eq!(report.failed[0].0, card.join("locked"));
+}

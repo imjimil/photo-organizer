@@ -654,7 +654,8 @@ impl Engine {
             let result = loop {
                 me.rerun.store(false, Ordering::SeqCst);
                 set(IndexStatus { running: true, phase: "scanning", ..Default::default() });
-                let r = me.run_index(&cancel, &set);
+                // A panic (a file that trips a decoder) ends this run, not indexing until the next launch.
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.run_index(&cancel, &set))).unwrap_or_else(|_| Err("Indexing stopped unexpectedly. Rescan Folders tries again.".into()));
                 if r.is_err() || !me.rerun.load(Ordering::SeqCst) {
                     break r;
                 }
@@ -734,11 +735,12 @@ impl Engine {
     fn refresh_themes(&self, look: &LazyLook, text: &LazyText, set: &dyn Fn(IndexStatus)) -> Result<(), String> {
         let latest = |stage, model: &str| self.store.latest_embed(stage, model).map_err(|e| e.to_string());
         let basis = opal_core::jobs::themes_basis(&look.id, &text.id);
-        // The vocabulary is in the key too: an update that adds or rewords phrases finds the themes again.
+        // The vocabulary and the rules are in the key too: an update that changes either finds the themes again.
         let vocabulary = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             opal_core::themes::VOCABULARY.hash(&mut h);
+            opal_core::themes::RULES.hash(&mut h);
             h.finish()
         };
         let from = format!("{basis}@{:?}/{:?}#{vocabulary:x}", latest(Stage::ImageEmbed, &look.id)?, latest(Stage::TextEmbed, &text.id)?);

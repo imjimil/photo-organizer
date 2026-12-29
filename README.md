@@ -269,7 +269,7 @@ npx tsc -b && npx eslint src && npx vitest run          # types, lint, unit test
 CI runs all of this on macOS and Windows for every push and pull request.
 
 **Measuring search quality.** `opal-eval` indexes a library and scores it against `eval/queries.yaml` and
-`eval/labels.jsonl` (nDCG@10, Recall@20, MRR), with an optional baseline to catch regressions:
+`eval/labels.jsonl` (nDCG@10, Recall@20, MRR, and how right and complete the shown matches are), with an optional baseline to catch regressions:
 
 ```sh
 cargo run --release -p opal-core --bin opal-eval -- \

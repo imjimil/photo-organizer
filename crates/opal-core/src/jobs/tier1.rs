@@ -107,8 +107,6 @@ impl Drop for Scratch {
     }
 }
 
-/// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
-/// Light and color are left out: the models read what is in the photo, not how it is shown.
 /// Work whose file is here to read: one only in iCloud Drive or OneDrive stays waiting rather than be downloaded.
 fn on_this_device(work: Vec<WorkItem>) -> Vec<WorkItem> {
     work.into_iter().filter(|w| std::fs::metadata(&w.abs_path).map_or(true, |m| !crate::library::cloud_only(&m))).collect()
@@ -128,6 +126,8 @@ fn frame_files(w: &WorkItem, n: usize, max_edge: Option<u32>, dir: &std::path::P
         .collect()
 }
 
+/// The file to read for `w`: the file itself, or an edited copy in `dir` when the user turned or cropped it.
+/// Light and color are left out: the models read what is in the photo, not how it is shown.
 fn upright(w: &WorkItem, dir: &std::path::Path) -> Result<std::path::PathBuf> {
     let edit = crate::store::Edit { adjust: [0.0; 4], ..w.edit };
     if edit.is_none() {
@@ -164,6 +164,9 @@ impl Tier1<'_> {
                         }
                     }
                     let _ = std::fs::remove_file(f);
+                }
+                if lines.is_empty() && !w.abs_path.exists() {
+                    continue; // drive unplugged: stays pending rather than count as a video without words
                 }
                 self.store.put_ocr(&w.content_hash, self.ocr.engine_id(), &lines.join("\n"))?;
                 self.store.put_ocr_lines(&w.content_hash, &[])?;

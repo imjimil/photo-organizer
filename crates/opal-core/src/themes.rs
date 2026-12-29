@@ -16,18 +16,26 @@ pub struct Phrase {
     pub look: Option<&'static str>,
     /// For the text model, as a search query: what words about it say.
     pub meaning: Option<&'static str>,
+    /// Other ways words speak of it, each read on its own: "I miss you" is about grief and never says so.
+    pub also: &'static [&'static str],
+}
+
+impl Phrase {
+    const fn also(self, also: &'static [&'static str]) -> Phrase {
+        Phrase { also, ..self }
+    }
 }
 
 const fn look(title: &'static str, look: &'static str) -> Phrase {
-    Phrase { title, look: Some(look), meaning: None }
+    Phrase { title, look: Some(look), meaning: None, also: &[] }
 }
 
 const fn meaning(title: &'static str, meaning: &'static str) -> Phrase {
-    Phrase { title, look: None, meaning: Some(meaning) }
+    Phrase { title, look: None, meaning: Some(meaning), also: &[] }
 }
 
 const fn both(title: &'static str, look: &'static str, meaning: &'static str) -> Phrase {
-    Phrase { title, look: Some(look), meaning: Some(meaning) }
+    Phrase { title, look: Some(look), meaning: Some(meaning), also: &[] }
 }
 
 /// Every theme Opal can find. Titles must be ones a person is glad to see over a group of their own photos:
@@ -97,7 +105,7 @@ pub const VOCABULARY: &[Phrase] = &[
     look("Live music", "a photo of a band playing live music at a concert"),
     look("Festivals", "a photo of a crowded outdoor festival"),
     look("Dinners with friends", "a photo of friends sharing a meal around a table"),
-    both("Family time", "a photo of a family spending time together", "love for family, parents, children and siblings"),
+    both("Family time", "a photo of a family spending time together", "love for family, parents, children and siblings").also(&["my brother", "my mother"]),
     look("Kids at play", "a photo of children playing"),
     look("Little ones", "a photo of a baby"),
     look("Selfies", "a selfie photo of a smiling face taken at arm's length"),
@@ -186,8 +194,8 @@ pub const VOCABULARY: &[Phrase] = &[
     look("Signs", "a photo of a street sign or a shop sign"),
     look("Receipts and documents", "a photo of a receipt or a paper document"),
     // What the words say (quotes, notes, posts): read from the text in the image
-    meaning("Grief and healing", "grief after losing someone, and slowly healing"),
-    meaning("Missing someone", "missing someone who is far away or gone"),
+    meaning("Grief and healing", "grief after losing someone, and slowly healing").also(&["mourning the death of a loved one", "missing someone who passed away", "learning to live with grief"]),
+    meaning("Missing someone", "missing someone who is far away or gone").also(&["I miss you"]),
     meaning("Loneliness", "feeling lonely and alone, even around people"),
     meaning("Heartbreak", "heartbreak after a breakup"),
     meaning("Hope", "hope that things will get better"),
@@ -195,14 +203,14 @@ pub const VOCABULARY: &[Phrase] = &[
     meaning("Friendship", "friendship and best friends"),
     meaning("Growing up", "growing up, childhood and getting older"),
     meaning("Finding home", "longing for home and a place to belong"),
-    meaning("Faith", "faith, God and prayer"),
+    meaning("Faith", "faith, God and prayer").also(&["God", "prayer"]),
     meaning("Courage", "courage and being brave when afraid"),
     meaning("Letting go", "letting go, moving on and endings"),
     meaning("A busy mind", "anxiety and an overwhelmed, restless mind"),
     meaning("Gratitude", "gratitude and appreciating the small things"),
     meaning("New beginnings", "change, new beginnings and starting over"),
     meaning("On writing", "writing, poetry and the life of a writer"),
-    meaning("Myths and legends", "Greek myths, gods and legends"),
+    meaning("Myths and legends", "Greek myths, gods and legends").also(&["Greek mythology", "Orpheus and Eurydice"]),
     meaning("From great writers", "a quote from a famous author, poet or philosopher"),
     meaning("Made me laugh", "a funny joke or something silly"),
     meaning("Life lessons", "advice about how to live a good life"),
@@ -211,6 +219,9 @@ pub const VOCABULARY: &[Phrase] = &[
     meaning("Kindness", "being kind to other people"),
     meaning("Recipes", "a recipe with ingredients and cooking steps"),
 ];
+
+/// Goes up when [`discover`] or how phrases are read changes: themes found by older rules are found again.
+pub const RULES: u32 = 2;
 
 /// How sure a match must be. See [`discover`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -248,7 +259,7 @@ pub struct Theme {
 /// One reading of the library: the photos it can read, each scored against every phrase it has a form for.
 /// Filled a page of vectors at a time, so a library's vectors are never in memory at once, only its scores.
 pub struct Channel {
-    /// Vocabulary index of each column, and that phrase's L2-normalized vector here.
+    /// Vocabulary index of each column, and the L2-normalized vector of one way to say that phrase here.
     phrases: Vec<(usize, Vec<f32>)>,
     /// Library index of each row.
     photos: Vec<usize>,
@@ -258,11 +269,10 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// A reading with no photos yet. `phrases[p]` is vocabulary phrase p's L2-normalized vector here, `None`
-    /// when it has no form here. A match must clear the median of every photo–phrase match (nearly all
+    /// A reading with no photos yet. `phrases` are vocabulary indices with an L2-normalized vector here, one for
+    /// each way to say the phrase. A match must clear the median of every photo–phrase match (nearly all
     /// non-matches) by `floor_sigmas` robust standard deviations: [`LOOK_FLOOR`] or [`MEANING_FLOOR`].
-    pub fn new(phrases: &[Option<Vec<f32>>], floor_sigmas: f32) -> Channel {
-        let phrases = phrases.iter().enumerate().filter_map(|(p, v)| v.clone().map(|v| (p, v))).collect();
+    pub fn new(phrases: Vec<(usize, Vec<f32>)>, floor_sigmas: f32) -> Channel {
         Channel { phrases, photos: Vec::new(), scores: Vec::new(), floor_sigmas }
     }
 
@@ -345,9 +355,19 @@ fn matches(ch: &Channel, params: &Params) -> Vec<(usize, usize, f32)> {
             (k, if spread < FLAT { f32::NEG_INFINITY } else { (c[i * m + k] - center) / spread })
         }));
         zs.sort_by(|a, b| b.1.total_cmp(&a.1));
-        for &(k, z) in zs.iter().take(params.top_k) {
-            if z >= params.z && c[i * m + k] >= floor {
-                out.push((*photo, ch.phrases[k].0, z));
+        // A phrase counts once, by the way of saying it that matches best.
+        let mut seen: Vec<usize> = Vec::with_capacity(params.top_k);
+        for &(k, z) in &zs {
+            let phrase = ch.phrases[k].0;
+            if z < params.z || seen.len() == params.top_k {
+                break;
+            }
+            if seen.contains(&phrase) {
+                continue;
+            }
+            seen.push(phrase);
+            if c[i * m + k] >= floor {
+                out.push((*photo, phrase, z));
             }
         }
     }
@@ -405,7 +425,7 @@ mod tests {
     }
 
     fn reading(photos: Vec<(usize, Vec<f32>)>, phrases: &[Option<Vec<f32>>], floor_sigmas: f32) -> Channel {
-        let mut ch = Channel::new(phrases, floor_sigmas);
+        let mut ch = Channel::new(phrases.iter().cloned().enumerate().filter_map(|(p, v)| Some((p, v?))).collect(), floor_sigmas);
         ch.add(&photos);
         ch
     }
@@ -514,6 +534,21 @@ mod tests {
         let mut got: Vec<usize> = found[0].members.iter().map(|m| m.0).collect();
         got.sort();
         assert_eq!(got, (20..28).collect::<Vec<_>>(), "indices are the library's, not the reading's");
+    }
+
+    #[test]
+    fn a_theme_gathers_every_way_of_saying_it_and_counts_a_photo_once() {
+        let mut seed = 11;
+        let mut photos = near(&axis(0), 6, &mut seed);
+        photos.extend(near(&axis(1), 6, &mut seed));
+        photos.push(unit(axis(0).iter().zip(axis(1)).map(|(a, b)| a + b).collect())); // says both
+        photos.extend(background(40, &mut seed));
+        let mut ch = Channel::new(vec![(0, axis(0)), (0, axis(1))], MEANING_FLOOR);
+        ch.add(&photos.iter().cloned().enumerate().collect::<Vec<_>>());
+        let found = discover(&[ch], &["Grief"], photos.len(), &PARAMS);
+        let mut members: Vec<usize> = found[0].members.iter().map(|m| m.0).collect();
+        members.sort();
+        assert_eq!(members, (0..13).collect::<Vec<_>>());
     }
 
     #[test]

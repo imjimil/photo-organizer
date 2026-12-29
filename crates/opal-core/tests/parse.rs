@@ -1,4 +1,4 @@
-use opal_core::search::{parse, MatchLevel, SearchMode};
+use opal_core::search::{parse, SearchMode};
 
 #[test]
 fn quoted_exact_phrase() {
@@ -62,9 +62,8 @@ fn bare_visual_is_a_meaning_word() {
 }
 
 #[test]
-fn match_and_meaning() {
-    let p = parse("match:strict warmth");
-    assert_eq!(p.match_level, MatchLevel::Strict);
+fn plain_words_are_meaning() {
+    let p = parse("warmth");
     assert_eq!(p.meaning_text, "warmth");
     assert_eq!(p.mode, SearchMode::Meaning);
 }
@@ -115,14 +114,6 @@ fn lone_dash_and_plus_are_ignored() {
     let p = parse("- + \"\"");
     assert_eq!(p.mode, SearchMode::FilterOnly);
     assert!(p.exclude_words.is_empty() && p.include_words.is_empty() && p.exact_phrases.is_empty());
-}
-
-#[test]
-fn serializes_compatible_with_frontend() {
-    let v = serde_json::to_value(parse("warmth")).unwrap();
-    assert_eq!(v["vibe_text"], "warmth");
-    assert_eq!(v["mode"], "vibe");
-    assert_eq!(v["match"], "balanced");
 }
 
 /// Every filter the search page writes (`frontend/src/lib/filters.ts`, `components/Filters.tsx`) is one this reads.

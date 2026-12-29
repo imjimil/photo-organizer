@@ -184,7 +184,7 @@
 }
 
 .win.inactive .titlebar-app,
-.win.inactive .win-controls button:not(:hover):not(.is-hovered) {
+.win.inactive .win-controls button:not(:hover) {
   color: var(--label-3);
 }
 
@@ -230,8 +230,7 @@
   stroke-width: 1;
 }
 
-.win-controls button:hover,
-.win-controls button.is-hovered {
+.win-controls button:hover {
   background: var(--win-subtle-hover);
 }
 

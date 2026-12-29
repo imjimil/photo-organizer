@@ -228,8 +228,13 @@ pub fn burst_members(engine: Eng<'_>, id: i64) -> Res<Vec<Card>> {
     Ok(engine.store.burst_members(&row.file.content_hash).map_err(s)?.into_iter().map(|r| card(&engine, r)).collect())
 }
 
+/// The photos among `ids` still in the library, with their content.
+fn known(e: &Engine, ids: &[i64]) -> Res<Vec<(i64, ContentHash)>> {
+    ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| (r.id.0, r.file.content_hash)).map_err(s)).collect()
+}
+
 fn hashes(e: &Engine, ids: &[i64]) -> Res<Vec<ContentHash>> {
-    ids.iter().filter_map(|&id| e.store.image(ImageId(id)).transpose()).map(|r| r.map(|r| r.file.content_hash).map_err(s)).collect()
+    Ok(known(e, ids)?.into_iter().map(|p| p.1).collect())
 }
 
 #[tauri::command(async)]
@@ -562,9 +567,10 @@ pub fn delete_album(engine: Eng<'_>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 pub fn add_tags(engine: Eng<'_>, ids: Vec<i64>, tags: Vec<String>) -> Res<Vec<TagAdded>> {
     let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-    let hs = hashes(&engine, &ids)?;
+    let found = known(&engine, &ids)?;
+    let hs: Vec<ContentHash> = found.iter().map(|f| f.1.clone()).collect();
     let added = engine.store.add_tags(&hs, &tags).map_err(s)?;
-    Ok(added.into_iter().map(|(tag, new)| TagAdded { tag, ids: ids_with(&ids, &hs, &new) }).collect())
+    Ok(added.into_iter().map(|(tag, new)| TagAdded { tag, ids: ids_with(&found, &new) }).collect())
 }
 
 /// A tag and the photos that got it (they didn't have it before): what Undo takes back.
@@ -574,9 +580,10 @@ pub struct TagAdded {
     ids: Vec<i64>,
 }
 
-/// The ids among `ids` (whose contents are `hs`, in order) whose content is in `of`.
-fn ids_with(ids: &[i64], hs: &[ContentHash], of: &[ContentHash]) -> Vec<i64> {
-    ids.iter().zip(hs).filter(|(_, h)| of.contains(h)).map(|(&i, _)| i).collect()
+/// The ids among `photos` whose content is in `of`.
+fn ids_with(photos: &[(i64, ContentHash)], of: &[ContentHash]) -> Vec<i64> {
+    let of: HashSet<&ContentHash> = of.iter().collect();
+    photos.iter().filter(|(_, h)| of.contains(h)).map(|(i, _)| *i).collect()
 }
 
 #[tauri::command(async)]
@@ -1086,9 +1093,10 @@ pub fn delete_smart_album(engine: Eng<'_>, id: i64) -> Res<()> {
 #[tauri::command(async)]
 /// Returns the photos that weren't in the album yet: what Undo takes back.
 pub fn add_to_album(engine: Eng<'_>, album: i64, ids: Vec<i64>) -> Res<Vec<i64>> {
-    let hs = hashes(&engine, &ids)?;
+    let found = known(&engine, &ids)?;
+    let hs: Vec<ContentHash> = found.iter().map(|f| f.1.clone()).collect();
     let new = engine.store.add_to_album(album, &hs).map_err(s)?;
-    Ok(ids_with(&ids, &hs, &new))
+    Ok(ids_with(&found, &new))
 }
 
 #[tauri::command(async)]

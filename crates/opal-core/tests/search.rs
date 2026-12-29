@@ -361,8 +361,7 @@ fn a_sign_does_not_outrank_the_thing_itself() {
     let hits = lib.search("something furry", 100);
     assert_eq!(hits[0].rel_path, "cat");
     assert!(hits[0].strong && hits[0].kinds.image_vec);
-    let sign = &hits[place(&hits, "sign")];
-    assert!(!sign.strong && !sign.kinds.text_vec);
+    assert!(hits.iter().all(|h| h.rel_path != "sign" || (!h.strong && !h.kinds.text_vec)));
 }
 
 #[test]
@@ -397,7 +396,7 @@ fn a_mood_lifts_what_feels_like_it() {
     assert!(hits[0].kinds.mood);
     let sunset = &hits[place(&hits, "sunset")];
     assert!(!sunset.kinds.mood);
-    assert!(place(&hits, "sad quote") < place(&hits, "p1"));
+    assert!(place(&hits, "sad quote") < hits.iter().position(|h| h.rel_path.starts_with('p')).unwrap_or(hits.len()));
     assert!(lib.search("sunset", 100).iter().all(|h| !h.kinds.mood), "a plain search has no mood");
 }
 
@@ -417,8 +416,19 @@ fn filters_do_not_starve_results() {
         lib.add(&format!("keep/k{i}"), Some([-0.5, 0.0]), None);
     }
     let hits = lib.search("sunset in:keep", 20);
-    assert_eq!(hits.len(), 20);
+    assert_eq!(hits.len(), 12, "nothing there is a sunset: the closest dozen");
     assert!(hits.iter().all(|h| h.rel_path.starts_with("keep/")));
+}
+
+#[test]
+fn what_has_nothing_to_do_with_the_search_is_not_a_weaker_match() {
+    let lib = Chosen::new(300);
+    for i in 0..15 {
+        lib.add(&format!("sunset{i}"), Some([0.4, 0.0]), None);
+    }
+    let hits = lib.search("sunset", 200);
+    assert_eq!(hits.len(), 15);
+    assert!(hits.iter().all(|h| h.strong));
 }
 
 #[test]
@@ -438,7 +448,7 @@ fn photos_indexed_after_the_first_search_are_found_too() {
     lib.add("later", Some([0.4, 0.0]), None);
     assert_eq!(lib.search("sunset", 100)[0].rel_path, "later");
     lib.add("later", Some([-0.4, 0.0]), None); // looked at again, after an edit
-    assert_eq!(lib.search("sunset", 100).last().unwrap().rel_path, "later");
+    assert!(lib.search("sunset", 100).iter().all(|h| h.rel_path != "later"));
 }
 
 #[test]
@@ -467,8 +477,9 @@ fn a_filter_reaches_the_lowest_ranked_photos() {
     for i in 0..40 {
         lib.add(&format!("keep/k{i}"), Some([-0.5, 0.0]), None);
     }
-    assert_eq!(lib.search("sunset in:keep", 20).len(), 20);
-    assert_eq!(lib.search("sunset in:keep", 100).len(), 40);
+    let hits = lib.search("sunset in:keep", 20);
+    assert_eq!(hits.len(), 12);
+    assert!(hits.iter().all(|h| h.rel_path.starts_with("keep/")));
 }
 
 #[test]

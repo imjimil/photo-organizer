@@ -270,7 +270,7 @@ export function Viewer(p: Props) {
     if (phase !== 'closing') return
     const el = img.current ?? video.current
     if (!el) return
-    const tile = pictureRect(document.querySelector<HTMLElement>(`.tile[data-id="${card.id}"]`))
+    const tile = pictureRect(document.querySelector<HTMLElement>(`:is(.tile, .cover)[data-id="${card.id}"]`))
     if (tile) {
       el.style.transition = ZOOM_T
       el.style.transform = delta(tile, fit(card, p.infoOpen))

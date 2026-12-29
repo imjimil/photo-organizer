@@ -125,7 +125,9 @@ export default function App() {
   const { open: openPhotos, refresh: refreshPhotos, clear: clearPhotos } = photos
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<SearchResult | null>(null)
-  const [busy, setBusy] = useState(false)
+  /** Searches on their way, also those a newer one has replaced: each takes itself off when it ends. */
+  const [pending, setPending] = useState(0)
+  const busy = pending > 0
   const [searchError, setSearchError] = useState<string | null>(null)
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [anchor, setAnchor] = useState<number | null>(null)
@@ -296,10 +298,13 @@ export default function App() {
     return () => ro.disconnect()
   }, [])
 
+  /** The timer of the toast showing: a new one starts its own, or saying the same thing twice would cut it short. */
+  const toastEnds = useRef(0)
   const toast = useCallback((msg: string, ms = 2000, action: { label: string; run: () => void } | null = null) => {
     setToastMsg(msg)
     setToastAction(action)
-    window.setTimeout(() => setToastMsg((m) => (m === msg ? null : m)), ms)
+    window.clearTimeout(toastEnds.current)
+    toastEnds.current = window.setTimeout(() => setToastMsg(null), ms)
   }, [])
   const toggleBurst = useCallback(
     (c: Card) => {
@@ -569,10 +574,18 @@ export default function App() {
       return shown.slice(inView[0], inView[1] + 1).filter((c) => !selection.has(c.id)).slice(0, 2).map((c) => c.id)
     }
   })
+  /** Has `photo`, taken in `month`, among the loaded photos. False when another view was opened meanwhile. */
+  const loadAround = async (month: string, photo: number) => {
+    if (shown.some((c) => c.id === photo)) return true
+    const from = offsetOf(months, month)
+    const deep = await api.position(view, photo, sort).catch(() => null)
+    // Far into a big month: from the photo itself, as the start of the month would not reach it.
+    return openPhotos(view, sort, deep !== null && deep > from + PAGE / 2 ? deep : from)
+  }
   /** The month the last change of level landed on, until it is scrolled. */
   const landed = useRef<{ month: string; top: number } | null>(null)
   /** Moves between Years, Months and all photos, staying at the same time in the library or going to `month`. */
-  const goLevel = async (to: Level, month?: string, from: Point | null = null, photo?: number) => {
+  const goLevel = async (to: Level, month?: string, from: Point | null = null) => {
     const sc = scroller.current
     if (!sc || (to === at && !month)) return
     const turn = ++nav.current
@@ -584,14 +597,9 @@ export default function App() {
       const tile = first && sc.querySelector(`.tile[data-id="${first.id}"]`)
       left.current = tile ? { month: m, id: first.id, down: tile.getBoundingClientRect().top - tile.closest('.grid')!.getBoundingClientRect().top - sc.scrollTop } : null
     }
-    const back = to === 'all' && photo === undefined && left.current?.month === m && shown.some((c) => c.id === left.current!.id) ? left.current : null
+    const back = to === 'all' && left.current?.month === m && shown.some((c) => c.id === left.current!.id) ? left.current : null
     // The photos are there before anything moves, so the zoom never lands on an empty page.
-    if (to === 'all' && !back && (photo === undefined ? loadedAt(m) < 0 : !shown.some((c) => c.id === photo))) {
-      const month = offsetOf(months, m)
-      const deep = photo === undefined ? null : await api.position(view, photo, sort).catch(() => null)
-      // Far into a big month: from the photo itself, as the start of the month would not reach it.
-      if (turn !== nav.current || !(await openPhotos(view, sort, deep !== null && deep > month + PAGE / 2 ? deep : month))) return
-    }
+    if (to === 'all' && !back && loadedAt(m) < 0 && !(await openPhotos(view, sort, offsetOf(months, m)))) return
     if (turn !== nav.current) return
     stage(sc, LEVELS.indexOf(to) > LEVELS.indexOf(at) ? 'in' : 'out', from, () => {
       flushSync(() => {
@@ -601,7 +609,7 @@ export default function App() {
       })
       if (to === 'all') {
         const list = shownNow.current
-        const i = list.findIndex((c) => c.id === (back?.id ?? photo))
+        const i = list.findIndex((c) => c.id === back?.id)
         const index = i >= 0 ? i : list.findIndex((c) => monthKey(dateOf(c)) <= m)
         flushSync(() => setScrollTo({ index: Math.max(0, index), seq: 1, down: back?.down }))
       } else {
@@ -633,7 +641,7 @@ export default function App() {
       return
     }
     const t = window.setTimeout(async () => {
-      setBusy(true)
+      setPending((n) => n + 1)
       try {
         const r = await api.search(sent, 300)
         if (id !== seq.current) return
@@ -645,7 +653,7 @@ export default function App() {
       } catch (e) {
         if (id === seq.current) setSearchError(String(e))
       } finally {
-        if (id === seq.current) setBusy(false)
+        setPending((n) => n - 1)
       }
     }, 250)
     return () => window.clearTimeout(t)
@@ -1322,10 +1330,10 @@ export default function App() {
     const q = a.query.trim()
     const id = ++seq.current
     const show = going()
-    setBusy(true)
+    setPending((n) => n + 1)
     const r = await api.search(q, 300).catch(() => null) // the search runs again on failing, and says what is wrong
+    setPending((n) => n - 1)
     if (id !== seq.current) return
-    setBusy(false)
     show(() => {
       setSimilarTo(null)
       setSelection(new Set())
@@ -1401,6 +1409,13 @@ export default function App() {
   const openAt = (index: number) => {
     const el = document.querySelector<HTMLElement>(`.tile[data-index="${index}"]`)
     setViewer({ index, id: shown[index].id, origin: pictureRect(el) ?? new DOMRect(window.innerWidth / 2 - 50, window.innerHeight / 2 - 50, 100, 100) })
+  }
+
+  /** Opens a photo of Years or Months over them. The photos around it are loaded first, so the arrow keys go on from it. */
+  const openCover = async (id: number, month: string, tile: HTMLElement) => {
+    const turn = ++nav.current
+    if (!(await loadAround(month, id)) || turn !== nav.current) return
+    setViewer({ id, index: 0, origin: tile.getBoundingClientRect() }) // `viewing` finds its index
   }
 
   const onTile = (index: number, e: MouseEvent<HTMLElement>) => {
@@ -2223,7 +2238,12 @@ export default function App() {
               </p>
             </div>
           ) : at !== 'all' ? (
-            chapters && (at === 'years' ? <Years chapters={chapters} onOpen={(m, p) => void goLevel('months', m, p)} /> : <Months chapters={chapters} scroller={scroller} onOpen={(m, p, photo) => void goLevel('all', m, p, photo)} />)
+            chapters &&
+            (at === 'years' ? (
+              <Years chapters={chapters} onEnter={(m, p) => void goLevel('months', m, p)} onPhoto={openCover} hiddenId={viewed?.id ?? null} />
+            ) : (
+              <Months chapters={chapters} scroller={scroller} onEnter={(m, p) => void goLevel('all', m, p)} onPhoto={openCover} hiddenId={viewed?.id ?? null} />
+            ))
           ) : (
             <Grid
               cards={shown}

@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Mo
 import { flushSync } from 'react-dom'
 import { api, type Card, type Chapter } from '../api'
 import { monthRows, unitsOf, yearsOf } from '../lib/chapters'
+import { Icon } from './Icon'
 import type { Point } from '../lib/stage'
 
 /** A row of months, as tall as `.month-row` in app.css. */
@@ -16,28 +17,44 @@ const pointOf = (e: MouseEvent<HTMLElement>): Point => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
 }
 
-const Cover = ({ card }: { card: Card | undefined }) => (card ? <img src={api.src(card.thumb)} alt="" draggable={false} loading="lazy" decoding="async" /> : null)
+interface Props {
+  chapters: Chapter[]
+  /** A name was clicked: go into that month or year. */
+  onEnter: (month: string, at: Point) => void
+  /** A photo was clicked: open it. */
+  onPhoto: (photo: number, month: string, tile: HTMLElement) => void
+  /** The photo open in the viewer: its cover waits empty for it to come back. */
+  hiddenId: number | null
+}
+
+const Cover = ({ card, hidden, style, onClick }: { card: Card; hidden: boolean; style?: CSSProperties; onClick: (el: HTMLElement) => void }) => (
+  <button className="cover" data-id={card.id} aria-label={card.name} style={style} onClick={(e) => onClick(e.currentTarget)}>
+    <img src={api.src(card.thumb)} alt="" draggable={false} loading="lazy" decoding="async" style={hidden ? { visibility: 'hidden' } : undefined} />
+  </button>
+)
 
 /** The library by year: a cover each, the two newest larger. */
-export function Years({ chapters, onOpen }: { chapters: Chapter[]; onOpen: (month: string, at: Point) => void }) {
+export function Years({ chapters, onEnter, onPhoto, hiddenId }: Props) {
   const years = useMemo(() => yearsOf(chapters), [chapters])
   return (
     <div className="years">
       {years.map((y) => (
-        <button key={y.year} className="year" data-month={y.month} onClick={(e) => onOpen(y.month, pointOf(e))}>
-          <Cover card={y.cover} />
-          <span className="year-text">
-            <strong>{y.year}</strong>
+        <section key={y.year} className="year" data-month={y.month}>
+          {y.cover && <Cover card={y.cover} hidden={y.cover.id === hiddenId} onClick={(el) => onPhoto(y.cover!.id, y.month, el)} />}
+          <button className="year-name" onClick={(e) => onEnter(y.month, pointOf(e))}>
+            <strong>
+              {y.year} <Icon name="right" />
+            </strong>
             <span>{photos(y.count)}</span>
-          </span>
-        </button>
+          </button>
+        </section>
       ))}
     </div>
   )
 }
 
 /** The library by month: its best photos, small months side by side. */
-export function Months({ chapters, scroller, onOpen }: { chapters: Chapter[]; scroller: RefObject<HTMLElement | null>; onOpen: (month: string, at: Point, photo?: number) => void }) {
+export function Months({ chapters, scroller, onEnter, onPhoto, hiddenId }: Props & { scroller: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -77,24 +94,22 @@ export function Months({ chapters, scroller, onOpen }: { chapters: Chapter[]; sc
             const big = n >= 4 ? '2fr' : '1.4fr'
             return (
               <section key={m.month} className="month" data-month={m.month} style={{ flexGrow: unitsOf(n) }}>
-                <button className="month-name" onClick={(e) => onOpen(m.month, pointOf(e))}>
+                <button className="month-name" onClick={(e) => onEnter(m.month, pointOf(e))}>
                   <h2>
-                    {nameOf(m.month)} <span>{m.month.slice(0, 4)}</span>
+                    {nameOf(m.month)} <span>{m.month.slice(0, 4)}</span> <Icon name="right" />
                   </h2>
                   <p>{[m.place, photos(m.count)].filter(Boolean).join(', ')}</p>
                 </button>
                 <div className="month-covers" style={{ gridTemplateColumns: (flip ? [side && `repeat(${side}, 1fr)`, big] : [big, side && `repeat(${side}, 1fr)`]).filter(Boolean).join(' ') } as CSSProperties}>
-                  {n === 0 && <button className="cover" aria-label={`Open ${nameOf(m.month)}`} onClick={(e) => onOpen(m.month, pointOf(e))} style={{ gridRow: '1 / 3' }} />}
+                  {n === 0 && <button className="cover" aria-label={`Open ${nameOf(m.month)}`} onClick={(e) => onEnter(m.month, pointOf(e))} style={{ gridRow: '1 / 3' }} />}
                   {m.covers.map((c, k) => (
-                    <button
+                    <Cover
                       key={c.id}
-                      className="cover"
-                      aria-label={c.name}
-                      onClick={(e) => onOpen(m.month, pointOf(e), c.id)}
+                      card={c}
+                      hidden={c.id === hiddenId}
+                      onClick={(el) => onPhoto(c.id, m.month, el)}
                       style={k === 0 ? { gridRow: '1 / 3', gridColumn: flip ? side + 1 : 1 } : k === n - 1 && n % 2 === 0 ? { gridRow: '1 / 3' } : undefined}
-                    >
-                      <Cover card={c} />
-                    </button>
+                    />
                   ))}
                 </div>
               </section>

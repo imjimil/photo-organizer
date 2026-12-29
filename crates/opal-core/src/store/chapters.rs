@@ -17,6 +17,9 @@ pub struct Chapter {
     pub place: Option<String>,
 }
 
+/// More characters than this and a picture is mostly text: cropped to a cover, it can't be read.
+const WORDY: usize = 80;
+
 /// A photo that could be a month's cover.
 struct Candidate {
     id: i64,
@@ -34,7 +37,7 @@ struct Reading {
 
 impl Store {
     /// The months of [`Store::months`], each with up to `covers` photos to show it by. Rejected photos never are
-    /// one, and screenshots only when there is nothing else.
+    /// one, and screenshots and pages of text only when there is nothing else.
     pub fn chapters(&self, view: &View, covers: usize) -> Result<Vec<Chapter>> {
         let (filter, src) = match view {
             View::All => (first(""), String::new()),
@@ -46,11 +49,12 @@ impl Store {
             let conn = self.conn();
             let sql = format!(
                 "SELECT strftime('%Y-%m-%d', {WHEN}, 'unixepoch', 'localtime') AS d, i.id, i.rel_path,
-                        f.content_hash IS NOT NULL, COALESCE(k.rating, 0), COALESCE(k.flag, 0), m.lat, m.lon
+                        f.content_hash IS NOT NULL, COALESCE(k.rating, 0), COALESCE(k.flag, 0), m.lat, m.lon, COALESCE(length(o.text), 0) > {WORDY}
                  FROM images i JOIN sources s ON s.id = i.source_id
                  LEFT JOIN marks k ON k.content_hash = i.content_hash
                  LEFT JOIN media m ON m.content_hash = i.content_hash
                  LEFT JOIN favorites f ON f.content_hash = i.content_hash
+                 LEFT JOIN ocr o ON o.content_hash = i.content_hash
                  WHERE {VISIBLE} AND {filter} AND (?1 = ?1) ORDER BY d DESC, i.id"
             );
             let mut stmt = conn.prepare(&sql)?;
@@ -74,7 +78,7 @@ impl Store {
                     continue;
                 }
                 let (favorite, rating): (bool, i64) = (r.get(3)?, r.get(4)?);
-                let score = if favorite { 10 } else if rating > 0 { rating } else { -i64::from(is_kind(&r.get::<_, String>(2)?, Kind::Screenshot)) };
+                let score = if favorite { 10 } else if rating > 0 { rating } else { -i64::from(r.get(8)? || is_kind(&r.get::<_, String>(2)?, Kind::Screenshot)) };
                 month.candidates.push(Candidate { id: r.get(1)?, day, score });
             }
         }
